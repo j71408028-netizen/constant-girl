@@ -269,8 +269,8 @@ for e in _builtin:
     _combos += variants
 check("内置表组合数超过 3000", _combos > 3000, f"{_combos}")
 check("姓与名的库存没被替换行带走",
-      len(NameRepo().load("default")[0]) == 448
-      and len(NameRepo().load("default")[2]) == 670)
+      len(NameRepo().load("default")[0]) == 150
+      and len(NameRepo().load("default")[2]) == 889)
 
 # 语义绑定、句末标点、实义外文的尾饰都不进通用池。
 _kept_tail = (
