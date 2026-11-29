@@ -94,7 +94,7 @@
 把抽到的高度封顶，其余逻辑仍用默认实现：
 
 ```python
-# data/static/behaviors/my_pack/height_rules.py
+# data/packs/behaviors/my_pack/height_rules.py
 from core.behavior_runtime import get_runtime
 from services.creation_service import CreationService
 

@@ -11,7 +11,7 @@
 格式化会让输入框还写着「米」。
 
 ```python
-# data/static/behaviors/imperial_units/imperial_units.py
+# data/packs/behaviors/imperial_units/imperial_units.py
 M_TO_FT = 3.28084
 FT_PER_MILE = 5280.0
 MILE_THRESHOLD_M = 5000.0

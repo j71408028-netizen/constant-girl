@@ -61,7 +61,7 @@
 ## 示例
 
 ```python
-# data/static/behaviors/my_pack/chat_rules.py
+# data/packs/behaviors/my_pack/chat_rules.py
 from services.chat import chat_world_context
 
 

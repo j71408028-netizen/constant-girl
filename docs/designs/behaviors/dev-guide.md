@@ -53,7 +53,7 @@
 - **任意代码执行**：行为包本质是 Python 代码，会在激活时于本机执行。只应加载
   来自可信来源的世界包，如同对待一般软件一样。
 
-程序在 `data/static/behaviors/imperial_units/` 提供了一个现成示例：把显示单位从
+程序在 `data/packs/behaviors/imperial_units/` 提供了一个现成示例：把显示单位从
 米 / 千米改为英尺 / 英里。想快速了解行为包长什么样，可直接阅读它（完整代码见
 [example-imperial.md](example-imperial.md)）。
 
@@ -93,14 +93,14 @@
 
 ### 第 1 步：编写行为模块
 
-在静态目录 `data/static/behaviors/<pack>/` 下创建文件夹（`<pack>` 只能由字母开头，
+在开发目录 `data/packs/behaviors/<pack>/` 下创建文件夹（`<pack>` 只能由字母开头，
 后跟字母、数字或下划线），在其中编写 `.py` 模块。
 
 每个模块需定义 `register(runtime)` 入口函数；程序激活世界包时会加载全部模块并
 把全局行为运行时传入：
 
 ```python
-# data/static/behaviors/my_pack/height_rules.py
+# data/packs/behaviors/my_pack/height_rules.py
 from services.creation_service import CreationService
 
 
@@ -145,7 +145,7 @@ def register(runtime):
 目录结构：
 
 ```
-data/static/behaviors/my_pack/     # 静态开发副本（文件夹）
+data/packs/behaviors/my_pack/      # 开发副本（文件夹）
 ├── height_rules.py
 └── state_tuning.py
 
@@ -169,7 +169,7 @@ data/worlds/<world_id>/
 - 分发：把 `data/worlds/<world_id>/` 目录打包为 `<world_id>.world.zip`
   （服务层 `WorldManager.export_pack`；清单、激活与命名空间的完整机制见
   [../world_packs/author.md](../world_packs/author.md)）；
-- 解散世界包时，行为包会自动转存回 `data/static/behaviors/`（目录名冲突则
+- 解散世界包时，行为包会自动转存回 `data/packs/behaviors/`（目录名冲突则
   追加世界包名与版本号）。
 
 ## 内部实现：注册 API 与钩子目录
@@ -221,8 +221,8 @@ data/worlds/<world_id>/
   微调，比整段重写更不容易破坏约定（示例见 [hooks-chat.md](hooks-chat.md) 的视角覆盖）。
 - **`runtime.catalog()` 当清单用**：写之前先打印一遍，确认目标 key、层级与参数名，比翻
   文档快；它返回的就是注册时校验用的那份元数据。
-- **开发副本与随包副本分开**：在 `data/static/behaviors/<pack>/` 里改，再复制进
-  `data/worlds/<world_id>/behaviors/<pack>/` 激活验证——`data/static/` 里的那一份不会被
+- **开发副本与随包副本分开**：在 `data/packs/behaviors/<pack>/` 里改，再复制进
+  `data/worlds/<world_id>/behaviors/<pack>/` 激活验证——`data/packs/` 里的那一份不会被
   世界包启停影响。
 
 ## 作者须知

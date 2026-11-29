@@ -142,7 +142,7 @@ XDG_DATA_HOME=/tmp/gg-smoke ./constant-girl/constant-girl
   直接汇总不会丢记录（audit R4）。
 - 源码归档剔除 `data/user/`、`data/archives/`（作者本机设置与存档，打包版首启会自己
   生成）、`developer_tools/_out/`、`scripts/_out/` 与 `__pycache__` / `*.pyc` 等缓存。
-- 运行时包里带的只读资源是 `assets/`、`data/packs/`、`data/static/`；用户数据**不进包**。
+- 运行时包里带的只读资源是 `assets/`、`data/packs/`；用户数据**不进包**。
 - 运行时包根目录额外带**项目许可与依赖许可**：仓库根 `LICENSE`，以及从构建虚拟环境
   `*.dist-info` 收集的第三方许可目录 `licenses/`（含 `INDEX.txt` 索引，随包未附许可
   文件的依赖退回其元数据声明的 License，audit R4）。发布前人工核对一遍索引。
@@ -250,7 +250,7 @@ python build/release/package.py --tag v1.0.0 --backend nuitka \
   （编辑器关系图已改为自绘画布，不再需要 Graphviz 的 `dot`）。
 - **数据目录**：打包版把可写数据放在系统用户目录（Windows `%LOCALAPPDATA%\constant-girl\data`，
   macOS `~/Library/Application Support/constant-girl/data`，Linux `$XDG_DATA_HOME/constant-girl/data`），
-  首启从包内 `data/packs`、`data/static` 拷贝。**不要**把用户数据打进包。
+  首启从包内 `data/packs` 拷贝。**不要**把用户数据打进包。
 
 ## 7. 与 `build/windows|macos|linux` 的分工
 

@@ -159,7 +159,7 @@ PYTHON_BIN=python3.12 bash build/linux/build_linux.sh   # 指定解释器
 - **构建环境**：脚本自建 `.venv-buildlinux` 并 `pip install -r requirements.txt pyinstaller`，
   不污染开发 venv。
 - **数据目录**：打包版走 XDG —— `$XDG_DATA_HOME/constant-girl/data`
-  （默认 `~/.local/share/constant-girl/data`），首启从包内 `data/packs`、`data/static`
+  （默认 `~/.local/share/constant-girl/data`），首启从包内 `data/packs`
   拷贝出可写副本；源码运行仍用仓库内 `data/`（见 `paths.py`）。
 - **打包自检**（`--self-check`）：同一套依赖把 `scripts/dungeon_autopilot.py` 也打成一个包，
   然后

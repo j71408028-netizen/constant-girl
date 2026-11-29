@@ -22,7 +22,7 @@
 
 - 地标风格是**一个 CSV 文件**：`data/packs/landmarks/chinese_mix.csv`；
 - 描述风格是**一个目录**：`data/packs/quips/events/`（里面一张正文表、一份配置）；
-- 取材表也是**一个目录**，里面是四张各管一件事的表：`data/static/materials/default/`
+- 取材表也是**一个目录**，里面是四张各管一件事的表：`data/packs/materials/default/`
   （姓名、身材、性格、新闻，共用角色状态坐标系）。
 
 一份资源最多由三个部件组成：主文件（必需）、配置 JSON（只有目录型容器才有，可选）、
@@ -36,32 +36,29 @@
 
 八类资源的形状、存放位置和界面上的选择方式：
 
-| 类型（id） | 界面显示名 | 容器 | 主文件 | 自由目录 | 打包上限 | 界面选择 | 选择态键 | 特色 |
-|---|---|---|---|---|---|---|---|---|
-| `landmarks` | 地标风格 | `csv` | `<id>.csv` | `packs` | 不限 | 多选 | `selected_styles` | — |
-| `quips` | 描述风格 | `csv_dir` | `<id>/quips.csv`（+`config.json`） | `packs` | 不限 | 多选 | `selected_quip_styles` | realistic / fantasy / anime / scifi |
-| `materials` | 取材表 | `csv_bundle` | `<id>/names.csv`（五成员之首） | `static` | 1 | 单选 | `material_table` | realistic / fantasy / anime / scifi |
-| `scenarios` | 副本方案 | `json_dir` | `<id>/config.json` | `packs` | 不限 | 多选 | — | longform / gameplay / multi_ending（多选） |
-| `challenges` | 挑战包 | `opaque` | `<id>.chal` | `packs` | 不限 | 多选 | — | — |
-| `behaviors` | 行为包 | `py_package` | `<id>/*.py` | `static` | 1 | 单选 | — | — |
-| `topics` | 话题表 | `json_array` | `<id>`（无后缀） | `packs` | 1 | 单选 | — | — |
-| `minigames` | 小游戏 | `json_dir` | `<id>/manifest.json` | `packs` | 不限 | 多选 | — | — |
+| 类型（id） | 界面显示名 | 容器 | 主文件 | 打包上限 | 界面选择 | 选择态键 | 特色 |
+|---|---|---|---|---|---|---|---|
+| `landmarks` | 地标风格 | `csv` | `<id>.csv` | 不限 | 多选 | `selected_styles` | — |
+| `quips` | 描述风格 | `csv_dir` | `<id>/quips.csv`（+`config.json`） | 不限 | 多选 | `selected_quip_styles` | realistic / fantasy / anime / scifi |
+| `materials` | 取材表 | `csv_bundle` | `<id>/names.csv`（五成员之首） | 1 | 单选 | `material_table` | realistic / fantasy / anime / scifi |
+| `scenarios` | 副本方案 | `json_dir` | `<id>/config.json` | 不限 | 多选 | — | longform / gameplay / multi_ending（多选） |
+| `challenges` | 挑战包 | `opaque` | `<id>.chal` | 不限 | 多选 | — | — |
+| `behaviors` | 行为包 | `py_package` | `<id>/*.py` | 1 | 单选 | — | — |
+| `topics` | 话题表 | `json_array` | `<id>`（无后缀） | 1 | 单选 | — | — |
+| `minigames` | 小游戏 | `json_dir` | `<id>/manifest.json` | 不限 | 多选 | — | — |
 
-自由目录一览（`packs` 根 = `data/packs/`，`static` 根 = `data/static/`）：
+自由目录一览（`data/packs/`，类型 id 即子目录名）：
 
 ```
 data/packs/landmarks/<id>.csv                # + 兄弟 <id>.meta.json、<id>.addr.json
 data/packs/quips/<id>/{quips.csv, config.json}
-data/static/materials/<组>/{names,presets,personalities,news}.csv
+data/packs/materials/<组>/{names,presets,personalities,news}.csv
 data/packs/scenarios/<id>/{config.json, images/, texts/, audio/, endings/}
 data/packs/challenges/<id>.chal              # + 兄弟 <id>.meta.json、<id>.png 封面（可选）
-data/static/behaviors/<id>/*.py
+data/packs/behaviors/<id>/*.py
 data/packs/topics/<id>                       # 单个 JSON 文件，主文件不带后缀
 data/packs/minigames/<id>/manifest.json
 ```
-
-两个存储根的差别只在「随发行版分发」这件事上：`static` 里放的是随程序一起给出去的取材表
-和行为包，`packs` 放其余素材。读写规则一模一样，取哪个根由类型决定，你不用挑。
 
 ## 3. 命名规则
 
@@ -224,7 +221,7 @@ data/packs/minigames/<id>/manifest.json
 内容。资源设置里也只占一个键（`material_table`），切换就是整组切换。
 
 **缺席会回落**，所以只覆盖一两张表是可行的：组内缺哪个成员，就依次往下找
-`data/static/materials/<组>/` → 非 `default` 组再找 `.../default/`；全都没有就按空表处理，
+`data/packs/materials/<组>/` → 非 `default` 组再找 `.../default/`；全都没有就按空表处理，
 不抛异常。取材表的选择行会标出哪些成员是回落来的。
 
 **新闻怎么取一条**：按表头顺序逐层收窄——`size_category` 必须精确命中（不中直接放弃）；
@@ -380,8 +377,7 @@ data/packs/minigames/<id>/manifest.json
 
 ## 14. 官方资源
 
-随程序一起给出去的内置素材（都在 `data/packs/` 与 `data/static/` 下，发行版首次启动时
-就位）：
+随程序一起给出去的内置素材（都在 `data/packs/` 下，发行版首次启动时就位）：
 
 官方包的信封要把名片填全：`title` 是界面显示名（不填就只剩 id），`author` 署名，`status`
 置 `stable`（随程序发布、可直接选用），`version` 跟随 `paths.APP_VERSION`——发版时与程序

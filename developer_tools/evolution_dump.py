@@ -14,13 +14,13 @@
 
 - **角点**（``--group corners``）：UI 可设定范围内的极值组合（步长/敏感/重力 ±3、
   个性强度 0 或 5、初始坐标贴边），每条压测单一机制；
-- **默认性格表**（``--group table``）：直接读 ``data/static/personalities/<表>.csv``
-  （默认 ``default``），逐条模拟游戏里真实存在的性格。
+- **默认性格表**（``--group table``）：直接读取材表组的 ``personalities.csv``
+  （默认内置组 ``data/packs/materials/default``），逐条模拟游戏里真实存在的性格。
 
 用 ``--pack`` / ``--world`` 可把**行为包**加载进进程内行为运行时后再模拟，用来直接查看
 行为包对演化的覆盖效果（不必开局、不必先建世界包）：
 
-- ``--pack <名>``：静态开发副本 ``data/static/behaviors/<名>``；
+- ``--pack <名>``：开发副本 ``data/packs/behaviors/<名>``；
 - ``--pack <目录/文件>``：任意行为包目录（或单个 ``.py``）——包还在别处开发时用；
 - ``--world <id>``：已部署世界包 ``data/worlds/<id>`` 声明的行为包（与游戏同一加载路径）。
 
@@ -186,7 +186,7 @@ def build_corner_presets() -> list:
 
 
 def build_table_presets(table: str) -> list:
-    """从取材表组（data/static/materials/<table>/personalities.csv）逐条构造预设。
+    """从取材表组（data/packs/materials/<table>/personalities.csv）逐条构造预设。
 
     读不到表时返回空列表——由调用方决定是报错还是跳过（--group table 显式要求时
     会在 select_presets 里报错并列出可用组名）。
@@ -350,8 +350,8 @@ def _load_pack_source(source: str, runtime) -> None:
 def activate_behavior_pack(pack_name: str, world_id: str) -> BehaviorPackInfo:
     """把行为包加载进进程内行为运行时，返回覆盖情况。
 
-    - ``pack_name``：静态开发副本 ``data/static/behaviors/<名>``，或任意存在的
-      目录 / 单个 ``.py``（走本地加载）；同名时静态目录优先；
+    - ``pack_name``：开发副本 ``data/packs/behaviors/<名>``，或任意存在的
+      目录 / 单个 ``.py``（走本地加载）；同名时开发目录优先；
     - ``world_id``：已部署世界包 ``data/worlds/<id>``，取其清单声明的行为包
       （与 ``WorldManager.load_active`` 同一条 ``load_pack`` 路径）。
     """
@@ -442,7 +442,7 @@ def print_pack_summary(pack: BehaviorPackInfo) -> None:
 
 
 def print_available() -> None:
-    print("静态行为包（data/static/behaviors/）：")
+    print("行为包（data/packs/behaviors/）：")
     for name in list_static_packs():
         print(f"    - {name}")
     if not list_static_packs():
@@ -452,7 +452,7 @@ def print_available() -> None:
         print(f"    - {name}")
     if not list_installed_worlds():
         print("    （无）")
-    print("性格表（data/static/personalities/）：")
+    print("取材表组（data/packs/materials/）：")
     for name in available_personality_tables():
         print(f"    - {name}")
     if not available_personality_tables():
@@ -968,7 +968,7 @@ def main():
                         choices=("all", "corners", "table"),
                         help="预设来源：角点 / 默认性格表 / 两者（默认）")
     parser.add_argument("--table", type=str, default=DEFAULT_MATERIAL_TABLE,
-                        help="取材表组名（data/static/materials/<名>/personalities.csv）")
+                        help="取材表组名（data/packs/materials/<名>/personalities.csv）")
     parser.add_argument("--profile", type=str, default="both",
                         choices=list(AP_PROFILES) + ["both"],
                         help="行动点消耗习惯（both=两种都跑并分目录输出）")
@@ -977,7 +977,7 @@ def main():
                              "坐标移动路径图与逐步数据表（0=关闭）")
     pack_group = parser.add_mutually_exclusive_group()
     pack_group.add_argument("--pack", type=str, default="",
-                            help="先加载行为包再模拟：给 data/static/behaviors/<名> 下的包名，"
+                            help="先加载行为包再模拟：给 data/packs/behaviors/<名> 下的包名，"
                                  "或任意行为包目录 / 单个 .py 的路径")
     pack_group.add_argument("--world", type=str, default="",
                             help="先加载已部署世界包 data/worlds/<id> 声明的行为包再模拟")

@@ -83,7 +83,7 @@ tests/run_checks.py            # 81/81
 这个 key 是**已部署世界包行为包的公开契约**：
 
 ```
-data/static/behaviors/imperial_units/imperial_units.py:45
+data/packs/behaviors/imperial_units/imperial_units.py:45
     runtime.override("logic.format_size", format_size)
 ```
 

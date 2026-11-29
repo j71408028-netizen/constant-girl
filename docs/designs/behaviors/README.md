@@ -40,7 +40,7 @@
 - 激活后，导航栏底部的世界包信息会显示「行为已更改 N 项」；鼠标停上去可以展开接管清单、
   行为包 API 版本与警告。
 - 停用、解散或切换到别的世界包后，覆盖**立即清空**、恢复默认行为，不需要重启。
-- 解散世界包时，里面的行为包会自动转存回 `data/static/behaviors/`，不会丢。
+- 解散世界包时，里面的行为包会自动转存回 `data/packs/behaviors/`，不会丢。
 - 进入副本时，副本进程也会加载同一个行为包，副本内的行为与主界面一致。
 
 ## 3. 安全提醒
@@ -64,9 +64,9 @@
 
 ## 5. 拓展用法
 
-- **手动把一个行为包目录放进 `data/static/behaviors/<pack>/`**：不需要等别人打包，创建
+- **手动把一个行为包目录放进 `data/packs/behaviors/<pack>/`**：不需要等别人打包，创建
   世界包时在资源页就能直接选中它（目录名只能字母开头，后跟字母、数字或下划线）。
-- **把示例包复制一份当模板改**：`data/static/behaviors/imperial_units/` 是一个能跑的完整
+- **把示例包复制一份当模板改**：`data/packs/behaviors/imperial_units/` 是一个能跑的完整
   例子，改里面的常数与函数就是最小的自定义行为包。
 - **同一个世界包换行为包测试**：停用 → 换 `world.json` 里的名字 → 重新激活即可，不需要
   重启程序。
@@ -81,14 +81,14 @@
 | `resources.behaviors` | `["<pack>"]` | 数组，但最多一个元素；多写不会都生效 |
 | `behavior_api` | 整数，当前 `2` | 包面向的行为包契约版本；未声明按 `1` 处理，高于 / 低于只在激活诊断里警告，不阻断 |
 
-目录布局：静态开发副本在 `data/static/behaviors/<pack>/`，随世界包启用的副本在
+目录布局：开发副本在 `data/packs/behaviors/<pack>/`，随世界包启用的副本在
 `data/worlds/<world_id>/behaviors/<pack>/`。
 
 </details>
 
 ## 7. 官方资源
 
-程序自带一个示例：`data/static/behaviors/imperial_units/`，把显示单位从米 / 千米改成英尺 /
+程序自带一个示例：`data/packs/behaviors/imperial_units/`，把显示单位从米 / 千米改成英尺 /
 英里。完整源码见 [example-imperial.md](example-imperial.md)。
 
 四个域的契约页：[角色与结算](hooks-character.md) · [报告](hooks-report.md) ·

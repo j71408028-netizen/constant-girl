@@ -92,7 +92,7 @@ python main.py
 | | 发行版 | 源码版 |
 |---|---|---|
 | 数据目录 | 系统用户目录（详见[数据与存档](#数据与存档)） | 仓库内的 `data/` |
-| 内置资源 | 首次启动时复制到数据目录 | 直接使用仓库里的 `data/packs`、`data/static` |
+| 内置资源 | 首次启动时复制到数据目录 | 直接使用仓库里的 `data/packs` |
 | 附带内容 | 仅运行所需文件 | 另有自检、打包脚本与开发者工具 |
 
 ### 第一次打开
@@ -137,8 +137,7 @@ python main.py
 ```
 data/
 ├── archives/   角色档案与历史报告，按角色名归档
-├── packs/      内置资源包：地标 landmarks/、描述 quips/、副本方案 scenarios/、挑战包 challenges/、小游戏 minigames/
-├── static/     取材表 materials/<组名>/（names、presets、personalities、news 四张 csv）与行为包 behaviors/
+├── packs/      内置资源包：地标 landmarks/、描述 quips/、副本方案 scenarios/、挑战包 challenges/、小游戏 minigames/、取材表 materials/、行为包 behaviors/
 ├── user/       设置、API Key、挑战秘钥、报告与回放、截图、地址注册表
 └── worlds/     世界包
 ```
@@ -158,7 +157,7 @@ data/
 | 想做的东西 | 说明 | 入口 |
 |---|---|---|
 | 地标、描述、副本方案 | 可供探索的资源 | 「文本管理」「剧本编辑」 |
-| 取材表 | 一个目录四张 csv（姓名、身材、性格、新闻），缺的成员自动回落到内置 default 组 | 用 Excel 编辑 `data/static/materials/` |
+| 取材表 | 一个目录四张 csv（姓名、身材、性格、新闻），缺的成员自动回落到内置 default 组 | 用 Excel 编辑 `data/packs/materials/` |
 | 世界包 | 把资源包与取材表打成 `<world_id>.world.zip`，激活期间接管各数据源，停用即恢复 | 「资源中心」；[世界包制作](docs/designs/world_packs/author.md) |
 | 行为包 | 世界包可选携带的 Python 代码包，激活期间覆盖核心算法 | [行为包开发指南](docs/designs/behaviors/dev-guide.md) |
 | 副本小游戏 | `mini_game` 触发器的运行时与作者 API | [小游戏框架](docs/designs/dungeon/minigame.md) |

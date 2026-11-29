@@ -155,10 +155,10 @@ icon.png                                       # 封面，随目录打包自动�
 |---|---|
 | 地标风格 | 拷回 `data/packs/landmarks/`，`.addr.json` 跟着改名 |
 | 描述风格 | 整目录拷回 `data/packs/quips/`（含 `config.json` 与你自己塞进去的文件） |
-| 取材表 | 整组拷回 `data/static/materials/`，并把 `material_table` 指过去 |
+| 取材表 | 整组拷回 `data/packs/materials/`，并把 `material_table` 指过去 |
 | 副本方案 | 枚举包内方案目录（激活期间在包里新建的也会带走，默认方案跳过） |
 | 挑战包 | 拷回 `data/packs/challenges/`，包内 `keys.json` 里的秘钥注册进本地 |
-| 行为包 | 整目录拷回 `data/static/behaviors/` |
+| 行为包 | 整目录拷回 `data/packs/behaviors/` |
 | 话题表 | 落成 `data/packs/topics/<table>`（之后还能被别的包带走） |
 | 小游戏 | 整目录拷回 `data/packs/minigames/` |
 
