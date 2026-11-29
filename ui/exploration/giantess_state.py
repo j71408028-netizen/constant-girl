@@ -109,6 +109,14 @@ class GiantessStatePanel(ctk.CTkFrame):
         )
         self.nick_label.pack(anchor='w', pady=(0, 2))
 
+        # 实际称呼（AI 语境用）：仅在与显示昵称、姓名都不同时才需要提示，只读
+        self.appellation_label = ctk.CTkLabel(
+            profile_frame, text="",
+            font=ui_fonts.ui_font(10),
+            text_color=STATE_PLACEHOLDER
+        )
+        self.appellation_label.pack(anchor='w', pady=(0, 2))
+
         height_frame = ctk.CTkFrame(profile_frame, fg_color="transparent")
         height_frame.pack(anchor='w', pady=(0, 2))
         self.height_label = ctk.CTkLabel(
@@ -240,6 +248,7 @@ class GiantessStatePanel(ctk.CTkFrame):
             data = {
                 "name": state_data.name,
                 "nick": state_data.nick,
+                "appellation": state_data.appellation,
                 "height": state_data.height,
                 "intrusion": state_data.intrusion,
                 "destruction": state_data.destruction,
@@ -262,6 +271,11 @@ class GiantessStatePanel(ctk.CTkFrame):
         # 更新基本信息
         self.name_label.configure(text=name)
         self.nick_label.configure(text=f"({nick})" if nick else "")
+        appellation = data.get("appellation", "")
+        show_appellation = (appellation and appellation != nick
+                            and appellation != name)
+        self.appellation_label.configure(
+            text=f"称呼：{appellation}" if show_appellation else "")
         self.height_label.configure(text=f"身高  {format_size(height)}")
         self._height = height
         self._size_data = data.get("body_parts", {}) or {}

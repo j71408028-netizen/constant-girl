@@ -663,6 +663,7 @@ class MainWindowManager:
         data = self.context.build_export_card_data(
             name=params["name"],
             nick=params["nick"],
+            appellation=params.get("appellation") or "",
             original_height=params["original_height"],
             personality_obj=personality_obj,
             preset_obj=preset_obj,

@@ -87,7 +87,10 @@ class ReportEngine:
         curr_intrusion = core_state["base_intrusion"]
         curr_destruction = core_state["base_destruction"]
         name = core_state["name"]
-        nick = core_state["nick"]
+        # 描述条目的 {nick} 填实际称呼（core 字典由快照侧带来）；旧档字段为空
+        # 时经显示昵称回落，保持既有表现
+        nick = (core_state.get("appellation") or core_state["nick"]
+                or core_state["name"])
         height = core_state["height"]
         body_parts = core_state["body_parts"]
         personality_obj = core_state["personality_obj"]

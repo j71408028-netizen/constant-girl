@@ -174,7 +174,9 @@ class NewsService:
 
     @staticmethod
     def _render(row: Dict[str, str], state) -> str:
-        text = row["text"].replace("{name}", state.name).replace("{nick}", state.nick or "")
+        # 近况新闻是 AI 语境：{nick} 填实际称呼回落链
+        text = row["text"].replace("{name}", state.name).replace(
+            "{nick}", state.effective_appellation)
         for index in range(1, 3):
             values = [item.strip() for item in row[f"substitute_{index}"].split(",") if item.strip()]
             replacement = random.choice(values) if values else ""

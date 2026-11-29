@@ -567,7 +567,9 @@ class ChallengeModePanel(ctk.CTkFrame):
     def _launch_dungeon_from_data(self, data: dict, asset_root: str = ""):
         char_data = data.get("character_data", {})
         name = char_data.get("name", "未知")
-        nick = char_data.get("nick", "")
+        # 副本的称呼槽承载实际称呼回落链（与 dungeon_data_from_any 同规）
+        nick = (char_data.get("appellation") or char_data.get("nick", "")
+                or name)
         height = char_data.get("height", 1.6)
         original_height = char_data.get("original_height", 1.6)
         intro_hidden = char_data.get("intro_hidden", "")

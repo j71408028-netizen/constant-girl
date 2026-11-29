@@ -48,6 +48,7 @@ class CharacterAssembler:
             core = {
                 "name": source.name,
                 "nick": source.nick,
+                "appellation": source.appellation,
                 "original_height": source.original_height,
                 "height": source.height,
                 "body_parts": source.body_parts,
@@ -77,6 +78,7 @@ class CharacterAssembler:
             giantess_id=giantess_id,
             name=core['name'],
             nick=core.get('nick', ''),
+            appellation=core.get('appellation', ''),
             original_height=core.get('original_height', 1.6),
             height=core['height'],
             personality=core['personality_obj'],
@@ -244,6 +246,8 @@ class CharacterAssembler:
     # ---------- 副本准备 ----------
 
     def dungeon_data_from_any(self, source: Union[dict, CharacterSnapshot, ReportData]) -> dict:
+        """按来源备齐副本启动载荷。``nick`` 槽承载实际称呼回落链（AI 语境，
+        副本提示词与说话人记法用之），窗口展示不受影响。"""
         if isinstance(source, CharacterSnapshot):
             state = source
             personality = state.personality
@@ -251,7 +255,7 @@ class CharacterAssembler:
                 return None
             return {
                 "name": state.name,
-                "nick": state.nick,
+                "nick": state.effective_appellation,
                 "height": state.height,
                 "original_height": state.original_height,
                 "personality_obj": personality,
@@ -269,7 +273,7 @@ class CharacterAssembler:
         elif isinstance(source, ReportData):
             return {
                 "name": source.name,
-                "nick": source.nick,
+                "nick": source.appellation or source.nick or source.name,
                 "height": source.height,
                 "original_height": source.original_height,
                 "personality_obj": source.personality,
@@ -287,7 +291,8 @@ class CharacterAssembler:
         else:
             return {
                 "name": source["name"],
-                "nick": source.get("nick", ""),
+                "nick": (source.get("appellation") or source.get("nick", "")
+                         or source["name"]),
                 "height": source["height"],
                 "original_height": source.get("original_height", 1.6),
                 "personality_obj": source["personality_obj"],

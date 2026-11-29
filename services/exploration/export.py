@@ -18,7 +18,8 @@ def build_export_card_data(name: str, nick: str, original_height: float,
                            personality_obj, preset_obj,
                            intro_hidden: str, intro_visible: str,
                            selected_tags: list, birthday: str,
-                           uploaded_image_path: str) -> dict:
+                           uploaded_image_path: str,
+                           appellation: str = "") -> dict:
     """构建角色卡导出数据字典"""
     from core import imaging
     image_b64 = imaging.file_to_base64(uploaded_image_path) or None
@@ -26,6 +27,7 @@ def build_export_card_data(name: str, nick: str, original_height: float,
         "version": "2.0",
         "name": name,
         "nick": nick,
+        "appellation": appellation,
         "original_height": original_height,
         "personality_data": asdict(personality_obj),
         "preset_data": asdict(preset_obj),
@@ -61,6 +63,7 @@ def build_export_card_from_state(state: CharacterSnapshot,
     card = build_export_card_data(
         name=state.name,
         nick=state.nick,
+        appellation=state.appellation,
         original_height=state.original_height,
         personality_obj=state.personality,
         preset_obj=preset_obj,

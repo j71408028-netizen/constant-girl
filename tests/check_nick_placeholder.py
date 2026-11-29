@@ -1,20 +1,27 @@
 # -*- coding: utf-8 -*-
-"""昵称占位符自检：取材表里的 {sur}/{given} 在掷昵称时按本轮姓/名渲染。
+"""昵称占位符与称呼列自检：取材表里的 {sur}/{given} 在掷昵称/称呼时按本轮
+姓/名渲染；称呼列（实际称呼）随昵称行载入、掷骰同轮附带。
 
 用法：``python tests/check_nick_placeholder.py``
-纯逻辑，不建窗口、不联网、不碰 data/。
+纯逻辑，不建窗口、不联网；临时 CSV 只写系统临时目录。
 
 行为锁：
 - 单次扫描替换，两个占位符可任意顺序、重复出现；
 - 未知花括号、普通文本原样保留；空昵称仍返回空；
-- 与姓名表一起掷出时用**同一轮**的姓/名替换，缺列回落也照样渲染。
+- 与姓名表一起掷出时用**同一轮**的姓/名替换，缺列回落也照样渲染；
+- 称呼列与昵称共用同行 substitute_N 池，称呼槽缺候选只丢称呼不丢行；
+- 旧表缺称呼列（或掷中无称呼）按未附处理，掷骰返回空串。
 """
 
+import csv
 import os
+import shutil
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from persistence.name_repo import NameRepo, NickEntry  # noqa: E402
 from services.creation_service import CreationService  # noqa: E402
 
 failures = []
@@ -77,22 +84,91 @@ for pattern, expected in (
         ("{sur}家的{given}", "王家的静"),
         ("叫我{given}大人", "叫我静大人"),
         ("固定昵称", "固定昵称")):
-    name, nick = roll(nicks=(pattern,))
+    name, nick, _appellation = roll(nicks=(pattern,))
     check(f"掷出「{pattern}」→「{expected}」",
           name == "王静" and nick == expected, f"name={name} nick={nick}")
 
-name, nick = roll(nicks=())
+name, nick, _appellation = roll(nicks=())
 check("昵称表缺席时仍返回空昵称", name == "王静" and nick == "")
 
-name, nick = roll(surnames=("欧阳",), names=("娜娜",),
+name, nick, _appellation = roll(surnames=("欧阳",), names=("娜娜",),
                   nicks=("{sur}{given}",))
 check("复姓/双字名也用同一轮值替换",
       name == "欧阳娜娜" and nick == "欧阳娜娜", f"nick={nick}")
 
-name, nick = roll(surnames=(), weights=(), names=(),
+name, nick, _appellation = roll(surnames=(), weights=(), names=(),
                   nicks=("{sur}{given}",))
 check("姓/名回落到王、静时占位符照样渲染",
       name == "王静" and nick == "王静", f"name={name} nick={nick}")
+
+# ---------------- 3. 掷骰同轮附实际称呼 ----------------
+
+name, nick, appellation = roll(
+    nicks=(NickEntry("{sur}家小{given}", 1, {}, "", "{sur}氏{given}酱"),))
+check("称呼列按同轮姓/名渲染",
+      name == "王静" and appellation == "王氏静酱",
+      f"name={name} appellation={appellation}")
+
+name, nick, appellation = roll(nicks=(NickEntry("小{given}", 1),))
+check("称呼列缺席掷骰返回空串",
+      name == "王静" and nick == "小静" and appellation == "",
+      f"nick={nick} appellation={appellation}")
+
+name, nick, appellation = roll(
+    nicks=(NickEntry("{1}儿", 1, {1: ("圣",)}, "", "{1}驾"),))
+check("称呼与昵称共用同行槽位池",
+      name == "王静" and nick == "圣儿" and appellation == "圣驾",
+      f"nick={nick} appellation={appellation}")
+
+name, nick, appellation = roll(nicks=("{sur}{given}",))
+check("旧调用方传字符串时称呼为空",
+      name == "王静" and appellation == "", f"appellation={appellation}")
+
+
+# ---------------- 4. 姓名表称呼列解析（含缺候选降级） ----------------
+
+def _load_from_rows(header, rows):
+    """临时 CSV 喂给 NameRepo.load（resolve 指向临时文件），返回四元组。"""
+    tmp = tempfile.mkdtemp(prefix="cg_names_check_")
+    try:
+        path = os.path.join(tmp, "names.csv")
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(header)
+            writer.writerows(rows)
+        repo = NameRepo()
+        repo.resolve = lambda group=None: path
+        return repo.load()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+_HEADER = ["surname", "ppm", "name", "nick", "nick_weight",
+           "substitute_1", "appellation"]
+
+_, _, _, nicks = _load_from_rows(
+    _HEADER, [["王", "1", "静", "{1}儿", "1", "圣", "{1}驾"]])
+check("称呼列随昵称行载入并共用槽位池",
+      nicks and nicks[0].appellation == "{1}驾"
+      and nicks[0].substitutes.get(1) == ("圣",),
+      str(nicks))
+
+_, _, _, nicks = _load_from_rows(
+    _HEADER, [["王", "1", "静", "小静", "1", "圣", "{2}上"]])
+check("称呼槽缺候选只丢称呼不丢行",
+      nicks and nicks[0].text == "小静" and nicks[0].appellation == "",
+      str(nicks))
+
+_, _, _, nicks = _load_from_rows(
+    ["surname", "ppm", "name", "nick", "nick_weight"],
+    [["王", "1", "静", "小静", "1"]])
+check("旧表缺称呼列按未附处理",
+      nicks and nicks[0].text == "小静" and nicks[0].appellation == "",
+      str(nicks))
+
+_, _, _, nicks = _load_from_rows(
+    _HEADER, [["王", "1", "静", "", "1", "圣", "娘娘"]])
+check("无昵称的行不产出昵称条目", nicks == [], str(nicks))
 
 print()
 if failures:

@@ -157,7 +157,7 @@ data/packs/minigames/<id>/manifest.json
 
 | 成员 | 关键列 | 说明 |
 |---|---|---|
-| `names.csv` 姓名 | `surname, ppm, name, nick, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` | 三列各自收集：哪格空着就不贡献那条。`ppm` 是姓的抽样权重（缺省 1，非数字也按 1）。`nick` 可写 `{sur}` / `{given}`，掷昵称时替换为本次抽到的姓 / 名；`nick_note` 是这一行的说明（不参与抽取）；`nick_weight` 是这一行的抽取权重（缺省 1，非正数不入场） |
+| `names.csv` 姓名 | `surname, ppm, name, nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` | 三列各自收集：哪格空着就不贡献那条。`ppm` 是姓的抽样权重（缺省 1，非数字也按 1）。`nick` 可写 `{sur}` / `{given}`，掷昵称时替换为本次抽到的姓 / 名；`appellation` 是该行的实际称呼（可选，写法同 `nick`，缺省按姓名落库）；`nick_note` 是这一行的说明（不参与抽取）；`nick_weight` 是这一行的抽取权重（缺省 1，非正数不入场） |
 | `presets.csv` 身材 | `name` + 15 个 `*_ratio` 比例列 | 比例列必须全部填、取值在 0 与 2 之间（越界按该字段默认值补，空着则整行跳过）；`weight` 可选，缺省 1 |
 | `personalities.csv` 性格 | `name` + `init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, description` | init / depth 决定角色进入时的介入度、破坏性与每单位步进深入多少；数值列缺一格整行跳过（`gravity` 例外，旧表没有按 0） |
 | `news.csv` 新闻 | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2` | 表头顺序即索引优先级顺序 |
@@ -167,6 +167,12 @@ data/packs/minigames/<id>/manifest.json
 候选按逗号分隔（中英文逗号都认，重复按一份算），缺候选的行整行跳过。掷昵称时先填数字
 槽位、再用同一轮的姓/名单次替换占位符，不认识的占位符原样保留。例：抽到「王」+「静」，
 `{sur}家的{1}` 配候选「猫,狗」→ `王家的猫` 或 `王家的狗`。
+
+**`appellation` 是实际称呼列**：世界里她实际被叫的名字，与玩家确定的显示昵称解耦——
+显示昵称只上界面，实际称呼进所有 AI 语境（描述条目的 `{nick}`、近况新闻、副本提示词、
+说话人记法），聊天中还可由 AI 改。写法与 `nick` 相同（占位符、槽位、同一行候选池都通用），
+每行可选带或不带：掷中带称呼的行就用其称呼，没带（或旧表没这列）则实际称呼默认为姓名。
+称呼槽位缺候选只丢称呼、不丢整行。
 
 **昵称权重写在每行**：精修昵称一行一条、权重 1；「随手打的」那批写成轮换模板行，
 权重合起来约 20%（内置表 335 / 1676）。掷昵称按 `nick_weight` 加权抽行，
@@ -354,7 +360,7 @@ data/packs/minigames/<id>/manifest.json
 
 | 成员 | 列 |
 |---|---|
-| `names.csv` | `surname, ppm, name, nick, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` |
+| `names.csv` | `surname, ppm, name, nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` |
 | `presets.csv` | `name` + `height_ratio, leg_ratio, foot_length_ratio, arm_span_ratio, index_finger_ratio, palm_length_ratio, chest_width_ratio, thigh_diameter_ratio, forearm_diameter_ratio, index_finger_diameter_ratio, fingerprint_width_ratio, finger_gap_ratio, knee_height_ratio, ankle_height_ratio, stride_ratio`（`weight` 可选） |
 | `personalities.csv` | `name, init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, description`（`weight` 可选） |
 | `news.csv` | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2` |

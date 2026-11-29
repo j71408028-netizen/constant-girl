@@ -298,6 +298,7 @@ _QUIP_FIELDS = _csv_fields(
 _NAME_FIELDS = _csv_fields(
     ("surname", "str", "姓"), ("ppm", "number", "权重"),
     ("name", "str", "名"), ("nick", "str", "昵称"),
+    ("appellation", "str", "实际称呼"),
     ("nick_note", "str", "昵称注释"),
     ("nick_weight", "number", "昵称权重"),
     ("substitute_1", "str", "候选1"), ("substitute_2", "str", "候选2"),

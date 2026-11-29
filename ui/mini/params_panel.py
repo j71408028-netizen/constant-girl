@@ -196,7 +196,8 @@ class MiniParamsPanel(px.Panel):
 
     def refresh_random(self):
         """重掷名字与参照身高（参照身高只作档案记录，不参与界面选择）。"""
-        name, _nick = self.context.creation_service.generate_random_name_nick()
+        name, _nick, _appellation = (
+            self.context.creation_service.generate_random_name_nick())
         self.name_var.set(name)
 
     def reset(self):

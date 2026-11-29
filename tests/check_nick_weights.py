@@ -183,15 +183,15 @@ def roll(entries):
     return CreationService(name_repo=FakeNameRepo(entries)).generate_random_name_nick()
 
 
-name, nick = roll([NickEntry("{sur}家小{given}", 1), NickEntry("固定昵称", 1)])
+name, nick, _appellation = roll([NickEntry("{sur}家小{given}", 1), NickEntry("固定昵称", 1)])
 check("占位符与权重路径并存", name == "王静" and nick in ("王家小静", "固定昵称"),
       f"{name} / {nick}")
 
-name, nick = roll([NickEntry("{given}和{1}", 1, {1: ("猫", "狗")})])
+name, nick, _appellation = roll([NickEntry("{given}和{1}", 1, {1: ("猫", "狗")})])
 check("槽位与占位符一次掷出即渲染完成",
       name == "王静" and nick in ("静和猫", "静和狗"), f"{name} / {nick}")
 
-name, nick = roll(["{sur}{given}"])
+name, nick, _appellation = roll(["{sur}{given}"])
 check("兼容直接传字符串的旧调用方", name == "王静" and nick == "王静")
 
 # ---------------- 4.5 掷名的近距防重窗口 ----------------

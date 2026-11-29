@@ -269,6 +269,7 @@ class ExplorationContext:
             core = {
                 "name": state.name,
                 "nick": state.nick,
+                "appellation": state.appellation,
                 "original_height": state.original_height,
                 "height": state.height,
                 "body_parts": state.body_parts,
@@ -384,6 +385,7 @@ class ExplorationContext:
         return ReportData(
             name=report_data["name"],
             nick=report_data["nick"],
+            appellation=report_data.get("appellation", ""),
             height=report_data["height"],
             original_height=report_data["original_height"],
             body_parts=report_data["body_parts"],
@@ -485,12 +487,13 @@ class ExplorationContext:
                                 personality_obj, preset_obj,
                                 intro_hidden: str, intro_visible: str,
                                 selected_tags: list, birthday: str,
-                                uploaded_image_path: str) -> dict:
+                                uploaded_image_path: str,
+                                appellation: str = "") -> dict:
         """构建角色卡导出数据字典"""
         return _build_export_card_data(
             name, nick, original_height, personality_obj, preset_obj,
             intro_hidden, intro_visible, selected_tags, birthday,
-            uploaded_image_path)
+            uploaded_image_path, appellation)
 
     def build_export_card_from_state(self, state: CharacterSnapshot) -> dict:
         """从已加载角色还原性格/身材并构建角色卡数据。

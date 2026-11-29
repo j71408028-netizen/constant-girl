@@ -115,6 +115,7 @@ class CreationParamsPanel(ctk.CTkFrame):
         return {
             "name": self.name_var.get().strip() or "神秘少女",
             "nick": self.nick_entry.get().strip(),
+            "appellation": self._rolled_appellation,
             "original_height": self.original_height_var.get(),
             "height_option": self.height_option.get(),
             "custom_height": self.custom_height_var.get(),
@@ -330,6 +331,10 @@ class CreationParamsPanel(ctk.CTkFrame):
         name_frame.columnconfigure(1, weight=1)
         name_frame.columnconfigure(2, weight=0)
 
+        # 掷骰附带的实际称呼（取材表称呼列，玩家不可见、不可手填）；空表示
+        # 未附，提交按默认姓名落库。
+        self._rolled_appellation: Optional[str] = None
+
         self.name_var = tk.StringVar(value="神秘少女")
         name_entry = ctk.CTkEntry(name_frame, textvariable=self.name_var,
                                   placeholder_text="名字",
@@ -358,12 +363,14 @@ class CreationParamsPanel(ctk.CTkFrame):
         self.random_btn.grid(row=0, column=2, padx=(6, 0))
 
     def random_fill_name_nick(self):
-        # 服务层按本次掷出的姓/名渲染好昵称里的 {sur}/{given}，这里直接填入。
-        name, nick = self.context.creation_service.generate_random_name_nick()
+        # 服务层按本次掷出的姓/名渲染好昵称与称呼里的 {sur}/{given}，这里直接填入。
+        name, nick, appellation = (
+            self.context.creation_service.generate_random_name_nick())
         self.name_var.set(name)
         self.nick_entry.delete(0, "end")
         if nick:
             self.nick_entry.insert(0, nick)
+        self._rolled_appellation = appellation or None
         height = self.context.creation_service.generate_random_height()
         self.original_height_var.set(str(height))
 
@@ -633,6 +640,7 @@ class CreationParamsPanel(ctk.CTkFrame):
         self.nick_entry.delete(0, "end")
         if data.get("nick"):
             self.nick_entry.insert(0, data["nick"])
+        self._rolled_appellation = (data.get("appellation") or "").strip() or None
 
         if "original_height" in data:
             self.original_height_var.set(str(data["original_height"]))

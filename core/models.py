@@ -402,6 +402,9 @@ class CharacterSnapshot:
     giantess_id: str
     name: str
     nick: str = ""
+    # 实际称呼：世界里她实际被叫的名字。创建期由取材表称呼列附带（列空默认
+    # 姓名），创建后仅聊天 AI 可改，玩家不可编辑；UI 展示仍用 nick。
+    appellation: str = ""
     original_height: float = 1.6
     height: float = 1.6
     body_parts: Dict[str, float] = field(default_factory=dict)
@@ -513,6 +516,15 @@ class CharacterSnapshot:
         return self.personality.depth_destruction if self.personality else 0.0
 
     @property
+    def effective_appellation(self) -> str:
+        """AI 语境用的实际称呼：显式称呼 → 显示昵称 → 姓名逐级回落。
+
+        旧档没有 appellation 字段（存盘缺键 → 空串），经 nick 保持原表现；
+        新创建的角色该字段恒非空（称呼列值或姓名）。
+        """
+        return self.appellation or self.nick or self.name
+
+    @property
     def total_casualties(self) -> float:
         """当前累计伤亡：演化表最后一行的记录值。"""
         return self.evolution[-1].casualties if self.evolution else 0.0
@@ -562,6 +574,9 @@ class ReportData:
     report_text: str                 # 完整的报告文本（含尺寸表）
     detail_text: str                 # 详细尺寸文本（表格）
     uploaded_image_path: Optional[str] = None
+    # 实际称呼：随报告在创建链路上带到快照（core 字典 → ReportData → 快照）；
+    # 旧链路构造的 ReportData 缺省为空，快照侧经 nick 回落。
+    appellation: str = ""
     greed: float = 0.0
     will: bool = False
     will_status: Optional[str] = None
