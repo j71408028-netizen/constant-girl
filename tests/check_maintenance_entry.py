@@ -7,7 +7,7 @@
 1. ``app.maintenance.dispatch``：三个子命令命中即执行、未知命令与纯参数
    不拦截主程序启动；
 2. 运行时迁移（走 :mod:`services.migration_v1_to_v2` 的公开 API）：
-   v1 形状夹具 → 预览发现变更 → 落盘（备份目录存在、十步产物为当前形状）→
+   v1 形状夹具 → 预览发现变更 → 落盘（备份目录存在、十一步产物为当前形状）→
    第二遍预览 0 处变更（幂等）→ 备份覆盖回滚后恢复旧形状。
 
 不创建 Tk 窗口：``dispatch`` 经 ``runner`` 注入执行，迁移只调内核 API，
@@ -123,9 +123,11 @@ check("描述风格已转目录布局",
       and os.path.isfile(os.path.join(data, "packs", "quips", "events",
                                       "config.json")))
 check("取材表已归组（组名归一为小写 a）",
-      os.path.isfile(os.path.join(data, "static", "materials", "a", "names.csv"))
-      and os.path.isfile(os.path.join(data, "static", "materials", "a",
+      os.path.isfile(os.path.join(data, "packs", "materials", "a", "names.csv"))
+      and os.path.isfile(os.path.join(data, "packs", "materials", "a",
                                       "presets.csv")))
+check("旧 static 根已并入 packs 并清空",
+      not os.path.exists(os.path.join(data, "static")))
 check("设置分家完成",
       os.path.isfile(os.path.join(data, "user", "resource_settings.json")))
 check("结局索引已改 scenario_id",

@@ -9,29 +9,31 @@ v1.0.0 之后资源层经历过多次**破坏性**改动，旧目录里的文件
 - 开发者命令行：``scripts/migrate_v1_to_v2.py``（预览 / ``--apply`` / ``--report``）；
 - 发行包运行时入口：``app/maintenance.py``（玩家在打包版目录双击启动器触发）。
 
-十步，每步都按「已经是目标形状就跳过」判断，因此跑第二遍必须输出 0 处变更：
+十一步，每步都按「已经是目标形状就跳过」判断，因此跑第二遍必须输出 0 处变更：
 
 1. **设置分家**：``settings.json`` 里的取材表四键合成 ``material_table``，
    副本独占键搬进 ``dungeon_settings.json``，资源域键搬进
    ``resource_settings.json``，删掉已无消费者的键；
-2. **取材表**：``static/{names,news,presets,personalities}/<组>.csv`` →
-   ``static/materials/<组>/<成员>.csv``；``news`` 表头改字段键，
+2. **静态根并入**：``static/materials`` 与 ``static/behaviors`` 整目录并入
+   ``packs/``（存储根统一为 packs，同名冲突时改名录入人工清单）；
+3. **取材表**：``static/{names,news,presets,personalities}/<组>.csv`` →
+   ``packs/materials/<组>/<成员>.csv``；``news`` 表头改字段键，
    ``personalities`` 的 ``step_*`` 改 ``depth_*`` 并补 ``gravity`` 列；
-3. **地标风格**：``packs/landmarks/<名>.json``（JSON 数组）→
+4. **地标风格**：``packs/landmarks/<名>.json``（JSON 数组）→
    ``packs/landmarks/<id>.csv``，id 改拼音/小写；
-4. **描述风格**：``packs/quips/<名>.json`` → ``packs/quips/<id>/quips.csv`` +
+5. **描述风格**：``packs/quips/<名>.json`` → ``packs/quips/<id>/quips.csv`` +
    ``config.json``，坐标行展开为 CSV 长表，``[summary:…]`` 拆成列；
-5. **副本方案**：``packs/dungeons/`` → ``packs/scenarios/``，配置按当前
+6. **副本方案**：``packs/dungeons/`` → ``packs/scenarios/``，配置按当前
    schema 归一化（``view_mode`` → ``coupling_level``，``custom_attrs`` →
    ``evolution_attrs``，触发器 id → 名称）；
-6. **世界包**：解压目录与 ``.world.zip`` 的清单（``resources.dungeons`` →
+7. **世界包**：解压目录与 ``.world.zip`` 的清单（``resources.dungeons`` →
    ``scenarios``、素材表四键 → ``material_table``）与包内资源布局一并改写；
-7. **角色档案**：旧演化三标量 + 三平行列表 → ``evolution`` 表，性格
+8. **角色档案**：旧演化三标量 + 三平行列表 → ``evolution`` 表，性格
    ``step_*`` → ``depth_*``，耐久表键 ``名称@地址`` → ``Ref`` 文本，
    ``achieved_endings[].dungeon_id`` → ``scenario_id``；
-8. **行为包**：只体检不改写——覆盖了旧钩子名的包登记到人工清单；
-9. **结局索引**：``user/endings.json`` 记录的 ``dungeon_id`` → ``scenario_id``；
-10. **资源信封**：给每份资源补 ``<id>.meta.json``（内容哈希一致则不重写）。
+9. **行为包**：只体检不改写——覆盖了旧钩子名的包登记到人工清单；
+10. **结局索引**：``user/endings.json`` 记录的 ``dungeon_id`` → ``scenario_id``；
+11. **资源信封**：给每份资源补 ``<id>.meta.json``（内容哈希一致则不重写）。
 
 ``preview()`` / ``apply()`` 返回收集到的变更与人工清单，由调用方决定展示方式；
 落盘前必须先经 :meth:`Migration.backup` 整目录备份到
@@ -333,7 +335,67 @@ def step_settings(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 2. 取材表
+# 2. 静态根并入
+# ---------------------------------------------------------------------------
+
+_MERGE_TYPE_IDS = ("materials", "behaviors")
+
+#: 迁移链会消费掉的 static/ 条目名：并入 packs 的类型目录 + v1 四张独立表目录
+#: （后者由取材表步骤在后续处理）。除此之外的条目才是真的无人认领。
+_STATIC_HANDLED = _MERGE_TYPE_IDS + ("names", "news", "presets", "personalities")
+
+
+def _merge_free_root(m: Migration, type_id: str) -> int:
+    """把 ``static/<type>`` 下的条目整目录并入 ``packs/<type>``；返回改动条数。
+
+    存储根统一为 packs：旧版把取材表与行为包放在 ``static/`` 下，现在不再有
+    第二个自由存储根。同名冲突时源侧追加序号改名（资源 id 随容器名走），
+    择一保留的判断交给人工清单。
+    """
+    static_root = os.path.join(m.data_dir, "static", type_id)
+    if not os.path.isdir(static_root):
+        return 0
+    packs_root = os.path.join(m.data_dir, "packs", type_id)
+    moved = 0
+    for name in sorted(os.listdir(static_root)):
+        if name.startswith(".") or name == "__pycache__":
+            continue
+        source = os.path.join(static_root, name)
+        target = os.path.join(packs_root, name)
+        if os.path.exists(target):
+            stem, index = name, 2
+            while os.path.exists(os.path.join(packs_root, f"{stem}_{index}")):
+                index += 1
+            target = os.path.join(packs_root, f"{stem}_{index}")
+            m.manual_add(
+                "资源 id", f"static/{type_id}/{name}",
+                f"packs/{type_id} 已有同名资源，已改名为 {os.path.basename(target)}",
+                "如需合并，手工比对两份内容后择一保留")
+        m.rename(source, target)
+        m.note(f"static/{type_id}/{name} → packs/{type_id}/{os.path.basename(target)}")
+        moved += 1
+    m.drop_empty_dir(static_root)
+    return moved
+
+
+def step_static_merge(m: Migration):
+    m.step("静态根并入")
+    moved = sum(_merge_free_root(m, type_id) for type_id in _MERGE_TYPE_IDS)
+    m.drop_empty_dir(os.path.join(m.data_dir, "static"))
+    static_root = os.path.join(m.data_dir, "static")
+    entries = os.listdir(static_root) if os.path.isdir(static_root) else []
+    leftovers = sorted(name for name in entries if name not in _STATIC_HANDLED)
+    if leftovers:
+        m.manual_add(
+            "静态根", "static/",
+            f"目录里还有迁移链不认识的内容 {leftovers}，无法自动处置",
+            "确认内容归属后手工移到 packs/ 对应类型目录或删除")
+    if not moved and not leftovers:
+        print("  没有 static/ 下的资源，跳过")
+
+
+# ---------------------------------------------------------------------------
+# 3. 取材表
 # ---------------------------------------------------------------------------
 
 def _rewrite_csv_header(path: str, mapping: dict, insert: tuple = (),
@@ -386,7 +448,7 @@ def _news_header_map() -> dict:
 
 
 def _materials_root(data_dir: str) -> str:
-    return os.path.join(data_dir, "static", "materials")
+    return os.path.join(data_dir, "packs", "materials")
 
 
 def step_materials(m: Migration):
@@ -443,10 +505,11 @@ def step_materials(m: Migration):
 
     for directory in src_dirs.values():
         m.drop_empty_dir(directory)
+    m.drop_empty_dir(os.path.join(m.data_dir, "static"))
 
 
 # ---------------------------------------------------------------------------
-# 3. 地标风格
+# 4. 地标风格
 # ---------------------------------------------------------------------------
 
 _COMPANION_SUFFIXES = (registry.ADDR_SUFFIX, envelope.ENVELOPE_SUFFIX)
@@ -525,7 +588,7 @@ def step_landmarks(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 4. 描述风格
+# 5. 描述风格
 # ---------------------------------------------------------------------------
 
 def _quip_items(items, style_map: dict, style_name: str) -> list:
@@ -626,7 +689,7 @@ def step_quips(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 5. 副本方案
+# 6. 副本方案
 # ---------------------------------------------------------------------------
 
 def _migrate_scenario_config(config: dict) -> dict:
@@ -741,7 +804,7 @@ def step_scenarios(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 6. 世界包
+# 7. 世界包
 # ---------------------------------------------------------------------------
 
 def _convert_material_dirs(src_dirs: dict, target_root: str, m: Migration,
@@ -933,7 +996,7 @@ def step_worlds(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 7. 角色档案
+# 8. 角色档案
 # ---------------------------------------------------------------------------
 
 OLD_SCALARS = ("intrusion", "destruction", "total_casualties")
@@ -1145,12 +1208,12 @@ def step_archives(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 8. 行为包
+# 9. 行为包
 # ---------------------------------------------------------------------------
 
 def step_behaviors(m: Migration):
     m.step("行为包")
-    root = os.path.join(m.data_dir, "static", "behaviors")
+    root = os.path.join(m.data_dir, "packs", "behaviors")
     if not os.path.isdir(root):
         print("  没有 behaviors/ 目录，跳过")
         return
@@ -1174,7 +1237,7 @@ def step_behaviors(m: Migration):
                     continue
                 hits += 1
                 m.manual_add(
-                    "行为包", f"static/behaviors/{name}",
+                    "行为包", f"packs/behaviors/{name}",
                     f"覆盖了已改名的钩子 {found}",
                     "改为 evolve_depths / decay_depths / nudge_depths；"
                     "旧键不会报错，只会静默回退默认实现")
@@ -1183,7 +1246,7 @@ def step_behaviors(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 9. 结局索引
+# 10. 结局索引
 # ---------------------------------------------------------------------------
 
 def step_endings(m: Migration):
@@ -1207,7 +1270,7 @@ def step_endings(m: Migration):
 
 
 # ---------------------------------------------------------------------------
-# 10. 资源信封
+# 11. 资源信封
 # ---------------------------------------------------------------------------
 
 def step_envelopes(m: Migration):
@@ -1241,7 +1304,8 @@ def step_envelopes(m: Migration):
         print("  信封与内容哈希一致，跳过")
 
 
-STEPS = (step_settings, step_materials, step_landmarks, step_quips,
+STEPS = (step_settings, step_static_merge, step_materials, step_landmarks,
+         step_quips,
          step_scenarios, step_worlds, step_archives, step_behaviors,
          step_endings, step_envelopes)
 
