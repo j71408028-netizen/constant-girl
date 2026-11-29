@@ -82,6 +82,21 @@ def check_parse_effect() -> list:
     _check(problems, "非对象 args 应回退空对象",
            bad_args.get("effect", {}).get("args") == {},
            bad_args.get("effect"))
+
+    renamed = parse_chat_response(json.dumps({
+        "messages": ["嗯"], "nick": "  小笨蛋 ", "appellation": " 陛下 "},
+        ensure_ascii=False))
+    _check(problems, "称呼与对玩家的称呼都应去空白",
+           renamed.get("appellation") == "陛下"
+           and renamed.get("nick") == "小笨蛋", renamed)
+    truncated = parse_chat_response(json.dumps(
+        {"appellation": "长" * 30}, ensure_ascii=False))
+    _check(problems, "称呼应截断到 24 字",
+           len(truncated.get("appellation") or "") == 24,
+           len(truncated.get("appellation") or ""))
+    blank = parse_chat_response(json.dumps({"appellation": "   "}))
+    _check(problems, "空白称呼不进入结果",
+           blank.get("appellation") is None, blank.get("appellation"))
     return problems
 
 
@@ -292,12 +307,18 @@ def check_apply_ops_only_chat_domain() -> list:
                 "casualties": 1},
     })
     _check(problems, "apply_chat_ops 只应处理聊天域字段",
-           set(applied) <= {"attitude", "action_points", "user_nick"},
+           set(applied) <= {"attitude", "action_points", "user_nick",
+                            "appellation"},
            applied)
     _check(problems, "旧世界 ops 不应改坐标或演化表",
            state.intrusion == 2.5 and state.destruction == 2.5
            and state.total_casualties == 0.0
            and len(state.evolution) == len(before))
+    renamed = apply_chat_ops(state, chat, {"appellation": "陛下"})
+    _check(problems, "appellation 应落主档案实际称呼",
+           renamed.get("appellation") == "陛下" and state.appellation == "陛下"
+           and state.effective_appellation == "陛下",
+           (renamed, state.appellation))
     return problems
 
 

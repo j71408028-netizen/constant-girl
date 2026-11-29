@@ -234,11 +234,28 @@ def _birthday_text(ctx: LensContext) -> str:
     return f"- 你的生日：{birthday}" if birthday else ""
 
 
+def _nick_text(ctx: LensContext) -> str:
+    """显示昵称（网名）：只有网络/爱好类话题开放，寒暄仍用实际称呼。
+
+    与姓名或当前称呼同值时不给——前者无信息量，后者身份层已经给过同一个词
+    （旧档无实际称呼字段时经昵称回落，正是这种情形）。
+    """
+    nick = (ctx.state.nick or "").strip()
+    if not nick or nick == ctx.state.name:
+        return ""
+    if nick == ctx.state.effective_appellation:
+        return ""
+    return (f"- 网名「{nick}」：网上和圈子里的熟人这么叫你；"
+            "当面寒暄不用它，聊到网络上的事或自己玩的东西时可以自然用。")
+
+
 ARCHIVE_FIELDS: Tuple[ArchiveField, ...] = (
     ArchiveField("pub.name", TIER_PUBLIC, "identity", lambda c: "", 0.0),
     ArchiveField("pub.personality", TIER_PUBLIC, "identity", lambda c: "", 0.0),
     ArchiveField("pub.intro", TIER_PUBLIC, "identity", lambda c: "", 0.0),
     ArchiveField("pub.tags", TIER_PUBLIC, "identity", lambda c: "", 0.0),
+    # 显示昵称不进身份层（不用它寒暄），由网络/爱好类视角按需开放
+    ArchiveField("self.nick", TIER_CONTEXTUAL, "identity", _nick_text, 1.0),
     ArchiveField("self.size", TIER_CONTEXTUAL, "self", _size_text, 3.0),
     ArchiveField("self.scale", TIER_CONTEXTUAL, "body", _scale_text, 1.4),
     ArchiveField("self.edge", TIER_CONTEXTUAL, "self", _edge_text, 1.5),
@@ -388,8 +405,10 @@ def identity_frame(state: CharacterSnapshot) -> str:
     见 ``render_lens``。这是"信息不经过话题不能到达 AI"的代码体现。
     """
     personality = state.personality
-    nick = state.nick or ""
-    lines = [f"名字：{state.name}" + (f"（昵称：{nick}）" if nick else "")]
+    # AI 语境用实际称呼（显示昵称只上界面）；与姓名相同时不占这条口
+    appellation = state.effective_appellation
+    lines = [f"名字：{state.name}"
+             + (f"（称呼：{appellation}）" if appellation != state.name else "")]
     if personality is not None:
         lines.append(f"性格：{personality.description or '她有着独特的性格。'}")
     lines.append(f"公开介绍：{state.intro_visible or '（无）'}")

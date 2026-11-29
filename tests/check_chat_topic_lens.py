@@ -133,6 +133,9 @@ def check_tiers() -> list:
     for public in (state.name, state.intro_visible, "寡言"):
         if public and public not in frame:
             problems.append(f"身份层应保留 public 字段：{public[:12]}")
+    # 旧档无实际称呼字段，经昵称回落进身份层；AI 看到的就是世界对她的叫法
+    if "（称呼：砚）" not in frame:
+        problems.append("身份层应展示实际称呼（旧档经昵称回落）")
     if identity_frame(CharacterSnapshot(giantess_id="e", name="空")) == "":
         problems.append("空快照的身份层也不应为空")
     if [fid for fid in FIELD_INDEX.values() if fid.tier == TIER_PUBLIC] == []:
@@ -310,9 +313,51 @@ def check_catalog() -> list:
     return problems
 
 
+# ---------------- 7. 网名（显示昵称按话题开放） ----------------
+def check_nick_field() -> list:
+    problems = []
+    state = rich_state()
+    state.appellation = "大人"  # 与网名分叉，网名字段才有内容
+    ctx = LensContext(state=state, chat_state=ChatState(giantess_id="lens-1"))
+    sharing_text, _ = render_lens(lens_for("sharing"), ctx)
+    if "网名「砚」" not in sharing_text:
+        problems.append("网络分享视角应开放网名字段")
+    hobby_text, _ = render_lens(lens_for("hobby"), ctx)
+    if "网名「砚」" not in hobby_text:
+        problems.append("个人爱好视角应开放网名字段")
+    daily_text, _ = render_lens(lens_for("daily"), ctx)
+    if "网名" in daily_text:
+        problems.append("日常视角不应开放网名字段（寒暄不用网名）")
+
+    # 旧档：网名经回落成为称呼、身份层已给过同一个词，字段让位
+    legacy = rich_state()
+    legacy_ctx = LensContext(state=legacy,
+                             chat_state=ChatState(giantess_id="lens-1"))
+    legacy_text, _ = render_lens(lens_for("sharing"), legacy_ctx)
+    if "网名「砚」" in legacy_text:
+        problems.append("网名与称呼同值时不应重复给出")
+
+    # 与姓名同值同样不给
+    same = rich_state()
+    same.nick = same.name
+    same.appellation = "别人"
+    same_ctx = LensContext(state=same, chat_state=ChatState(giantess_id="lens-1"))
+    same_text, _ = render_lens(lens_for("sharing"), same_ctx)
+    if "网名" in same_text:
+        problems.append("网名与姓名相同时不应给出")
+
+    for kind in TOPIC_KINDS:
+        if kind.id in ("sharing", "hobby"):
+            continue
+        if any(fid == "self.nick" for fid, _ in kind.opens):
+            problems.append(f"{kind.id} 不应开放网名字段")
+    return problems
+
+
 def main() -> int:
     problems = (check_registry() + check_tiers() + check_focus()
-                + check_budget() + check_no_leak() + check_catalog())
+                + check_budget() + check_no_leak() + check_catalog()
+                + check_nick_field())
     if problems:
         print("[check_chat_topic_lens] FAILED")
         for item in problems:

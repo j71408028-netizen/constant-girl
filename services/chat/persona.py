@@ -38,8 +38,10 @@ def build_character_persona(state: CharacterSnapshot,
     """
     personality = state.personality
     lines = []
-    nick = state.nick or ""
-    lines.append(f"名字：{state.name}" + (f"（昵称：{nick}）" if nick else ""))
+    # AI 语境用实际称呼（显示昵称只上界面）；与姓名相同时不占这条口
+    appellation = state.effective_appellation
+    lines.append(f"名字：{state.name}"
+                 + (f"（称呼：{appellation}）" if appellation != state.name else ""))
     if personality is not None:
         lines.append(f"性格：{personality.description or '她有着独特的性格。'}")
     lines.append(f"公开介绍：{state.intro_visible or '（无）'}")

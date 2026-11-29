@@ -251,6 +251,7 @@ _OUTPUT_RULE = """你必须严格按照以下 JSON 格式输出，不要包含�
     "identity_update": {"kind": "可选：话题结束时你对他认知的变化", "note": "可选：一句补充"},
     "effect": {"tool": "可选：本轮最多一个世界效果", "args": {}},
     "nick": "你对对方的称呼（仅当想改变称呼时给出，否则省略本键）",
+    "appellation": "你实际被称呼的方式（仅当想改变它时给出，否则省略本键）",
     "memory_note": "可选：值得长期记住的关于对方的事"
 }
 topic 说明（action 四选一，省略整个 topic 键等同 continue）：
@@ -951,7 +952,8 @@ def parse_chat_response(response_text: str) -> dict:
 
     {"messages": [str, ...], "topic": {"action", "kind", "title"},
      "silent_reason": str, "refused": bool,
-     "ops": {属性: -1/0/1}, "nick": str|None, "memory_note": str,
+     "ops": {属性: -1/0/1}, "nick": str|None, "appellation": str|None,
+     "memory_note": str,
      "identity_update": {"kind", "note"}, "effect": {"tool", "args"}}
 
     协议要求严格 JSON，messages 为 1~4 条消息（一次决策可发多条）；
@@ -971,7 +973,7 @@ def parse_chat_response(response_text: str) -> dict:
     result = {"messages": [],
               "topic": {"action": "continue", "kind": "", "title": ""},
               "silent_reason": "", "refused": False,
-              "ops": {}, "nick": None, "memory_note": "",
+              "ops": {}, "nick": None, "appellation": None, "memory_note": "",
               "identity_update": {}, "effect": {}}
     cleaned = (response_text or "").strip()
     if cleaned.startswith("```json"):
@@ -1052,6 +1054,9 @@ def parse_chat_response(response_text: str) -> dict:
     nick = data.get("nick")
     if isinstance(nick, str) and nick.strip():
         result["nick"] = nick.strip()[:24]
+    appellation = data.get("appellation")
+    if isinstance(appellation, str) and appellation.strip():
+        result["appellation"] = appellation.strip()[:24]
     note = data.get("memory_note")
     if isinstance(note, str) and note.strip():
         result["memory_note"] = note.strip()
@@ -1113,8 +1118,10 @@ def apply_chat_ops(state: CharacterSnapshot, chat_state: ChatState,
 
     attitude / user_nick 写聊天域；attitude 的步长按预热速率分档缩放
     （慢热减半、来得快加倍）；action_points 经 StateService 消耗/恢复。
-    世界影响不在这里写：intrusion/destruction/casualties 已从 ops 移除，
-    统一走 effect（services.chat.effects）。返回 {"attitude": 新值, ...}。
+    appellation 写主档案的实际称呼（AI 改口后描述条目/新闻/副本跟随，
+    随发送路径的 character_repo.save 落盘）。世界影响不在这里写：
+    intrusion/destruction/casualties 已从 ops 移除，统一走 effect
+    （services.chat.effects）。返回 {"attitude": 新值, ...}。
     """
     applied = {}
     ops = parsed.get("ops") or {}
@@ -1135,6 +1142,9 @@ def apply_chat_ops(state: CharacterSnapshot, chat_state: ChatState,
     if parsed.get("nick"):
         chat_state.user_nick = parsed["nick"]
         applied["user_nick"] = chat_state.user_nick
+    if parsed.get("appellation"):
+        state.appellation = parsed["appellation"]
+        applied["appellation"] = state.appellation
     return applied
 
 
