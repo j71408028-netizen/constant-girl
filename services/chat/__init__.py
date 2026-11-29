@@ -1248,13 +1248,15 @@ class ChatService:
             return None
         return state.manifest
 
-    def _pack_identities(self, world: str) -> list:
-        """激活包在指定维度声明的身份条目（id 已带包前缀）。"""
+    def pack_identities(self, world=None) -> list:
+        """激活包声明的身份条目（id 已带包前缀）；``world`` 为 None 时跨维度全量。"""
         manifest = self._active_pack_manifest()
-        if manifest is None or not world:
+        if manifest is None:
             return []
-        return [item for item in load_pack_identities(manifest, self.data_dir)
-                if item.world == world]
+        entries = load_pack_identities(manifest, self.data_dir)
+        if world is None:
+            return entries
+        return [item for item in entries if item.world == world]
 
     def identities(self, world: str = "") -> list:
         """某维度可用的身份池；打开聊天/换身份时按它建下拉与菜单。
@@ -1270,7 +1272,7 @@ class ChatService:
                      if item.world == world and item.id != DEFAULT_IDENTITY_ID]
         pool += [item for item in customs
                  if item.world == "" and item.id != DEFAULT_IDENTITY_ID]
-        pool += self._pack_identities(world)
+        pool += self.pack_identities(world)
         return pool
 
     def active_identity_id(self, world: str = "") -> str:
@@ -1294,29 +1296,30 @@ class ChatService:
             return self.active_identity_id(world)
         return self.identity_repo.set_active(world, target)
 
-    def create_identity(self, label: str, world: str = "", tags=None,
-                        description: str = ""):
+    def create_identity(self, label: str, world: str = "", tags=None):
         """新建自定义身份并设为该维度当前身份；数量超限、名字全空白、或
         该维度不允许自定义（激活包声明了它且未开 allow_custom_identities）
-        时返回 None。通用维度（world 为空）与包未声明的维度不受包开关约束。"""
+        时返回 None。通用维度（world 为空）与包未声明的维度不受包开关约束。
+        设定不在创建时填写——身份设定只来自包声明，UI 不许诺玩家自写。"""
         world = (world or "").strip()
-        if world and not self._custom_allowed(world):
+        if world and not self.custom_allowed(world):
             return None
-        return self.identity_repo.create(label, world, tags, description)
+        return self.identity_repo.create(label, world, tags)
 
-    def _custom_allowed(self, world: str) -> bool:
+    def custom_allowed(self, world: str) -> bool:
+        """该维度是否允许自建自定义身份（设置页据此置灰「新建」）。"""
         manifest = self._active_pack_manifest()
         if manifest is None or world not in manifest.worlds:
             return True
         return bool(manifest.allow_custom_identities)
 
     def rename_identity(self, identity_id: str, label: str) -> bool:
-        """改自定义身份的显示名（旧名进 former_labels）；包身份不可改。"""
-        return self.identity_repo.rename(identity_id, label)
+        """改自定义身份的显示名（旧名进 former_labels）；包身份不可改。
 
-    def assign_identity_world(self, identity_id: str, world: str) -> bool:
-        """把自定义身份指派到某个维度（或指回通用），id 与线程跟着走。"""
-        return self.identity_repo.assign_world(identity_id, world)
+        维度与设定在创建时定死、创建后不可改——身份没有长期行为，需要长期
+        记录时由角色代记，不由身份承载。
+        """
+        return self.identity_repo.rename(identity_id, label)
 
     def unread_by_identity(self, giantess_id: str) -> dict:
         """该角色各身份线程的未读数；0 条的线程不出现在结果里。

@@ -11,12 +11,13 @@
 import os
 import threading
 import uuid
-
 import tkinter as tk
+from tkinter import simpledialog
 
 from core.ai import PROVIDER_DEFAULTS, create_client, describe_ai_error
 from core.logic import format_size
 from paths import APP_NAME, APP_VERSION
+from services.profile import known_dimensions, world_of_character
 from ui.mini import pixel as px
 from ui.mini.chat_view import MiniChatView
 
@@ -124,6 +125,22 @@ class SettingsScreen(Screen):
         history.set_value(
             "开" if settings.get("world_history_enabled", True) else "关")
         history.pack(fill='x', pady=3)
+
+        # 身份：世界块的一部分（世界的人口，按维度认领）。当前名取当前角色
+        # 所在维度的认领；没载入角色时取通用认领。管理进独立屏。
+        service = self.app.chat_service()
+        world = world_of_character(self.app.current_state) \
+            if self.app.current_state is not None else ""
+        current = service.active_identity_id(world)
+        current_label = next((item.label for item in service.identities(world)
+                              if item.id == current), "身份")
+        identity_row = px.transparent(body)
+        identity_row.pack(fill='x', pady=3)
+        px.label(identity_row, "身份", tone="text_dim").pack(side='left')
+        px.label(identity_row, f"　{current_label}").pack(side='left')
+        px.PixelButton(identity_row, "管理 ›",
+                       lambda: self.app.push_screen("identity"),
+                       tone="report", height=22).pack(side='right')
 
         px.divider(body).pack(fill='x', pady=8)
 
@@ -271,6 +288,157 @@ class AIScreen(Screen):
         else:
             self.status.configure(text=f"连接失败：{message or '未知错误'}",
                                   text_color="danger")
+
+
+# ==================== 身份 ====================
+class IdentityScreen(Screen):
+    """身份管理：全部维度一次列出（● = 该维度当前），点行认领。
+
+    身份是"世界的人口"：包声明的条目只能认领（R10）；自定义创建后仅可改
+    标签——维度与设定创建时定死（身份没有长期行为，需要长期记录时由角色
+    代记）。返回聊天屏时整屏重建，新认领自然生效。
+    """
+
+    TITLE = "身份"
+
+    def _build(self, body):
+        self.service = self.app.chat_service()
+        dims = known_dimensions()
+        self._dims = [""] + dims
+        # 聊天标题条「未认领 ›」进来时预填创建表单的维度
+        preselect = getattr(self.app, "identity_preselect_world", "") or ""
+        self._new_world = preselect if preselect in dims else ""
+        self.app.identity_preselect_world = ""
+        self._creating = False
+        self._new_label_var = tk.StringVar()
+
+        self._list = px.transparent(body)
+        self._list.pack(fill='both', expand=True, pady=(2, 0))
+        self._note = px.label(body, "", tone="text_off", size=10, anchor='w')
+        self._note.pack(fill='x', pady=(4, 0))
+
+        buttons = px.transparent(body)
+        buttons.pack(side='bottom', fill='x', pady=(8, 0))
+        self._create_btn = px.PixelButton(buttons, "＋ 新建身份",
+                                          self._begin_create,
+                                          tone="ok", height=24)
+        self._create_btn.pack(side='left', fill='x', expand=True, padx=(0, 2))
+        px.PixelButton(buttons, "返回", self.app.pop_screen, tone="text_dim",
+                       height=24).pack(side='left', fill='x', expand=True,
+                                       padx=(2, 0))
+
+        self._refresh()
+
+    # ---------- 列表 ----------
+    def _refresh(self):
+        for child in self._list.winfo_children():
+            child.destroy()
+        if self._creating:
+            self._render_create_form()
+            return
+        service = self.service
+        rows = service.identity_repo.load() + service.pack_identities(None)
+        current_by_world = {}
+        for identity in rows:
+            if identity.world not in current_by_world:
+                current_by_world[identity.world] = \
+                    service.active_identity_id(identity.world)
+
+        for identity in rows:
+            is_pack = bool(identity.pack_id)
+            marker = "● " if identity.id == current_by_world[identity.world] \
+                else "○ "
+            note = f" ·{identity.world or '通用'}"
+            if is_pack:
+                note += "（世界包）"
+            if identity.description:
+                note += f"（{identity.description}）"
+            row = px.transparent(self._list)
+            row.pack(fill='x', pady=1)
+            px.PixelButton(row, marker + identity.label + note,
+                           lambda target=identity: self._claim(target),
+                           tone="text", height=22, anchor='w').pack(
+                side='left', fill='x', expand=True, padx=(0, 2))
+            if not is_pack:
+                px.PixelButton(row, "名",
+                               lambda target=identity.id, old=identity.label:
+                               self._rename(target, old),
+                               tone="text_dim", width=36, height=22).pack(
+                    side='left', padx=1)
+
+        claims = service.identity_repo.claims()
+        unclaimed = [w or "通用" for w in self._dims if not claims.get(w)]
+        self._note.configure(
+            text=f"还没有你的维度：{'、'.join(unclaimed)}" if unclaimed else
+            "她不会知道这些身份是同一个人")
+
+    # ---------- 创建 ----------
+    def _begin_create(self):
+        self._creating = True
+        self._new_label_var.set("")
+        self._refresh()
+
+    def _render_create_form(self):
+        """内联创建表单：名字 + 维度；设定不在 UI 询问（无功能不许诺）。"""
+        self._create_btn.configure(state="disabled")
+        px.label(self._list, "名字（24 字内）", tone="text_dim",
+                 size=10).pack(anchor='w')
+        px.entry(self._list, textvariable=self._new_label_var,
+                 height=24).pack(fill='x', pady=1)
+        dim_row = px.CycleRow(
+            self._list, "维度", [w or "通用" for w in self._dims],
+            on_change=self._set_new_world, tone="report", button_width=110)
+        dim_row.set_value(self._new_world or "通用")
+        dim_row.pack(fill='x', pady=2)
+        px.label(self._list, "维度创建后不可更改；她不会知道这和别的身份是同一个人",
+                 tone="text_off", size=10).pack(anchor='w', pady=(2, 0))
+        actions = px.transparent(self._list)
+        actions.pack(fill='x', pady=(4, 0))
+        px.PixelButton(actions, "确定", self._confirm_create, tone="ok",
+                       height=24).pack(side='left', fill='x', expand=True,
+                                       padx=(0, 2))
+        px.PixelButton(actions, "取消", self._cancel_create, tone="text_dim",
+                       height=24).pack(side='left', fill='x', expand=True,
+                                       padx=(2, 0))
+        self._note.configure(text="")
+
+    def _set_new_world(self, value):
+        self._new_world = "" if value == "通用" else value
+
+    def _confirm_create(self):
+        label = self._new_label_var.get().strip()
+        if not label:
+            self._note.configure(text="先起个名字")
+            return
+        if self._new_world and not self.service.custom_allowed(self._new_world):
+            self._note.configure(text="这个世界包未开放自定义身份")
+            return
+        identity = self.service.create_identity(label, self._new_world)
+        if identity is None:
+            self._note.configure(text="没能新建：该维度身份数量已满")
+            return
+        self._creating = False
+        self._refresh()
+
+    def _cancel_create(self):
+        self._creating = False
+        self._refresh()
+
+    # ---------- 认领与改名 ----------
+    def _claim(self, identity):
+        """点行 = 认领为该行所属维度的当前身份。"""
+        self.service.set_active_identity(identity.world, identity.id)
+        self._refresh()
+
+    def _rename(self, identity_id, old_label):
+        label = simpledialog.askstring(
+            "重命名身份", "新名字（24 字内）；旧名会记入档案脱敏词表",
+            initialvalue=old_label, parent=self)
+        label = (label or "").strip() if label else ""
+        if not label or label == old_label:
+            return
+        if self.service.rename_identity(identity_id, label):
+            self._refresh()
 
 
 # ==================== 挑战包 ====================

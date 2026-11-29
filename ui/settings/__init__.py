@@ -19,12 +19,15 @@ from core.ai import PROVIDER_DEFAULTS, create_client, describe_ai_error, profile
 from core.logic import ALL_PART_NAMES, normalize_blocked_words
 from persistence import DungeonSettingsRepo
 import services.ui_mode as ui_mode
+from services.chat import ChatService
+from services.profile import known_dimensions
 from ui.ctk import dialogs as ui_dialogs
 from ui.ctk.dialogs import BaseDialog, ModalDialog
 from ui.ctk.widgets import OptionButton
 from ui.ctk import fonts as ui_fonts
 from ui.ctk.theme import (
-    DLG_BORDER, DLG_ERR, DLG_HOVER, DLG_TEXT, DLG_TEXT_SOFT, DLG_TITLE,
+    DLG_BORDER, DLG_ERR, DLG_HOVER, DLG_PANEL_BG, DLG_BORDER_STRONG,
+    DLG_TEXT, DLG_TEXT_SOFT, DLG_TITLE,
     SETTINGS_PANEL_BG, SETTINGS_HOVER, SETTINGS_CHECKBOX_HOVER, SETTINGS_INPUT_HOVER,
     SETTINGS_INPUT_BG, SETTINGS_INPUT_BORDER,
     SETTINGS_SWITCH_TRACK, SETTINGS_SWITCH_PROGRESS, SETTINGS_SWITCH_KNOB,
@@ -358,8 +361,300 @@ class SettingsDialog(ModalDialog):
             ctrl, list(INFO_UPDATE_OPTIONS.keys()),
             self._on_info_update_changed, self.info_update_var
         )
+        row += 1
+
+        # 身份：世界块的一部分——身份是"世界的人口"（包声明认领 / 自定义），
+        # 按维度成立。管理收拢在这里，聊天顶栏只保留只读的当前身份。
+        self._section_label(body, row, "身份")
+        row += 1
+        row = self._build_identity_section(body, row)
 
         self._set_world_controls_locked()
+
+    # ───────────────── 身份（世界块） ─────────────────
+    def _build_identity_section(self, parent, row):
+        """身份小节：左侧全部身份列表（● = 该维度当前），右侧选中身份的详情。
+
+        与 AI 配置编辑器同款的主从布局，但有三处刻意不同：
+        - **列表点击只是选中（浏览），不认领**——翻看别人的身份不该悄悄换掉
+          自己的聊天线程，认领是右侧的显式按钮；
+        - **新建在框内完成**（右侧切换为创建表单），不弹第二层对话框；
+        - **设定不在 UI 里询问**（目前没有功能，不许诺），只随包声明只读展示。
+        自定义创建后仅可改标签，维度创建时定死（身份没有长期行为，需要长期
+        记录时由角色代记）。改动即时落盘，关闭对话框时经 ``on_identity_changed``
+        通知宿主重绑聊天。
+        """
+        self._identity_service = ChatService(world_state=self.world_state)
+        self._identity_dirty = False
+        self._identity_dims = [""] + known_dimensions()
+        self._identity_selected_id = None
+        self._identity_creating = False
+        self._identity_name_var = tk.StringVar()
+        self._identity_new_name_var = tk.StringVar()
+        self._identity_new_dim_var = tk.StringVar(value="通用")
+
+        box = ctk.CTkFrame(parent, fg_color=SETTINGS_INPUT_BG, corner_radius=8)
+        box.grid(row=row, column=0, columnspan=2, sticky='ew',
+                 padx=10, pady=(0, 8))
+        box.columnconfigure(1, weight=1)
+
+        # ---- 左：身份列表（全维度铺开，行内标注归属） ----
+        left = ctk.CTkFrame(box, fg_color="transparent")
+        left.grid(row=0, column=0, sticky='ns', padx=(10, 8), pady=10)
+        self._identity_list_frame = ctk.CTkFrame(left, fg_color="transparent")
+        self._identity_list_frame.pack(fill='x')
+        self._identity_create_btn = ctk.CTkButton(
+            left, text="＋ 新建身份", width=170, height=28,
+            command=self._begin_identity_create,
+            fg_color="transparent", text_color=SETTINGS_TEXT_SOFT,
+            hover_color=SETTINGS_HOVER, border_width=1,
+            border_color=SETTINGS_INPUT_BORDER, corner_radius=8,
+            font=ui_fonts.ui_font(12))
+        self._identity_create_btn.pack(fill='x', pady=(8, 0))
+
+        # ---- 右：详情 / 创建表单（整帧随模式重建） ----
+        self._identity_form = ctk.CTkFrame(box, fg_color="transparent")
+        self._identity_form.grid(row=0, column=1, sticky='ew', pady=10,
+                                 padx=(0, 10))
+        self._identity_form.columnconfigure(1, weight=1)
+
+        # 说明行：还有哪些维度没有认领
+        self._identity_note = ctk.CTkLabel(
+            parent, text="", anchor='w', font=ui_fonts.ui_font(11),
+            text_color=SETTINGS_TEXT_SOFT)
+        self._identity_note.grid(row=row + 1, column=0, columnspan=2,
+                                 sticky='w', padx=18, pady=(0, 8))
+
+        self._refresh_identity_editor()
+        return row + 2
+
+    def _selected_identity(self):
+        """当前在右侧表单里的身份；不在列表（刚被外部变动）时返回 None。"""
+        rows = (self._identity_service.identity_repo.load()
+                + self._identity_service.pack_identities(None))
+        return next((item for item in rows
+                     if item.id == self._identity_selected_id), None)
+
+    def _refresh_identity_editor(self):
+        """重建左侧列表与右侧表单（详情或创建）；选中项失效时回落第一个。"""
+        if not hasattr(self, "_identity_form"):
+            return
+        service = self._identity_service
+        rows = service.identity_repo.load() + service.pack_identities(None)
+        current_by_world = {}
+        for identity in rows:
+            if identity.world not in current_by_world:
+                current_by_world[identity.world] = \
+                    service.active_identity_id(identity.world)
+
+        if self._identity_selected_id not in {item.id for item in rows}:
+            self._identity_selected_id = rows[0].id if rows else None
+
+        for child in self._identity_list_frame.winfo_children():
+            child.destroy()
+        for identity in rows:
+            selected = identity.id == self._identity_selected_id
+            marker = "● " if identity.id == current_by_world[identity.world] \
+                else "○ "
+            note = f" ·{identity.world or '通用'}"
+            if identity.pack_id:
+                note += "（包）"
+            btn = ctk.CTkButton(
+                self._identity_list_frame,
+                text=f"{marker}{identity.label}{note}",
+                anchor='w', width=170, height=30,
+                command=lambda target=identity.id:
+                self._on_identity_selected(target),
+                fg_color=SETTINGS_HOVER if selected else "transparent",
+                text_color=SETTINGS_LABEL if selected else SETTINGS_TEXT_SOFT,
+                hover_color=SETTINGS_HOVER, corner_radius=6,
+                font=ui_fonts.ui_font(12))
+            if self._identity_creating:
+                # 创建中途不响应列表点击：点了会重建表单，丢掉已输入的名字
+                btn.configure(state="disabled")
+            btn.pack(fill='x', pady=(0, 4))
+        self._identity_create_btn.configure(
+            state="disabled" if self._identity_creating else "normal")
+
+        for child in self._identity_form.winfo_children():
+            child.destroy()
+        if self._identity_creating:
+            self._render_identity_create_form()
+        else:
+            selected = next((item for item in rows
+                             if item.id == self._identity_selected_id), None)
+            if selected is None:
+                ctk.CTkLabel(self._identity_form, text="（还没有身份）",
+                             anchor='w', font=_FONT,
+                             text_color=SETTINGS_TEXT_SOFT).grid(row=0, column=0)
+            else:
+                self._render_identity_detail(selected, current_by_world)
+
+        claims = service.identity_repo.claims()
+        unclaimed = [w or "通用" for w in self._identity_dims
+                     if not claims.get(w)]
+        self._identity_note.configure(
+            text=f"还没有你的维度：{'、'.join(unclaimed)}" if unclaimed else "")
+
+    @staticmethod
+    def _readonly_form_row(form, row, caption, value, sticky='w'):
+        """表单里的只读字段：标签 + 值标签，不用输入框免得暗示可编辑。
+
+        返回 (标签头, 值标签)，调用方可对空值整体 ``grid_remove``。
+        """
+        head = ctk.CTkLabel(form, text=caption, anchor='w', font=_FONT,
+                            text_color=SETTINGS_LABEL)
+        head.grid(row=row, column=0, sticky='w', padx=(0, 12), pady=(0, 6))
+        value_label = ctk.CTkLabel(form, text=value, anchor='w', justify='left',
+                                   font=ui_fonts.ui_font(12),
+                                   text_color=SETTINGS_LABEL, wraplength=240)
+        value_label.grid(row=row, column=1, sticky=sticky, pady=(0, 6))
+        return head, value_label
+
+    def _render_identity_detail(self, selected, current_by_world):
+        """详情模式：名字可改（失焦/回车提交），其余只读，认领是显式按钮。"""
+        form = self._identity_form
+        ctk.CTkLabel(form, text="名字", anchor='w', font=_FONT,
+                     text_color=SETTINGS_LABEL).grid(
+            row=0, column=0, sticky='w', padx=(0, 12), pady=(0, 6))
+        name_entry = self._make_entry(form, self._identity_name_var, width=200)
+        name_entry.grid(row=0, column=1, sticky='ew', pady=(0, 6))
+        name_entry.configure(state="disabled" if selected.pack_id else "normal")
+        name_entry.bind("<FocusOut>", self._commit_identity_name, add="+")
+        name_entry.bind(
+            "<Return>", lambda _e: self._commit_identity_name(), add="+")
+        self._identity_name_var.set(selected.label)
+
+        self._readonly_form_row(form, 1, "维度", selected.world or "通用")
+        if selected.description:
+            # 设定只随包声明出现，有内容才显示（自定义身份没有设定来源）
+            self._readonly_form_row(form, 2, "设定", selected.description,
+                                    sticky='nw')
+        self._readonly_form_row(
+            form, 3, "来源",
+            "世界包声明（只可认领）" if selected.pack_id else "自定义")
+
+        status_row = ctk.CTkFrame(form, fg_color="transparent")
+        status_row.grid(row=4, column=0, columnspan=2, sticky='ew', pady=(10, 0))
+        is_current = selected.id == current_by_world.get(selected.world)
+        ctk.CTkButton(
+            status_row, text="当前身份" if is_current else "认领为当前身份",
+            width=110, height=28,
+            state="disabled" if is_current else "normal",
+            command=self._identity_claim_selected,
+            fg_color="transparent", text_color=SETTINGS_TEXT_SOFT,
+            hover_color=SETTINGS_HOVER, border_width=1,
+            border_color=SETTINGS_INPUT_BORDER, corner_radius=8,
+            font=ui_fonts.ui_font(12)).pack(side='left')
+        self._identity_status_label = ctk.CTkLabel(
+            status_row, text="", anchor='w', font=ui_fonts.ui_font(11),
+            text_color=SETTINGS_TEXT_SOFT)
+        self._identity_status_label.pack(side='left', padx=(12, 0))
+
+    def _render_identity_create_form(self):
+        """新建模式：框内直接填名字与维度，不弹第二层对话框；不询问设定。"""
+        form = self._identity_form
+        ctk.CTkLabel(form, text="新建身份", anchor='w',
+                     font=ui_fonts.ui_font(13, "bold"),
+                     text_color=SETTINGS_LABEL).grid(
+            row=0, column=0, columnspan=2, sticky='w', pady=(0, 8))
+        ctk.CTkLabel(form, text="名字", anchor='w', font=_FONT,
+                     text_color=SETTINGS_LABEL).grid(
+            row=1, column=0, sticky='w', padx=(0, 12), pady=(0, 6))
+        self._make_entry(form, self._identity_new_name_var, width=200).grid(
+            row=1, column=1, sticky='ew', pady=(0, 6))
+        ctk.CTkLabel(form, text="维度", anchor='w', font=_FONT,
+                     text_color=SETTINGS_LABEL).grid(
+            row=2, column=0, sticky='w', padx=(0, 12), pady=(0, 6))
+        OptionButton(
+            form, values=[w or "通用" for w in self._identity_dims],
+            command=lambda _v: None, variable=self._identity_new_dim_var,
+            width=140, height=28, corner_radius=7, font=ui_fonts.ui_font(12),
+            fg_color=SETTINGS_INPUT_BG, border_color=SETTINGS_INPUT_BORDER,
+            hover_color=SETTINGS_INPUT_HOVER, text_color=SETTINGS_LABEL,
+            text_color_disabled=SETTINGS_TEXT_SOFT).grid(
+            row=2, column=1, sticky='w', pady=(0, 6))
+        ctk.CTkLabel(form,
+                     text="维度创建后不可更改；她不会知道这和别的身份是同一个人",
+                     anchor='w', font=ui_fonts.ui_font(11),
+                     text_color=SETTINGS_TEXT_SOFT).grid(
+            row=3, column=0, columnspan=2, sticky='w', pady=(0, 6))
+        actions = ctk.CTkFrame(form, fg_color="transparent")
+        actions.grid(row=4, column=0, columnspan=2, sticky='ew', pady=(6, 0))
+        ctk.CTkButton(
+            actions, text="创建身份", width=110, height=28,
+            command=self._confirm_identity_create,
+            fg_color=SETTINGS_HOVER, hover_color=SETTINGS_INPUT_HOVER,
+            text_color=SETTINGS_LABEL, corner_radius=8,
+            font=ui_fonts.ui_font(12)).pack(side='left')
+        self._make_small_button(actions, "取消",
+                                self._cancel_identity_create).pack(
+            side='left', padx=(8, 0))
+        self._identity_new_status = ctk.CTkLabel(
+            actions, text="", anchor='w', font=ui_fonts.ui_font(11),
+            text_color=SETTINGS_TEXT_SOFT)
+        self._identity_new_status.pack(side='left', padx=(12, 0))
+
+    def _on_identity_selected(self, identity_id):
+        """点列表 = 选中（浏览），不认领——换人必须走右侧的显式按钮。"""
+        self._identity_selected_id = identity_id
+        self._refresh_identity_editor()
+
+    def _mark_identity_dirty(self):
+        self._identity_dirty = True
+        self._refresh_identity_editor()
+
+    def _commit_identity_name(self):
+        """名字失焦/回车提交：改名走 repo（旧名追加进 former_labels）。"""
+        selected = self._selected_identity()
+        if selected is None or selected.pack_id:
+            return
+        new = self._identity_name_var.get().strip()
+        if not new or new == selected.label:
+            self._identity_name_var.set(selected.label)
+            return
+        if self._identity_service.rename_identity(selected.id, new):
+            self._mark_identity_dirty()
+        else:
+            self._identity_name_var.set(selected.label)
+            self._identity_status_label.configure(text="改名未生效（名字为空或超长）")
+
+    def _identity_claim_selected(self):
+        """右侧显式认领：把选中的身份设为其所属维度的当前身份。"""
+        selected = self._selected_identity()
+        if selected is None:
+            return
+        self._identity_service.set_active_identity(selected.world, selected.id)
+        self._mark_identity_dirty()
+
+    def _begin_identity_create(self):
+        self._identity_creating = True
+        self._identity_new_name_var.set("")
+        self._identity_new_dim_var.set("通用")
+        self._refresh_identity_editor()
+
+    def _cancel_identity_create(self):
+        self._identity_creating = False
+        self._refresh_identity_editor()
+
+    def _confirm_identity_create(self):
+        label = self._identity_new_name_var.get().strip()
+        if not label:
+            self._identity_new_status.configure(text="先起个名字")
+            return
+        world = "" if self._identity_new_dim_var.get() == "通用" \
+            else self._identity_new_dim_var.get()
+        if world and not self._identity_service.custom_allowed(world):
+            self._identity_new_status.configure(text="这个世界包未开放自定义身份")
+            return
+        identity = self._identity_service.create_identity(label, world)
+        if identity is None:
+            self._identity_new_status.configure(text="没能新建：该维度身份数量已满")
+            return
+        self._identity_dirty = True
+        self._identity_creating = False
+        self._identity_selected_id = identity.id
+        self._refresh_identity_editor()
 
     def _build_generation_block(self):
         card, body = self._section_card(self.content, "生成", "gen")
@@ -1202,6 +1497,14 @@ class SettingsDialog(ModalDialog):
         if getattr(self, '_closing', False):
             return
         self._flush_text_entries()
+
+        # 身份认领变了 → 通知宿主重绑聊天（gui_ref 判存在，与 apply_settings 同款）
+        if getattr(self, '_identity_dirty', False) and self.gui_ref is not None \
+                and hasattr(self.gui_ref, "on_identity_changed"):
+            try:
+                self.gui_ref.on_identity_changed()
+            except Exception as e:
+                print(f"[Warning] 身份变更回调失败: {e}")
 
         palette = self.theme_palette or DEFAULT_PALETTE
         dark_palette = self.theme_dark_palette

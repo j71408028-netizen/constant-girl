@@ -91,6 +91,8 @@ class MiniApp:
         self._closing = False
         self._unread_chat = {}       # giantess_id -> 未读回复数
         self._chat_service = None
+        # 身份管理屏的预选维度（聊天标题条「未认领 ›」进来时设置）
+        self.identity_preselect_world = ""
         # 正在跑的副本窗口（由宿主端口登记）。挂件关闭时若它还在，要先停掉
         # DPG，否则独立视口会拖住进程。
         self._active_dungeon_window = None
@@ -317,6 +319,9 @@ class MiniApp:
             return SettingsScreen(self.root, self)
         if key == "ai":
             return AIScreen(self.root, self)
+        if key == "identity":
+            from ui.mini.screens import IdentityScreen
+            return IdentityScreen(self.root, self)
         if key == "challenges":
             return ChallengesScreen(self.root, self)
         if key == "challenge":

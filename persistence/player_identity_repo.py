@@ -118,10 +118,11 @@ class PlayerIdentityRepo:
             self._write(identities, claims)
         return target
 
-    def create(self, label: str, world: str = "", tags=None,
-               description: str = ""):
+    def create(self, label: str, world: str = "", tags=None):
         """新建自定义身份并把它设为该维度的当前身份（新建后通常就要以它开聊）。
 
+        维度与设定在创建时定死、创建后不可改（身份没有长期行为，需要长期
+        记录时由角色代记），UI 不提供设定输入——身份设定只来自包声明。
         该维度自定义已达 ``IDENTITY_PER_WORLD_LIMIT``、总数达
         ``IDENTITY_TOTAL_LIMIT`` 或名字全空白时返回 None，由界面提示。
         """
@@ -137,7 +138,6 @@ class PlayerIdentityRepo:
             return None
         identity = PlayerIdentity(
             id=self._new_id(identities), label=label,
-            description=self._clean_description(description),
             world=world, tags=list(tags) if isinstance(tags, list) else [])
         identities.append(identity)
         claims[world] = identity.id
@@ -157,27 +157,6 @@ class PlayerIdentityRepo:
             return False
         identity.former_labels.append(identity.label)
         identity.label = label
-        identity.updated_at = datetime.datetime.now().isoformat()
-        self._write(identities, claims)
-        return True
-
-    def assign_world(self, identity_id: str, world: str) -> bool:
-        """把自定义身份指派到某个维度（或指回通用），id 与线程跟着走。
-
-        默认身份固定通用（它是一切维度的兜底）；目标维度自定义已满时拒绝。
-        """
-        target = normalize_identity_id(identity_id)
-        world = self._clean_world(world)
-        identities, claims = self._parse(self._read_payload())
-        identity = next((item for item in identities if item.id == target), None)
-        if identity is None or identity.id == DEFAULT_IDENTITY_ID:
-            return False
-        if identity.world == world:
-            return True
-        if world and sum(1 for item in identities
-                         if item.world == world) >= IDENTITY_PER_WORLD_LIMIT:
-            return False
-        identity.world = world
         identity.updated_at = datetime.datetime.now().isoformat()
         self._write(identities, claims)
         return True
@@ -203,9 +182,3 @@ class PlayerIdentityRepo:
         if not isinstance(label, str):
             return ""
         return " ".join(label.split())[:IDENTITY_LABEL_LIMIT]
-
-    @staticmethod
-    def _clean_description(description) -> str:
-        if not isinstance(description, str):
-            return ""
-        return " ".join(description.split())[:IDENTITY_DESCRIPTION_LIMIT]

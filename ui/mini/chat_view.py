@@ -12,16 +12,15 @@
 AI 应答完成之前（角色已"看到"即关闭，物理删除）。打开时先后台预热聊天参数再自动
 补话（有未读→回复未读；间隔够久→可能主动搭话）。AI 请求都在后台线程执行。
 
-标题条上的身份键是「玩家身份」而非角色：每个身份在角色眼里都是另一个人，各有
-独立的消息、好感、记忆与话题。点开是原生菜单（每项带自己的未读数，末尾可新建
-身份），切换只是换线程，旧线程暂停。角色卡上的未读徽标取所有身份的总和。
+标题条上的身份短名是「玩家身份」而非角色：每个身份在角色眼里都是另一个人，各有独立的
+消息、好感、记忆与话题。切换与新建的入口在设置 → 身份（短名可点按进管理屏，未认领时
+显示「未认领 ›」），切换只是换线程，旧线程暂停。角色卡上的未读徽标取所有身份的总和。
 
 聊天对象就是主界面当前载入的角色：换人先回角色档案屏载入另一位。
 """
 
 import threading
 import tkinter as tk
-from tkinter import simpledialog
 
 from core.models import DEFAULT_IDENTITY_ID, ChatMessage, normalize_identity_id
 from services.chat import should_reconcile
@@ -55,8 +54,6 @@ class MiniChatView(px.Panel):
         self.identity_id = DEFAULT_IDENTITY_ID
         # 角色所在维度：身份池按维度取（打开聊天时解析，会话中不随位置变化）
         self._world = ""
-        self._identity_var = tk.StringVar(value=DEFAULT_IDENTITY_ID)
-        self._identity_menu = None        # 弹出中的菜单（防 GC）
         self._pending = False
         self._recall_requested = False
         self._pending_row = None
@@ -87,12 +84,14 @@ class MiniChatView(px.Panel):
         self._attitude_label = px.label(header, "", tone="text_dim",
                                         size=MARK_SIZE)
         self._attitude_label.pack(side='right', padx=4)
-        # 身份键：当前身份短名（带自己的未读数），点开是身份菜单
-        self._identity_btn = px.PixelButton(header, "身份",
-                                            self._show_identity_menu,
-                                            tone="text_dim", size=MARK_SIZE,
-                                            width=64, height=20)
-        self._identity_btn.pack(side='right', padx=2, pady=2)
+        # 当前身份只读短名：入口在设置 → 身份（这里只回答"我现在以谁在说话"）；
+        # 该维度未认领时显示「未认领 ›」，点按进身份管理屏
+        self._identity_label = px.label(header, "身份", tone="text_dim",
+                                        size=MARK_SIZE)
+        self._identity_label.pack(side='right', padx=2, pady=2)
+        self._identity_label.configure(cursor="hand2")
+        self._identity_label.bind(
+            "<Button-1>", lambda _e: self._open_identity_screen())
 
         container = px.transparent(self)
         container.pack(fill='both', expand=True, padx=4, pady=(0, 2))
@@ -143,7 +142,7 @@ class MiniChatView(px.Panel):
                                            identity_id=self.identity_id)
         self._title_label.configure(text=f"✉ 与 {state.name} 聊天{nick}")
         self._attitude_label.configure(text=f"态度 {self.chat_state.attitude:+d}")
-        self._refresh_identity_button()
+        self._refresh_identity_label()
         self._render_messages()
 
         # 投递节奏控制器：到点重载/重渲染/"正在输入"/标记已读
@@ -176,59 +175,27 @@ class MiniChatView(px.Panel):
                                             identity_id=identity_id)
         self._attitude_label.configure(text=f"态度 {self.chat_state.attitude:+d}")
         self._render_messages()
-        self._refresh_identity_button()
+        self._refresh_identity_label()
         self._delivery.attach(self.state, identity_id)
         self.after(80, self._prewarm_then_catchup)
 
-    def _refresh_identity_button(self):
-        """标题条身份键：当前身份短名 + 它自己的未读数。"""
+    def _refresh_identity_label(self):
+        """标题条当前身份短名；该维度未认领时显示「未认领 ›」引导去管理屏。"""
         service = self.app.chat_service()
         identity = next((item for item in service.identities(self._world)
                          if item.id == self.identity_id), None)
-        label = identity.label if identity is not None else "身份"
-        short = label if len(label) <= 5 else label[:4] + "…"
-        count = (service.unread_by_identity(self.state.giantess_id)
-                 .get(self.identity_id, 0)) if self.state is not None else 0
-        self._identity_btn.configure(text=f"{short} •{count}" if count else short)
-        self._identity_var.set(self.identity_id)
+        claims = service.identity_repo.claims()
+        if self._world and not claims.get(self._world):
+            self._identity_label.configure(text="未认领 ›")
+        else:
+            short = identity.label if identity is not None else "身份"
+            self._identity_label.configure(
+                text=short if len(short) <= 5 else short[:4] + "…")
 
-    def _show_identity_menu(self):
-        """身份菜单：每项带自己的未读数，末尾可新建身份。"""
-        if self.state is None:
-            return
-        service = self.app.chat_service()
-        unread = service.unread_by_identity(self.state.giantess_id)
-        menu = tk.Menu(self, tearoff=0)
-        for identity in service.identities(self._world):
-            count = unread.get(identity.id, 0)
-            text = f"{identity.label} •{count}" if count else identity.label
-            menu.add_radiobutton(
-                label=text, value=identity.id, variable=self._identity_var,
-                command=lambda target=identity.id: self.switch_identity(target))
-        menu.add_separator()
-        menu.add_command(label="＋ 新建身份", command=self._create_identity)
-        self._identity_menu = menu      # 持有引用，避免回调前被回收
-        try:
-            menu.tk_popup(self._identity_btn.winfo_rootx(),
-                          self._identity_btn.winfo_rooty()
-                          + self._identity_btn.winfo_height())
-        finally:
-            menu.grab_release()
-
-    def _create_identity(self):
-        """新建身份：挂件没有输入屏，借系统输入框取名字（与导出对话框同理）。"""
-        label = simpledialog.askstring(
-            "新建身份", "给这个身份起个名字\n（她不会知道这与别的身份是同一个人）",
-            parent=self)
-        label = (label or "").strip()
-        if not label:
-            return
-        identity = self.app.chat_service().create_identity(label, self._world)
-        if identity is None:
-            self._set_status("这里不能新建：身份数量已满，或这个世界不开放自定义身份",
-                             tone="danger")
-            return
-        self.switch_identity(identity.id)
+    def _open_identity_screen(self):
+        """身份短名点按：进身份管理屏（预选当前维度）。"""
+        self.app.identity_preselect_world = self._world
+        self.app.push_screen("identity")
 
     def _write_hint(self):
         px.label(self.listing.body, "还没有载入角色。", tone="text_dim",

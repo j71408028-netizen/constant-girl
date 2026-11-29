@@ -4,7 +4,7 @@
 - 身份仓库新形状（claims + custom）：空档即只有默认身份、认领指针原始存取；
 - 旧形状（identities / active_identity_id）一次性迁移：id 不变、全部归通用，
   线程键不变；
-- 新建/改名（former_labels）/指派维度与每维度、总数上限；
+- 新建（维度与设定创建时定死）/改名（former_labels）与每维度、总数上限；
 - 身份池按维度合并：默认兜底恒在，包声明条目带包前缀 id，坏条目跳过；
 - 认领指针的兜底链（维度认领 → 通用认领 → 默认身份）与非法指向拒绝；
 - 包声明维度默认封闭自定义身份，allow_custom_identities 开放，通用与
@@ -161,19 +161,8 @@ def check_repo_edges() -> list:
            sum(1 for item in repo.load() if item.world == "TH"))
     _check(problems, "通用不占维度名额：满维度后通用仍可新建",
            repo.create("通用人") is not None)
-    _check(problems, "指派进满维度应被拒绝",
-           not repo.assign_world(next(item.id for item in repo.load()
-                                      if item.world == ""), "TH"))
 
-    # 指派与默认身份保护
-    movable = repo.create("流浪", "")
-    _check(problems, "指派到未满维度应成功",
-           repo.assign_world(movable.id, "RW")
-           and next(item for item in repo.load()
-                    if item.id == movable.id).world == "RW")
-    _check(problems, "指派回通用应成功", repo.assign_world(movable.id, ""))
-    _check(problems, "默认身份不可指派",
-           not repo.assign_world(DEFAULT_IDENTITY_ID, "TH"))
+    # 包身份不在仓库里：rename 应返回 False
     _check(problems, "包身份不在仓库里，rename 应返回 False",
            not repo.rename("townlife-nightshift", "改名"))
 

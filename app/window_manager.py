@@ -352,6 +352,15 @@ class MainWindowManager:
         if hasattr(self, 'generator_panel'):
             self.generator_panel.update_world_setting(world_setting)
 
+    def on_identity_changed(self):
+        """设置页改了身份认领：探索页重绑当前聊天并刷未读徽标。
+
+        设置页可能在任意页打开，探索页没建过就跳过（下次进入时按认领取）。
+        """
+        if hasattr(self, 'generator_panel') and hasattr(
+                self.generator_panel, "on_identity_changed"):
+            self.generator_panel.on_identity_changed()
+
     def on_material_table_changed(self, group):
         """取材表整组切换：四张表一起换，再刷新依赖它们的选择器。"""
         self.context.update_material_table(group)

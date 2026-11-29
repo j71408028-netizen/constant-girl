@@ -37,12 +37,10 @@ from services.chat import (ChatService, should_reconcile,
 from services.profile import world_of_character
 from ui.ctk.avatar import AvatarFrame, COMPACT_AVATAR_SIZE
 from ui.ctk.chat_time import message_moment, time_marker_text
-from ui.ctk.dialogs import InputDialog
 from ui.ctk.theme import (
     FB_BLUE, FB_BTN, FB_BTN_HOVER, FB_CARD_BG, FB_CHIP_BG, FB_CHIP_HOVER,
     FB_MUTED, INTRO_BORDER,
 )
-from ui.ctk.widgets import OptionButton
 from ui.ctk import fonts as ui_fonts
 
 
@@ -62,11 +60,10 @@ class ChatPanel(ctk.CTkFrame):
         self.host = host
         self.state: CharacterSnapshot = None
         self.chat_state = None
-        # 当前绑定的玩家身份与下拉项（显示文本 → 身份 id，随未读点一起重建）
+        # 当前绑定的玩家身份（显示文本 → 身份 id 的下拉项已随入口迁移删除）
         self.identity_id = DEFAULT_IDENTITY_ID
         # 角色所在维度：身份池按维度取（打开聊天时解析，会话中不随位置变化）
         self._world = ""
-        self._identity_pairs = []
         self._pending = False
         self._recall_requested = False
         self._pending_row = None          # 待撤回的玩家消息气泡行
@@ -104,19 +101,18 @@ class ChatPanel(ctk.CTkFrame):
                       fg_color=FB_CHIP_BG, text_color=FB_MUTED,
                       hover_color=FB_CHIP_HOVER, corner_radius=12,
                       command=self._close).pack(side='right')
-        # 身份选择器：换身份 = 换一条互不相通的聊天线（角色眼里是另一个人）
-        self.identity_btn = OptionButton(
-            header, values=[], command=self._on_identity_pick,
-            width=96, height=24, corner_radius=12,
-            border_color=INTRO_BORDER, font=ui_fonts.ui_font(11),
-            placeholder="身份")
-        self.identity_btn.pack(side='right', padx=(0, 4))
-        ctk.CTkButton(header, text="＋", width=24, height=24,
-                      font=ui_fonts.ui_font(11),
-                      fg_color=FB_CHIP_BG, text_color=FB_MUTED,
-                      hover_color=FB_CHIP_HOVER, corner_radius=12,
-                      command=self._create_identity).pack(side='right',
-                                                          padx=(0, 2))
+        # 当前身份只读短名与未认领提示：切换与新建的入口在设置 → 世界 → 身份，
+        # 这里只回答"我现在以谁在说话"（切换可以变重，确认自己是谁不能藏起来）
+        self._identity_label = ctk.CTkLabel(
+            header, text="", font=ui_fonts.ui_font(11),
+            text_color=FB_MUTED, anchor="e")
+        self._identity_label.pack(side='right', padx=(0, 6))
+        self._unclaimed_label = ctk.CTkLabel(
+            header, text="", font=ui_fonts.ui_font(10),
+            text_color=FB_MUTED, anchor="e", cursor="hand2")
+        self._unclaimed_label.pack(side='right', padx=(0, 2))
+        self._unclaimed_label.bind(
+            "<Button-1>", lambda _e: self._open_identity_settings())
         self.title_label = ctk.CTkLabel(header, text="💬 聊天",
                                         font=ui_fonts.ui_font(14, "bold"),
                                         text_color=FB_BLUE, anchor="w")
@@ -167,11 +163,11 @@ class ChatPanel(ctk.CTkFrame):
             self.chat_state = None
             self._render_messages()
             return
-        # 打开聊天沿用该维度的认领身份；换角色/换身份都要重新拉一次身份列表
+        # 打开聊天沿用该维度的认领身份；换角色/换身份都要重读一次当前名
         self._world = world_of_character(state)
         self.identity_id = self._chat_service.active_identity_id(self._world)
         self._reset_thread()
-        self._refresh_identities()
+        self._refresh_identity_label()
         # attach 会立即 load_chat（含到点提升）→ on_reload 渲染并标记已读
         self._delivery.attach(state, self.identity_id)
         # 打开聊天时先后台预热聊天参数（首次聊天前由 AI 一次性决定，
@@ -187,8 +183,21 @@ class ChatPanel(ctk.CTkFrame):
         self.identity_id = identity_id
         self._chat_service.set_active_identity(self._world, identity_id)
         self._reset_thread()
-        self._refresh_identities()
+        self._refresh_identity_label()
         self._delivery.attach(self.state, identity_id)
+        self.after(80, self._prewarm_then_catchup)
+
+    def rebind_identity(self):
+        """设置页改了该维度的认领：重取当前身份，变了就换线程（不写指针）。"""
+        if self.state is None:
+            return
+        target = self._chat_service.active_identity_id(self._world)
+        self._refresh_identity_label()
+        if target == self.identity_id:
+            return
+        self.identity_id = target
+        self._reset_thread()
+        self._delivery.attach(self.state, target)
         self.after(80, self._prewarm_then_catchup)
 
     def _reset_thread(self):
@@ -200,43 +209,26 @@ class ChatPanel(ctk.CTkFrame):
         self._expire_recall()
         self.send_btn.configure(state='normal', text="发送")
 
-    def _refresh_identities(self):
-        """重建身份下拉：标签 + 该身份自己的未读点；重名补 id 片段以便区分。"""
-        identities = self._chat_service.identities(self._world)
-        unread = (self._chat_service.unread_by_identity(self.state.giantess_id)
-                  if self.state is not None else {})
-        pairs, used = [], set()
-        for identity in identities:
-            label = identity.label
-            if label in used:
-                label = f"{label}·{identity.id[:4]}"
-            used.add(label)
-            count = unread.get(identity.id, 0)
-            pairs.append((f"{label} •{count}" if count else label, identity.id))
-        self._identity_pairs = pairs
-        self.identity_btn.configure(values=[text for text, _ in pairs])
-        for text, identity_id in pairs:
-            if identity_id == self.identity_id:
-                self.identity_btn.set(text)
-                break
-
-    def _on_identity_pick(self, choice: str):
-        self.switch_identity(dict(self._identity_pairs).get(
-            choice, DEFAULT_IDENTITY_ID))
-
-    def _create_identity(self):
-        """新建一个玩家身份并立刻切过去（新建后通常就要以它开聊）。"""
-        dialog = InputDialog(
-            self, title="新建玩家身份",
-            prompt="给这个身份起个名字\n她不会知道这和别的身份是同一个人")
-        label = (dialog.get_input() or "").strip()
-        if not label:
+    def _refresh_identity_label(self):
+        """只读当前身份短名 + 未认领提示（点击去设置，预选当前维度）。"""
+        if self.state is None:
+            self._identity_label.configure(text="")
+            self._unclaimed_label.configure(text="")
             return
-        identity = self._chat_service.create_identity(label, self._world)
-        if identity is None:
-            self._set_status("这里不能新建：身份数量已满，或这个世界不开放自定义身份")
-            return
-        self.switch_identity(identity.id)
+        identity = next((item for item in self._chat_service.identities(self._world)
+                         if item.id == self.identity_id), None)
+        self._identity_label.configure(
+            text=identity.label if identity is not None else "身份")
+        claims = self._chat_service.identity_repo.claims()
+        unclaimed = bool(self._world) and not claims.get(self._world)
+        self._unclaimed_label.configure(
+            text="这一维度还没有你 ›" if unclaimed else "")
+
+    def _open_identity_settings(self):
+        """提示行点击：打开设置，身份小节的说明行会列出未认领的维度。"""
+        opener = getattr(self.app, "open_settings", None)
+        if callable(opener):
+            opener()
 
     def _refresh_avatar(self):
         """顶部紧凑头像框：取介绍卡解析好的同一份头像母本，按本框尺寸显示。

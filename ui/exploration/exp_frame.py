@@ -288,6 +288,12 @@ class ExplorationPanel(ctk.CTkFrame):
         self.chat_panel.set_state(None)
         self._refresh_chat_badge()
 
+    def on_identity_changed(self):
+        """设置页改了身份认领：聊天开着就重绑，未读徽标无论如何都刷。"""
+        if self._chat_open and self.current_state is not None:
+            self.chat_panel.rebind_identity()
+        self._refresh_chat_badge()
+
     def _refresh_chat_badge(self):
         """未读徽标 = 各身份线程未读之和，减去正在看的那条线程。"""
         if self.current_state is None:
