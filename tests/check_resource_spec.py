@@ -9,7 +9,7 @@
 1. ``core.resource_spec`` 的声明自洽（类型 id 合规、容器合法、primary 含占位…）；
 2. 从声明派生的三张映射与替换前的常量等价（``world_pack`` /
    ``resource_settings_repo`` 的现值）——这一条是「改派生不改行为」的证明；
-3. ``data/`` 下每个资源目录都能在注册表里找到对应类型与存储根；
+3. ``data/packs`` 下每个资源目录都能在注册表里找到对应类型；
 4. 信封读写往返：缺字段补齐不写回、未知字段保留、内容哈希稳定；
 5. 打包成员核对与 ``world_pack`` 的旧实现在同一批输入上结论一致。
 
@@ -147,22 +147,20 @@ check(not _duplicates, "类型清单只在注册表里定义一次", _duplicates
 
 # ---------------- 3. data/ 覆盖 ----------------
 if os.path.isdir(_DATA):
-    registered = {(spec.root, spec.type_id) for spec in RESOURCE_TYPES}
-    for root in ("packs", "static"):
-        base = os.path.join(_DATA, root)
-        if not os.path.isdir(base):
-            continue
+    registered = {spec.type_id for spec in RESOURCE_TYPES}
+    base = os.path.join(_DATA, "packs")
+    if os.path.isdir(base):
         for name in sorted(os.listdir(base)):
             if name.startswith(".") or name == "__pycache__":
                 continue
             if not os.path.isdir(os.path.join(base, name)):
                 continue
-            check((root, name) in registered,
-                  f"data/{root}/{name} 未在资源注册表中声明",
-                  sorted(f"{r}/{t}" for r, t in registered))
+            check(name in registered,
+                  f"data/packs/{name} 未在资源注册表中声明",
+                  sorted(registered))
     # 已声明的类型：列出的 id 必须真的能定位到主文件（不允许出现幻影 id）
     for spec in RESOURCE_TYPES:
-        directory = os.path.join(_DATA, spec.root, spec.type_id)
+        directory = os.path.join(_DATA, "packs", spec.type_id)
         if not os.path.isdir(directory):
             continue
         ids = registry.list_ids(spec.type_id, _DATA)
@@ -392,7 +390,7 @@ try:
           "带后缀容器只剥声明后缀")
 
     # 取材表：多成员容器（一个目录 = 一组四张 CSV，成员可缺席回落）
-    material_dir = os.path.join(_tmp, "static", "materials", "default")
+    material_dir = os.path.join(_tmp, "packs", "materials", "default")
     os.makedirs(material_dir, exist_ok=True)
     for member_key, header in (
             ("names", ["surname", "ppm", "name", "nick"]),
@@ -571,8 +569,8 @@ check(resource_sync.entry_state(_diff, "landmarks", "same") == resource_sync.IN_
 for spec in RESOURCE_TYPES:
     _root = registry.read_dir(spec.type_id, _DATA)
     check(os.path.basename(_root) == spec.type_id, f"{spec.type_id} 目录名即类型 id")
-    check(os.path.dirname(_root) == os.path.join(_DATA, spec.root),
-          f"{spec.type_id} 落在声明的存储根内", _root)
+    check(os.path.dirname(_root) == os.path.join(_DATA, "packs"),
+          f"{spec.type_id} 落在 packs 根内", _root)
 check(set(registry.MULTI_PICK_TYPES) | set(registry.SINGLE_PICK_TYPES)
       == set(type_ids()), "选择粒度覆盖全部可打包类型")
 

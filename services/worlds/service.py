@@ -361,7 +361,6 @@ class WorldManager:
     def _copy_resources(self, manifest: WorldPackManifest, installed: str,
                         challenge_mgr=None) -> None:
         packs_root = os.path.join(self.data_dir, "packs")
-        static_root = os.path.join(self.data_dir, "static")
         renamed = {}
         # 地标风格：单个 CSV 主文件，注册地址随行改名。
         styles = manifest.resources.get("landmarks", [])
@@ -403,7 +402,7 @@ class WorldManager:
                                  os.path.join(dst_dir, dst + _ADDR_SUFFIX))
         # 取材表：整组目录搬回自由层（四个成员一起走，组名冲突时整体改名）。
         for group in manifest.resources.get("materials", []):
-            dst_dir = os.path.join(static_root, "materials")
+            dst_dir = os.path.join(packs_root, "materials")
             os.makedirs(dst_dir, exist_ok=True)
             dst = self._target_name(dst_dir, group, "", manifest)
             src_dir = os.path.join(installed, "materials", group)
@@ -459,13 +458,13 @@ class WorldManager:
                             challenge_mgr._register_key(f"{dst}.chal", key)
                         except Exception as e:
                             print(f"[WorldPack] 附带挑战包秘钥注册失败 {dst}.chal: {e}")
-        # 行为包是静态资源目录，目录名冲突时整体改名。
+        # 行为包是代码目录资源，目录名冲突时整体改名。
         for behavior in manifest.resources.get("behaviors", []):
             src = resolve_behavior_source(
                 os.path.join(installed, "behaviors"), behavior)
             if src is None:
                 continue
-            dst_dir = os.path.join(static_root, "behaviors")
+            dst_dir = os.path.join(packs_root, "behaviors")
             os.makedirs(dst_dir, exist_ok=True)
             dst = self._target_name(dst_dir, behavior, "", manifest)
             self._copy_behavior_pack(src, os.path.join(dst_dir, dst))
@@ -640,12 +639,12 @@ class WorldManager:
                 collected.append(filename)
         if collected:
             resources["challenges"] = collected
-        # 行为包只能单选：优先静态目录，其次当前激活世界包内的同名目录。
+        # 行为包只能单选：优先开发目录，其次当前激活世界包内的同名目录。
         behavior_names = selected.get("behaviors", [])[:1]
         if behavior_names:
             name = behavior_names[0]
             src = resolve_behavior_source(
-                os.path.join(self.data_dir, "static", "behaviors"), name)
+                os.path.join(self.data_dir, "packs", "behaviors"), name)
             if src is None and self.world_state.active:
                 pack_root = self.world_state.pack_root()
                 if pack_root:

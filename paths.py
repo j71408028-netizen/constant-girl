@@ -103,24 +103,9 @@ def template_dir() -> str:
     return os.path.join(assets_dir(), "templates")
 
 
-def names_dir() -> str:
-    """返回静态姓名表目录（默认为 <数据目录>/static/names）。"""
-    return os.path.join(data_dir(), "static", "names")
-
-
-def presets_dir() -> str:
-    """返回静态身材表目录（默认为 <数据目录>/static/presets）。"""
-    return os.path.join(data_dir(), "static", "presets")
-
-
-def personalities_dir() -> str:
-    """返回静态性格表目录（默认为 <数据目录>/static/personalities）。"""
-    return os.path.join(data_dir(), "static", "personalities")
-
-
 def behaviors_dir() -> str:
-    """返回静态行为包目录（默认为 <数据目录>/static/behaviors）。"""
-    return os.path.join(data_dir(), "static", "behaviors")
+    """返回行为包开发目录（默认为 <数据目录>/packs/behaviors）。"""
+    return os.path.join(data_dir(), "packs", "behaviors")
 
 
 def worlds_dir() -> str:
@@ -176,11 +161,6 @@ def _bootstrap_packaged_data() -> None:
     if not os.path.exists(packs_target) and os.path.isdir(packs_source):
         os.makedirs(target, exist_ok=True)
         shutil.copytree(packs_source, packs_target)
-    static_target = os.path.join(target, "static")
-    static_source = os.path.join(resource_root(), "data", "static")
-    if not os.path.exists(static_target) and os.path.isdir(static_source):
-        os.makedirs(target, exist_ok=True)
-        shutil.copytree(static_source, static_target)
     os.makedirs(os.path.join(target, "user"), exist_ok=True)
     os.makedirs(os.path.join(target, "archives"), exist_ok=True)
 

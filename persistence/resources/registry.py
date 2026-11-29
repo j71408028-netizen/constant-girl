@@ -89,9 +89,9 @@ def _spec(type_id: str):
 
 
 def free_dir(type_id: str, data_dir: str = DEFAULT_DATA_DIR) -> str:
-    """自由目录：``<data>/packs/<type>`` 或 ``<data>/static/<type>``。"""
-    spec = _spec(type_id)
-    return os.path.join(data_dir, spec.root, spec.type_id)
+    """自由目录：``<data>/packs/<type>``。"""
+    _spec(type_id)
+    return os.path.join(data_dir, "packs", type_id)
 
 
 def pack_dir(type_id: str, world_state) -> Optional[str]:

@@ -68,8 +68,8 @@ def worlds_dir(data_dir: str = "data") -> str:
 
 
 def behaviors_dir(data_dir: str = "data") -> str:
-    """返回静态行为包目录（默认为 <数据目录>/static/behaviors）。"""
-    return os.path.join(data_dir, "static", "behaviors")
+    """返回行为包开发目录（默认为 <数据目录>/packs/behaviors）。"""
+    return os.path.join(data_dir, "packs", "behaviors")
 
 
 def is_behavior_pack_name(name: str) -> bool:
@@ -79,7 +79,7 @@ def is_behavior_pack_name(name: str) -> bool:
 
 
 def list_behavior_packs(data_dir: str = "data") -> List[str]:
-    """列出静态行为包目录下的可用包名（子文件夹名，忽略缓存目录）。"""
+    """列出行为包开发目录下的可用包名（子文件夹名，忽略缓存目录）。"""
     root = behaviors_dir(data_dir)
     if not os.path.isdir(root):
         return []

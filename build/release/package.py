@@ -83,7 +83,7 @@ COLLECT_ALL_IMPORTS = (
 
 #: 随包发布的只读资源目录（存在才收）。用户数据（data/user、data/archives）**不进包**：
 #: 打包版首次启动时会自行在系统用户数据目录里生成。
-DATA_DIRS = ("assets", "data/packs", "data/static")
+DATA_DIRS = ("assets", "data/packs")
 
 #: 图标候选（按顺序取第一个存在的）。Windows 用 .ico；macOS 要 .icns，缺省时退回
 #: PyInstaller 默认图标（本仓暂无 .icns）。

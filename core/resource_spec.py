@@ -2,7 +2,7 @@
 
 「资源」指成组、可替换、可打包的内容：地标风格、描述风格、副本方案、取材表、
 挑战包、行为包、话题表、小游戏。本模块只声明**有哪些类型、每种长什么样**——容器形状、
-主文件命名、字段清单、id 规则、关联的资源设置键、自由存储根。这里不做任何 IO，
+主文件命名、字段清单、id 规则、关联的资源设置键。这里不做任何 IO，
 也不 import persistence：路径定位与读写分别落在
 ``persistence/resources/registry.py`` 与 ``persistence/resources/envelope.py``。
 
@@ -62,9 +62,6 @@ CONTAINERS = (
     "py_package",    # 一个目录即一份 Python 包
     "opaque",        # 不可解释的整包（加密归档等），只有文件名可外读
 )
-
-#: 自由存储根（相对数据目录）。世界包内一律按类型 id 平铺，与本字段无关。
-ROOTS = ("packs", "static")
 
 #: 字段取值种类。CSV 的列与 JSON 的键共用同一套。
 FIELD_KINDS = ("str", "text", "int", "float", "number", "bool", "list", "dict")
@@ -132,8 +129,7 @@ class ResourceTypeSpec:
     - ``primary``：主文件相对路径模板，必须含 ``{id}``，如 ``{id}``（无后缀的
       JSON 容器）/ ``{id}/config.json`` / ``{id}.csv``；
     - ``config``：目录型容器内的可选配置 JSON 路径模板，如 ``{id}/config.json``；
-    - ``root``：自由目录所在的存储根（``packs`` = 用户可写素材，``static`` = 内置随包素材）；
-    - ``id_required``：载荷内必须自带 ``id``（目录型容器才有地方放）；
+        - ``id_required``：载荷内必须自带 ``id``（目录型容器才有地方放）；
       其余类型的 id 取自容器名，信封里的 ``id`` 只做冗余校验；
     - ``settings_keys``：指向本类型的资源设置键（选择态）；
     - ``packable``：可进世界包；
@@ -157,7 +153,6 @@ class ResourceTypeSpec:
     primary: str
     config: str = ""
     label: str = ""
-    root: str = "packs"
     fields: Tuple[FieldSpec, ...] = ()
     id_required: bool = False
     settings_keys: Tuple[str, ...] = ()
@@ -418,7 +413,6 @@ RESOURCE_TYPES: Tuple[ResourceTypeSpec, ...] = (
         primary="{id}/names.csv",
         label="取材表",
         id_prefix="material",
-        root="static",
         members=MATERIAL_MEMBERS,
         settings_keys=("material_table",),
         max_items=1,
@@ -452,7 +446,6 @@ RESOURCE_TYPES: Tuple[ResourceTypeSpec, ...] = (
         primary="{id}/*.py",
         label="行为包",
         id_prefix="behavior",
-        root="static",
         max_items=1,
         id_pattern=r"^[A-Za-z_][A-Za-z0-9_]*$",
         ui_pick="single",
@@ -585,8 +578,6 @@ def check_spec_consistency() -> list:
         seen.add(spec.type_id)
         if spec.container not in CONTAINERS:
             problems.append(f"{spec.type_id}: 未知容器 {spec.container!r}")
-        if spec.root not in ROOTS:
-            problems.append(f"{spec.type_id}: 未知存储根 {spec.root!r}")
         if "{id}" not in spec.primary:
             problems.append(f"{spec.type_id}: primary 缺少 {{id}} 占位")
         if spec.container not in ("json_dir", "py_package", "csv_dir",

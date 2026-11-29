@@ -4,7 +4,7 @@
 ``resources.behaviors`` 单元素列表声明。目录内每个 Python 模块需定义 ``register(runtime)``
 入口，在函数内通过 ``runtime.override(target, impl)`` 注册对可覆盖目标
 （``CreationService`` / ``StateService`` / ``logic`` / ``profile``）的实现覆盖。
-静态开发副本存放在 ``data/static/behaviors/<pack>/``，只能通过世界包启用。
+开发副本存放在 ``data/packs/behaviors/<pack>/``，只能通过世界包启用。
 
 可覆盖目标分两种细度：
 

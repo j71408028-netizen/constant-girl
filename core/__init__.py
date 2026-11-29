@@ -35,6 +35,6 @@ PIL 与标准库；对应地，``PIL`` 已退出守卫的「下层禁 UI 框架�
 ``core/logic/__init__.py`` 薄壳再导出全部公开名）里的
 ``@behavior_hook("logic", "format_size")`` 拼出的 key 是 ``"logic.format_size"``，
 这个 key 是**已部署世界包行为包的公开契约**（示例见
-``data/static/behaviors/imperial_units/``）。重命名本包或重排文件时，**不得**
+``data/packs/behaviors/imperial_units/``）。重命名本包或重排文件时，**不得**
 把它改成 ``"core.logic.format_size"``——那会让用户已安装的行为包静默失效。
 """

@@ -18,7 +18,7 @@
 
 **行为包 hook key 不是模块路径**：各子模块里 ``@behavior_hook("logic", "format_size")``
 拼出的 key 是 ``"logic.format_size"``，这个 key 是**已部署世界包行为包的公开契约**
-（示例见 ``data/static/behaviors/``）。scope ``"logic"`` 与文件在哪个模块无关，
+（示例见 ``data/packs/behaviors/``）。scope ``"logic"`` 与文件在哪个模块无关，
 重命名或再重排文件时**不得**把它改成 ``"core.logic.format_size"``——那会让用户
 已安装的行为包静默失效。
 """

@@ -24,7 +24,6 @@ $Name = (& $Python -c "import paths; print(paths.APP_SLUG)").Trim()
     --icon assets\icons\icon.ico `
     --add-data "assets;assets" `
     --add-data "data\packs;data\packs" `
-    --add-data "data\static;data\static" `
     --collect-all customtkinter `
     --collect-all imgui_bundle `
     --collect-all PIL `

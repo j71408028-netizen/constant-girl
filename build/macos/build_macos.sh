@@ -27,7 +27,6 @@ pyinstaller \
   --name "$NAME" \
   --add-data "assets:assets" \
   --add-data "data/packs:data/packs" \
-  --add-data "data/static:data/static" \
   --collect-all customtkinter \
   --collect-all imgui_bundle \
   --collect-all PIL \

@@ -15,7 +15,7 @@
 # - 只在 Linux 上跑；PyInstaller 不做交叉编译，Windows/macOS 包各自在对应系统上打。
 # - 不带 --collect-all zai：项目没有该依赖（残留引用，见 linux_compat_plan §2.3-3）。
 # - 打包版数据目录走 XDG：$XDG_DATA_HOME/constant-girl/data（默认
-#   ~/.local/share/constant-girl/data），首启从包内 data/packs、data/static 拷贝；
+#   ~/.local/share/constant-girl/data），首启从包内 data/packs 拷贝；
 #   源码运行仍用仓库内 data/（见 paths.py）。
 # - graphviz 的 dot 不再是依赖：编辑器关系图改为自绘画布（见
 #   docs/designs/dungeon/script.md §9.1），打包无外部可选依赖。
@@ -66,7 +66,6 @@ PYINSTALLER_ARGS=(
     --paths "$ROOT"
     --add-data "assets:assets"
     --add-data "data/packs:data/packs"
-    --add-data "data/static:data/static"
     --collect-all customtkinter
     --collect-all imgui_bundle
     --collect-all PIL
@@ -158,7 +157,6 @@ DATA_ROOT="$WORK/xdg/$NAME/data"
 BOOTSTRAPPED=0
 for _ in $(seq 1 120); do
     if [ -d "$DATA_ROOT/user" ] && [ -d "$DATA_ROOT/packs" ] \
-            && [ -d "$DATA_ROOT/static" ] && [ -d "$DATA_ROOT/archives" ]; then
         BOOTSTRAPPED=1
         break
     fi
