@@ -319,7 +319,7 @@ check("nick_composer 模块已移除",
           os.path.abspath(__file__))), "services", "nick_composer.py")))
 check("内置组已无 nick_fragments.csv",
       not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(
-          os.path.abspath(__file__))), "data", "static", "materials", "default",
+          os.path.abspath(__file__))), "data", "packs", "materials", "default",
           "nick_fragments.csv")))
 
 print()
