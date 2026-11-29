@@ -64,6 +64,7 @@ challenges/<name>.chal                         # 秘钥记录在包内 challenge
 behaviors/<pack>/*.py
 topics/<table>                                 # 整表替换，主文件不带后缀
 minigames/<id>/manifest.json
+identities.json                                # （可选）聊天身份表，随包分发的"世界人口"
 icon.png                                       # 封面，随目录打包自动带上，不进清单
 ```
 
@@ -73,12 +74,30 @@ icon.png                                       # 封面，随目录打包自动�
 
 旧版 `quips/<style>` 单文件布局不再接受，导入时会按「缺少 `quips.csv`」报错。
 
+可选的 `identities.json` 声明这个世界的聊天身份（"人口"）：玩家打开某个维度的聊天时，
+身份池会并入本包在该维度声明的条目，玩家认领其中一个来开聊。形状：
+
+```json
+{"identities": [
+  {"id": "nightshift", "world": "TH", "label": "夜班的我",
+   "tags": ["夜班"], "description": "第三区的夜班调度员"}
+]}
+```
+
+`id` 为 1-32 位小写字母/数字/下划线（加载时会限定成 `<world_id>-<id>`，与其它包、
+与玩家自建身份天然不撞，也是聊天线程的文件名）；`world` 必须是清单 `worlds` 里声明过
+的维度；`label` ≤ 24 字、`description` ≤ 200 字、`tags` ≤ 6 个且每个 ≤ 12 字。包身份
+玩家不可改名——它们是这个世界既有的人，玩家只能认领。清单里写
+`allow_custom_identities: true` 才允许玩家在这些维度自建身份；通用维度与未声明的
+维度不受此开关限制。
+
 ## 4. 导入：解包时的六道检查
 
 导入依次做这些事，任何一步不过就整体放弃、不留半成品：
 
 1. 能打开 zip、里面有 `world.json`、JSON 能解析；
-2. 清单本身合法（§11 的字段规则）；
+2. 清单本身合法（§11 的字段规则）；带 `identities.json` 时，其条目也会一并校验
+   （`world` 必须在声明维度内、字段长度与 id 规则见 §3）；
 3. 声明的成员都在包里；
 4. 目标 `data/worlds/<world_id>/` 不存在——已存在就拒绝，**不覆盖**，要先删掉旧包；
 5. 逐个成员检查路径安全：绝对路径、Windows 盘符、带 `..` 的成员一律拒绝；
@@ -232,6 +251,7 @@ icon.png                                       # 封面，随目录打包自动�
 | `worlds` | str 列表 | — | 接管的地址维度；不重复、`^[A-Za-z0-9_]{1,48}$`；空 = 整类型接管 |
 | `settings` | 对象 | — | 只允许世界块键，见下 |
 | `resources` | 对象 | — | 键 = 类型 id，值为资源 id 列表 |
+| `allow_custom_identities` | bool | — | 是否允许玩家在声明维度自建聊天身份（缺省 false） |
 
 `settings` 只收这些键：`world_setting`（`appear` / `abs_giant` / `rel_giant`）、`seed`
 （整数）、`selected_styles` / `selected_quip_styles` / `material_table`（表名，非空字符串；

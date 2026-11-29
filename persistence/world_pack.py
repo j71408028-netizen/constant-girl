@@ -17,6 +17,7 @@
     behaviors/<pack>/*.py       # 行为包目录（覆盖 creation/state 服务静态方法）
     topics/<table>              # 话题表（整表替换，主文件不带后缀）
     minigames/<id>/manifest.json# 小游戏数据包目录
+    identities.json             # （可选）包声明的聊天身份表；条目 id 加载时限定为 <world_id>-<id>
     <类型>/<id>.meta.json       # 每份资源随行的兄弟信封
 
 包内 settings 只允许“世界块”设置键：世界设定、种子、姓名表、新闻表、身材表、性格表。
@@ -32,8 +33,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
 from core.address_model import valid_world_id
+from core.models import PlayerIdentity
 from core.resource_spec import RESOURCE_ID_RE, RESOURCE_TYPES, spec_of
 from .json_store import write_json_atomic
+from .player_identity_repo import (IDENTITY_DESCRIPTION_LIMIT,
+                                   IDENTITY_LABEL_LIMIT)
 # 类型清单全部来自注册表；这三个名字在这里保留，供旧的导入路径继续可用。
 from .resources.registry import (  # noqa: F401
     BOOL_RESOURCE_TYPES,
@@ -45,6 +49,11 @@ from .resources.registry import (  # noqa: F401
 WORLD_PACK_EXT = ".world.zip"
 WORLD_MANIFEST_NAME = "world.json"
 WORLD_FORMAT_VERSION = 1
+# 包声明的聊天身份表（随包分发的"世界人口"条目）；缺省 = 包不带身份。
+PACK_IDENTITIES_NAME = "identities.json"
+# 条目 id 只允许小写字母/数字/下划线（禁止连字符）：加载时 id 会被限定为
+# `<包id>-<条目id>`，条目侧不含连字符才能保证限定后的 id 全局唯一。
+_PACK_IDENTITY_ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 
 #: 设置键 → 资源类型：能作为「当前生效表」的取材表，由声明里的 settings_keys 派生。
 #: 取材表是整组替换的类型，一个键对应一整组 CSV。
@@ -140,6 +149,9 @@ class WorldPackManifest:
     worlds: List[str] = field(default_factory=list)
     settings: Dict[str, Any] = field(default_factory=dict)
     resources: Dict[str, Any] = field(default_factory=dict)
+    # 是否允许玩家在该包声明的维度里自建身份（默认 False：包的世界人口封闭，
+    # 玩家只能认领包声明的身份；未声明维度与通用维度不受此开关约束）。
+    allow_custom_identities: bool = False
 
     # ---------- 序列化 ----------
 
@@ -163,6 +175,8 @@ class WorldPackManifest:
             data["traits"] = list(self.traits)
         if self.language:
             data["language"] = self.language
+        if self.allow_custom_identities:
+            data["allow_custom_identities"] = True
         return data
 
     @classmethod
@@ -186,6 +200,7 @@ class WorldPackManifest:
             worlds=data.get("worlds", []),
             settings=dict(data.get("settings") or {}),
             resources=dict(data.get("resources") or {}),
+            allow_custom_identities=bool(data.get("allow_custom_identities", False)),
         )
 
     # ---------- 校验 ----------
@@ -321,6 +336,100 @@ def save_manifest_file(path: str, manifest: WorldPackManifest) -> None:
     write_json_atomic(path, manifest.to_dict())
 
 
+# ---------- 包声明身份 ----------
+
+def _clean_identity_text(text, limit=None) -> str:
+    """折叠连续空白（``limit`` 给定时再截断）；非字符串按空处理。"""
+    if not isinstance(text, str):
+        return ""
+    cleaned = " ".join(text.split())
+    return cleaned if limit is None else cleaned[:limit]
+
+
+def _parse_identity_entry(entry, manifest: WorldPackManifest):
+    """解析包身份表的一个条目，返回 ``(PlayerIdentity | None, 错误 | "")``。
+
+    ``world`` 必须是包声明过的维度；条目 id 会被限定为 ``<包id>-<条目id>``
+    （线程键与线程文件名直接使用限定后的 id）。
+    """
+    if not isinstance(entry, dict):
+        return None, "条目必须是对象"
+    entry_id = entry.get("id")
+    if not isinstance(entry_id, str) or not _PACK_IDENTITY_ID_RE.match(entry_id):
+        return None, f"id 非法 {entry_id!r}（应为 1-32 位小写字母/数字/下划线）"
+    world = entry.get("world")
+    if not isinstance(world, str) or not world or world not in manifest.worlds:
+        return None, f"id {entry_id!r} 的 world {world!r} 不在包声明的 worlds 内"
+    label = _clean_identity_text(entry.get("label"), IDENTITY_LABEL_LIMIT)
+    if not label:
+        return None, f"id {entry_id!r} 的 label 为空"
+    description = _clean_identity_text(entry.get("description"),
+                                       IDENTITY_DESCRIPTION_LIMIT)
+    identity = PlayerIdentity.from_dict({
+        "id": f"{manifest.world_id}-{entry_id}",
+        "label": label,
+        "description": description,
+        "world": world,
+        "tags": entry.get("tags") if isinstance(entry.get("tags"), list) else [],
+        "pack_id": manifest.world_id,
+    })
+    return identity, ""
+
+
+def validate_pack_identities(data, manifest: WorldPackManifest) -> List[str]:
+    """严格校验包身份表（导入期用）：返回错误列表，为空表示可用。"""
+    if not isinstance(data, dict) or not isinstance(data.get("identities"), list):
+        return ["identities.json 根节点必须是含 identities 列表的对象"]
+    errors = []
+    seen = set()
+    for entry in data["identities"]:
+        if isinstance(entry, dict):
+            for key, limit, name in (
+                    ("label", IDENTITY_LABEL_LIMIT, "label"),
+                    ("description", IDENTITY_DESCRIPTION_LIMIT, "description")):
+                if len(_clean_identity_text(entry.get(key))) > limit:
+                    errors.append(
+                        f"id {entry.get('id')!r} 的 {name} 超过 {limit} 字上限")
+        identity, error = _parse_identity_entry(entry, manifest)
+        if error:
+            errors.append(error)
+            continue
+        if identity.id in seen:
+            errors.append(f"身份 id 重复: {identity.id}")
+        seen.add(identity.id)
+    return errors
+
+
+def load_pack_identities(manifest: WorldPackManifest,
+                         data_dir: str = "data") -> List[PlayerIdentity]:
+    """读取已部署包声明的身份表，返回带包前缀 id 的身份条目。
+
+    读取是宽容的：文件缺失/损坏/条目非法一律跳过（严格校验在导入期做过），
+    最坏结果是这个世界没有包身份，而不是聊天不可用。
+    """
+    path = os.path.join(installed_dir(data_dir, manifest.world_id),
+                        PACK_IDENTITIES_NAME)
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return []
+    entries = data.get("identities") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return []
+    result = []
+    seen = set()
+    for entry in entries:
+        identity, _ = _parse_identity_entry(entry, manifest)
+        if identity is None or identity.id in seen:
+            continue
+        seen.add(identity.id)
+        result.append(identity)
+    return result
+
+
 def _missing_members(manifest: WorldPackManifest, members: Set[str]) -> List[str]:
     """对照清单声明的资源，返回归档中缺失的成员路径列表。
 
@@ -336,12 +445,20 @@ def validate_archive(archive_path: str) -> WorldPackManifest:
     """
     if not os.path.isfile(archive_path):
         raise ValueError(f"世界包文件不存在: {archive_path}")
+    identity_payload = None
+    identity_broken = False
     try:
         with zipfile.ZipFile(archive_path, "r") as zf:
             members = set(zf.namelist())
             if WORLD_MANIFEST_NAME not in members:
                 raise ValueError("世界包缺少 world.json")
             data = json.loads(zf.read(WORLD_MANIFEST_NAME).decode("utf-8"))
+            if PACK_IDENTITIES_NAME in members:
+                try:
+                    identity_payload = json.loads(
+                        zf.read(PACK_IDENTITIES_NAME).decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    identity_broken = True
     except (OSError, zipfile.BadZipFile) as e:
         raise ValueError(f"无法打开世界包: {e}")
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -349,6 +466,10 @@ def validate_archive(archive_path: str) -> WorldPackManifest:
 
     manifest = WorldPackManifest.from_dict(data)
     errors = list(manifest.validate())
+    if identity_broken:
+        errors.append(f"{PACK_IDENTITIES_NAME} 不是有效的 JSON")
+    elif identity_payload is not None:
+        errors.extend(validate_pack_identities(identity_payload, manifest))
     missing = _missing_members(manifest, members)
     if missing:
         errors.append("包内缺少声明的资源文件:\n"

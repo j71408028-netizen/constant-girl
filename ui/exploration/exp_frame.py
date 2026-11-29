@@ -44,7 +44,7 @@ class ExplorationPanel(ctk.CTkFrame):
         self._cached_params_intro = None
         self._chat_open = False
         self._unread_chat = 0
-        self._chat_service = ChatService()
+        self._chat_service = ChatService(world_state=self.context.world_state)
         # 启动投递调度器（接管上次会话遗留的 queued 消息；进程级单例）
         from services.chat.delivery import get_scheduler
         get_scheduler(self._chat_service)

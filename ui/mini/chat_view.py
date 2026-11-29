@@ -26,6 +26,7 @@ from tkinter import simpledialog
 from core.models import DEFAULT_IDENTITY_ID, ChatMessage, normalize_identity_id
 from services.chat import should_reconcile
 from services.chat.delivery import ChatDeliveryController
+from services.profile import world_of_character
 from ui.mini import pixel as px
 
 #: 气泡正文 / 标题 / 状态行的字号。正文取 14，与报告正文同档（旧版是 11）；挂件
@@ -52,6 +53,8 @@ class MiniChatView(px.Panel):
         self.state = None
         self.chat_state = None
         self.identity_id = DEFAULT_IDENTITY_ID
+        # 角色所在维度：身份池按维度取（打开聊天时解析，会话中不随位置变化）
+        self._world = ""
         self._identity_var = tk.StringVar(value=DEFAULT_IDENTITY_ID)
         self._identity_menu = None        # 弹出中的菜单（防 GC）
         self._pending = False
@@ -133,8 +136,9 @@ class MiniChatView(px.Panel):
 
         nick = f"（{state.nick}）" if state.nick else ""
         service = self.app.chat_service()
-        # 沿用上次选中的身份；身份是全局的，不随角色变
-        self.identity_id = service.active_identity_id()
+        # 沿用该维度的认领身份；身份池按维度取，不随会话中的位置变化
+        self._world = world_of_character(state)
+        self.identity_id = service.active_identity_id(self._world)
         self.chat_state = service.load_chat(state.giantess_id,
                                            identity_id=self.identity_id)
         self._title_label.configure(text=f"✉ 与 {state.name} 聊天{nick}")
@@ -161,7 +165,7 @@ class MiniChatView(px.Panel):
             return
         service = self.app.chat_service()
         self.identity_id = identity_id
-        service.set_active_identity(identity_id)
+        service.set_active_identity(self._world, identity_id)
         self._pending = False
         self._recall_requested = False
         self._expire_recall()
@@ -179,7 +183,7 @@ class MiniChatView(px.Panel):
     def _refresh_identity_button(self):
         """标题条身份键：当前身份短名 + 它自己的未读数。"""
         service = self.app.chat_service()
-        identity = next((item for item in service.identities()
+        identity = next((item for item in service.identities(self._world)
                          if item.id == self.identity_id), None)
         label = identity.label if identity is not None else "身份"
         short = label if len(label) <= 5 else label[:4] + "…"
@@ -195,7 +199,7 @@ class MiniChatView(px.Panel):
         service = self.app.chat_service()
         unread = service.unread_by_identity(self.state.giantess_id)
         menu = tk.Menu(self, tearoff=0)
-        for identity in service.identities():
+        for identity in service.identities(self._world):
             count = unread.get(identity.id, 0)
             text = f"{identity.label} •{count}" if count else identity.label
             menu.add_radiobutton(
@@ -219,9 +223,10 @@ class MiniChatView(px.Panel):
         label = (label or "").strip()
         if not label:
             return
-        identity = self.app.chat_service().create_identity(label)
+        identity = self.app.chat_service().create_identity(label, self._world)
         if identity is None:
-            self._set_status("身份数量已达上限", tone="danger")
+            self._set_status("这里不能新建：身份数量已满，或这个世界不开放自定义身份",
+                             tone="danger")
             return
         self.switch_identity(identity.id)
 

@@ -75,6 +75,7 @@ from core.models import (DEFAULT_IDENTITY_ID, RELATIONSHIP_KINDS,
 from persistence.character_repo import CharacterRepo
 from persistence.chat_repo import ChatRepo
 from persistence.player_identity_repo import PlayerIdentityRepo
+from persistence.world_pack import load_pack_identities
 from services.chat import events as chat_events
 from services.chat.coordinates import (DEFAULT_WORLD_STANCE, ChatCoord,
                                        build_chat_coord,
@@ -1143,7 +1144,8 @@ class ChatService:
     def __init__(self, data_dir: str = None,
                  character_repo: CharacterRepo = None, chat_repo: ChatRepo = None,
                  world_stance_provider=None,
-                 identity_repo: PlayerIdentityRepo = None):
+                 identity_repo: PlayerIdentityRepo = None,
+                 world_state=None):
         if data_dir is None:
             from paths import data_dir as _data_dir
             data_dir = _data_dir()
@@ -1153,6 +1155,9 @@ class ChatService:
         self.identity_repo = identity_repo or PlayerIdentityRepo(data_dir)
         # 世界态势来源：优先用注入的 provider（测试/世界包），否则读全局设置
         self.world_stance_provider = world_stance_provider
+        # 世界包激活状态：身份池按维度合并包声明的条目时用到；缺省 None
+        # （测试/未接线场景）＝只有自定义身份
+        self.world_state = world_state
 
     def _world_stance(self) -> str:
         """当前世界态势的语义值；读设置在失败时回退 coexist。"""
@@ -1234,21 +1239,84 @@ class ChatService:
             return len(changed)
 
     # ---------- 玩家身份 ----------
-    def identities(self) -> list:
-        """全部玩家身份（默认身份恒在且排第一）。"""
-        return self.identity_repo.load()
+    # ---------- 身份池（按维度合并自定义与包声明） ----------
 
-    def active_identity_id(self) -> str:
-        """界面打开聊天时应绑定的身份：上次选中的那个。"""
-        return self.identity_repo.active_id()
+    def _active_pack_manifest(self):
+        """激活中的世界包清单；未接线/未激活返回 None。"""
+        state = self.world_state
+        if state is None or not state.active:
+            return None
+        return state.manifest
 
-    def set_active_identity(self, identity_id: str) -> str:
-        """记住当前身份；未知 id 保持原值，返回实际生效的 id。"""
-        return self.identity_repo.set_active(identity_id)
+    def _pack_identities(self, world: str) -> list:
+        """激活包在指定维度声明的身份条目（id 已带包前缀）。"""
+        manifest = self._active_pack_manifest()
+        if manifest is None or not world:
+            return []
+        return [item for item in load_pack_identities(manifest, self.data_dir)
+                if item.world == world]
 
-    def create_identity(self, label: str, description: str = ""):
-        """新建身份并设为当前身份；数量超限或名字全空返回 None。"""
-        return self.identity_repo.create(label, description)
+    def identities(self, world: str = "") -> list:
+        """某维度可用的身份池；打开聊天/换身份时按它建下拉与菜单。
+
+        顺序：默认身份（通用兜底）恒在且排第一 → 该维度的自定义身份 →
+        通用自定义身份 → 激活包在该维度声明的身份。
+        """
+        world = (world or "").strip()
+        customs = self.identity_repo.load()
+        pool = [item for item in customs if item.id == DEFAULT_IDENTITY_ID]
+        if world:
+            pool += [item for item in customs
+                     if item.world == world and item.id != DEFAULT_IDENTITY_ID]
+        pool += [item for item in customs
+                 if item.world == "" and item.id != DEFAULT_IDENTITY_ID]
+        pool += self._pack_identities(world)
+        return pool
+
+    def active_identity_id(self, world: str = "") -> str:
+        """界面打开聊天时应绑定的身份：该维度的认领指针 → 通用认领 → 默认身份。"""
+        world = (world or "").strip()
+        pool = {item.id for item in self.identities(world)}
+        claims = self.identity_repo.claims()
+        for candidate in (claims.get(world, ""), claims.get("", "")):
+            if candidate and candidate in pool:
+                return candidate
+        return DEFAULT_IDENTITY_ID
+
+    def set_active_identity(self, world: str, identity_id: str) -> str:
+        """记住某维度的当前身份；指向不在该维度身份池时保持原值。
+
+        返回实际生效的 id。
+        """
+        world = (world or "").strip()
+        target = normalize_identity_id(identity_id)
+        if target not in {item.id for item in self.identities(world)}:
+            return self.active_identity_id(world)
+        return self.identity_repo.set_active(world, target)
+
+    def create_identity(self, label: str, world: str = "", tags=None,
+                        description: str = ""):
+        """新建自定义身份并设为该维度当前身份；数量超限、名字全空白、或
+        该维度不允许自定义（激活包声明了它且未开 allow_custom_identities）
+        时返回 None。通用维度（world 为空）与包未声明的维度不受包开关约束。"""
+        world = (world or "").strip()
+        if world and not self._custom_allowed(world):
+            return None
+        return self.identity_repo.create(label, world, tags, description)
+
+    def _custom_allowed(self, world: str) -> bool:
+        manifest = self._active_pack_manifest()
+        if manifest is None or world not in manifest.worlds:
+            return True
+        return bool(manifest.allow_custom_identities)
+
+    def rename_identity(self, identity_id: str, label: str) -> bool:
+        """改自定义身份的显示名（旧名进 former_labels）；包身份不可改。"""
+        return self.identity_repo.rename(identity_id, label)
+
+    def assign_identity_world(self, identity_id: str, world: str) -> bool:
+        """把自定义身份指派到某个维度（或指回通用），id 与线程跟着走。"""
+        return self.identity_repo.assign_world(identity_id, world)
 
     def unread_by_identity(self, giantess_id: str) -> dict:
         """该角色各身份线程的未读数；0 条的线程不出现在结果里。

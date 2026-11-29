@@ -671,12 +671,21 @@ class PlayerIdentity:
 
     id 是线程隔离的稳定键，默认身份固定为 ``default``；label 仅用于界面
     显示。身份本身不知道、也不记录其他身份的存在。
+
+    身份分两种来源：玩家自定义（``pack_id`` 为空，可改名/改设定/改归属维度）
+    与世界包声明（``pack_id`` 为包 id，id 加包前缀限定，随包分发、玩家不可
+    改名）。``world`` 是归属维度（``""`` = 通用，不带设定、可在任何维度兜底）；
+    ``former_labels`` 记录改名历史，只供档案导出脱敏使用。
     """
     id: str = DEFAULT_IDENTITY_ID
     label: str = "默认身份"
     description: str = ""
     created_at: str = ""
     updated_at: str = ""
+    world: str = ""
+    tags: List[str] = field(default_factory=list)
+    former_labels: List[str] = field(default_factory=list)
+    pack_id: str = ""
 
     def __post_init__(self):
         self.id = normalize_identity_id(self.id)
@@ -689,6 +698,24 @@ class PlayerIdentity:
             self.created_at = now
         if not isinstance(self.updated_at, str) or not self.updated_at.strip():
             self.updated_at = self.created_at
+        self.world = self.world.strip() if isinstance(self.world, str) else ""
+        self.pack_id = self.pack_id.strip() if isinstance(self.pack_id, str) else ""
+        # 标签是可比较的关系关键词（≤6 个、每个 ≤12 字），坏值丢弃不报错
+        if not isinstance(self.tags, list):
+            self.tags = []
+        tags, seen = [], set()
+        for tag in self.tags:
+            tag = tag.strip() if isinstance(tag, str) else ""
+            if tag and len(tag) <= 12 and tag not in seen:
+                seen.add(tag)
+                tags.append(tag)
+            if len(tags) >= 6:
+                break
+        self.tags = tags
+        if not isinstance(self.former_labels, list):
+            self.former_labels = []
+        self.former_labels = [item for item in self.former_labels
+                              if isinstance(item, str) and item.strip()]
 
     @classmethod
     def from_dict(cls, data: dict) -> "PlayerIdentity":

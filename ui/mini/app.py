@@ -336,7 +336,7 @@ class MiniApp:
         """聊天服务（懒加载；角色历史按 giantess_id 天然隔离）。"""
         if self._chat_service is None:
             from services.chat import ChatService
-            self._chat_service = ChatService()
+            self._chat_service = ChatService(world_state=self.world_state)
             # 启动投递调度器（接管上次会话遗留的 queued 消息；进程级单例）
             from services.chat.delivery import get_scheduler
             get_scheduler(self._chat_service)

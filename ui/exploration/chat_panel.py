@@ -34,6 +34,7 @@ from core.models import (DEFAULT_IDENTITY_ID, ChatMessage, CharacterSnapshot,
 from services.chat.delivery import ChatDeliveryController
 from services.chat import (ChatService, should_reconcile,
                                    unread_messages)
+from services.profile import world_of_character
 from ui.ctk.avatar import AvatarFrame, COMPACT_AVATAR_SIZE
 from ui.ctk.chat_time import message_moment, time_marker_text
 from ui.ctk.dialogs import InputDialog
@@ -63,6 +64,8 @@ class ChatPanel(ctk.CTkFrame):
         self.chat_state = None
         # 当前绑定的玩家身份与下拉项（显示文本 → 身份 id，随未读点一起重建）
         self.identity_id = DEFAULT_IDENTITY_ID
+        # 角色所在维度：身份池按维度取（打开聊天时解析，会话中不随位置变化）
+        self._world = ""
         self._identity_pairs = []
         self._pending = False
         self._recall_requested = False
@@ -76,7 +79,8 @@ class ChatPanel(ctk.CTkFrame):
         self._rendered_keys = None
         self._scroll_job = None           # 待执行的"滚到底"定时器（合并用）
 
-        self._chat_service = chat_service or ChatService()
+        self._chat_service = chat_service or ChatService(
+            world_state=getattr(self.app, "world_state", None))
         # 投递节奏控制器：到点重载/重渲染/"正在输入"/标记已读，界面不自算延迟
         self._delivery = ChatDeliveryController(
             self._chat_service, after=self.after,
@@ -163,8 +167,9 @@ class ChatPanel(ctk.CTkFrame):
             self.chat_state = None
             self._render_messages()
             return
-        # 打开聊天沿用上次选中的身份；换角色/换身份都要重新拉一次身份列表
-        self.identity_id = self._chat_service.active_identity_id()
+        # 打开聊天沿用该维度的认领身份；换角色/换身份都要重新拉一次身份列表
+        self._world = world_of_character(state)
+        self.identity_id = self._chat_service.active_identity_id(self._world)
         self._reset_thread()
         self._refresh_identities()
         # attach 会立即 load_chat（含到点提升）→ on_reload 渲染并标记已读
@@ -180,7 +185,7 @@ class ChatPanel(ctk.CTkFrame):
         if self.state is None or identity_id == self.identity_id:
             return
         self.identity_id = identity_id
-        self._chat_service.set_active_identity(identity_id)
+        self._chat_service.set_active_identity(self._world, identity_id)
         self._reset_thread()
         self._refresh_identities()
         self._delivery.attach(self.state, identity_id)
@@ -197,7 +202,7 @@ class ChatPanel(ctk.CTkFrame):
 
     def _refresh_identities(self):
         """重建身份下拉：标签 + 该身份自己的未读点；重名补 id 片段以便区分。"""
-        identities = self._chat_service.identities()
+        identities = self._chat_service.identities(self._world)
         unread = (self._chat_service.unread_by_identity(self.state.giantess_id)
                   if self.state is not None else {})
         pairs, used = [], set()
@@ -227,9 +232,9 @@ class ChatPanel(ctk.CTkFrame):
         label = (dialog.get_input() or "").strip()
         if not label:
             return
-        identity = self._chat_service.create_identity(label)
+        identity = self._chat_service.create_identity(label, self._world)
         if identity is None:
-            self._set_status("身份数量已达上限")
+            self._set_status("这里不能新建：身份数量已满，或这个世界不开放自定义身份")
             return
         self.switch_identity(identity.id)
 
