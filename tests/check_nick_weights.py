@@ -6,9 +6,10 @@
 
 行为锁：
 - 姓名表每一行昵称带自己的权重，按权重抽取；权重合计 1000（归一化单位）。
-  各桶配比是编辑口径、不是行为契约，这里不锁：桶口径与目标校验见
+  各调性配比是编辑口径、不是行为契约，这里不锁：配比统计与目标校验见
   ``developer_tools/nickname_buckets.py``；
-- 注释首段是配额桶（精制 / 粗制 / 人名 / 垃圾），逐行标、不从族推导；
+- 注释头是 ``调性｜用心度｜族｜说明``：调性五值、用心度三值，两者逐行标；
+  配额只看这两段，族只描述内容来源；
 - ``{1}`` / ``{2}`` 由同行 substitute_N 轮换，缺候选的行整行跳过；
 - 掷名有近距防重窗口：最近 N 次（默认 20）不重复同一**行**，按行下标而非
   渲染文本或模板文本记账，可取 0 关闭，可由行为包覆盖；
@@ -96,12 +97,37 @@ check("拼出来的候选确实进了池子",
 
 total_weight = sum(n.weight for n in nicks)
 check("每条昵称都有注释", all(n.note for n in nicks))
-check("注释首段标出配额桶（精制 / 粗制 / 人名 / 垃圾）",
-      {n.note.split("｜", 1)[0] for n in nicks} == {"精制", "粗制", "人名", "垃圾"})
-# 配比口径不在这里锁。桶是「档 + 族」的派生视图（见
-# developer_tools/nickname_buckets.py），改配比属于编辑决策，不该连带改自检；
+# 配额只看调性与用心度这两段；质量桶（精制 / 粗制 / 垃圾 / 人名）已废止，
+# 只剩还没重标的行带它，重标时一并去掉。
+_TONES = ("疏冷", "自持", "威压", "无心", "缠溺")
+_EFFORTS = ("低", "中", "高")
+_LEGACY = ("精制", "粗制", "垃圾", "人名")
+
+
+def _note_parts(note):
+    return [p.strip() for p in (note or "").split("｜")]
+
+
+def _is_labeled(note):
+    parts = _note_parts(note)
+    return len(parts) >= 2 and parts[0] in _TONES and parts[1] in _EFFORTS
+
+
+_labeled = [n for n in nicks if _is_labeled(n.note)]
+check("全表都带调性与用心度（重标已完成）", len(_labeled) == len(nicks),
+      f"{len(_labeled)} / {len(nicks)} 行")
+check("标注行的调性都在五值里",
+      all(_note_parts(n.note)[0] in _TONES for n in _labeled))
+check("标注行的用心度都在三值里",
+      all(_note_parts(n.note)[1] in _EFFORTS for n in _labeled))
+check("标注行不再带已废止的质量桶",
+      not any(_note_parts(n.note)[0] in _LEGACY for n in _labeled))
+check("未标行仍按旧格式读（首段是质量桶或族）",
+      all(_note_parts(n.note)[0] not in _TONES or _is_labeled(n.note)
+          for n in nicks))
+# 配比口径不在这里锁：调性 / 用心度是编辑决策，改配比不该连带改自检；
 # 这里只守归一化单位：权重合计 1000，四舍五入到 4 位小数后应精确命中。
-check("权重合计 1000（归一化单位，不锁各桶配比）",
+check("权重合计 1000（归一化单位，不锁调性配比）",
       abs(total_weight - 1000) < 0.05, f"{total_weight:.4f}")
 
 # ---------------- 2. 表结构：逐行权重与槽位 ----------------

@@ -30,7 +30,10 @@ DEFAULT_BATCH = 20
 
 
 def tag(nick):
-    parts = (nick.note or "").split("｜")
+    """取注释里的族段；四段格式是第三段，旧格式是第二段。"""
+    parts = [p.strip() for p in (nick.note or "").split("｜")]
+    if len(parts) >= 3 and parts[0] in ("疏冷", "自持", "威压", "无心", "缠溺"):
+        return parts[2] or "—"
     if len(parts) < 2:
         return "—"
     if parts[1] == "(模板)" and len(parts) > 2:
