@@ -27,6 +27,7 @@
 |---|---|---|
 | 玩家 | [`../README.md`](../README.md)「快速开始」 | [`designs/README.md`](designs/README.md) |
 | 写界面文案 / 提示词 | [`terminology.md`](terminology.md) | [`designs/README.md`](designs/README.md) |
+| 写名字 / 昵称 / 称呼 / 描述风格 | [`tone.md`](tone.md)（定调：调性 × 用心度） | [`designs/resources.md`](designs/resources.md)（落到 `names.csv` 的写法与现状） |
 | 在 Linux / macOS 上跑 | [`platforms.md`](platforms.md) | 根 [`../README.md`](../README.md)「平台支持」 |
 | 做资源包 / 世界包 / 小游戏 | [`designs/README.md`](designs/README.md) | [`designs/behaviors/dev-guide.md`](designs/behaviors/dev-guide.md) |
 | 写副本方案 / 改副本引擎 | [`designs/dungeon/script.md`](designs/dungeon/script.md)（方案作者）；[`dungeon_engine.md`](dungeon_engine.md)（改引擎） | [`dungeon_window.md`](dungeon_window.md)（改窗口） |
