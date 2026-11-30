@@ -10,18 +10,20 @@
 - 未知花括号、普通文本原样保留；空昵称仍返回空；
 - 与姓名表一起掷出时用**同一轮**的姓/名替换，缺列回落也照样渲染；
 - 称呼列与昵称共用同行 substitute_N 池，称呼槽缺候选只丢称呼不丢行；
+- 一次填槽、双文本共用：昵称与称呼里的同一个 {N} 取同一个值（单遍替换）；
 - 旧表缺称呼列（或掷中无称呼）按未附处理，掷骰返回空串。
 """
 
 import csv
 import os
+import random
 import shutil
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from persistence.name_repo import NameRepo, NickEntry  # noqa: E402
+from persistence.name_repo import NameRepo, NickEntry, render_pair  # noqa: E402
 from services.creation_service import CreationService  # noqa: E402
 
 failures = []
@@ -123,6 +125,24 @@ check("称呼与昵称共用同行槽位池",
 name, nick, appellation = roll(nicks=("{sur}{given}",))
 check("旧调用方传字符串时称呼为空",
       name == "王静" and appellation == "", f"appellation={appellation}")
+
+# ---------------- 3.5 一次填槽：昵称与称呼同槽同值 ----------------
+
+_shared = NickEntry("{1}的甜度表", 1, {1: ("Rei", "Mio", "Aki")}, "", "{1}的甜度表")
+_seen_shared = {_shared.render_pair(random.Random(seed)) for seed in range(40)}
+check("单槽：昵称与称呼同值，且覆盖全部候选",
+      _seen_shared == {(f"{n}的甜度表", f"{n}的甜度表") for n in ("Rei", "Mio", "Aki")},
+      str(sorted(_seen_shared)))
+
+_dual = NickEntry("{1}撞{2}", 1,
+                  {1: ("甲", "乙"), 2: ("南墙", "北墙")}, "", "{1}去{2}")
+_seen_pair = {_dual.render_pair(random.Random(seed)) for seed in range(40)}
+check("双槽：两槽都与昵称同值，且覆盖全部组合",
+      _seen_pair == {(f"{a}撞{b}", f"{a}去{b}") for a in ("甲", "乙") for b in ("南墙", "北墙")},
+      str(sorted(_seen_pair)))
+
+check("render_pair 对非 NickEntry 兼容旧调用方",
+      render_pair("{sur}的昵称", random.Random(1)) == ("{sur}的昵称", ""))
 
 
 # ---------------- 4. 姓名表称呼列解析（含缺候选降级） ----------------

@@ -5,7 +5,7 @@ from collections import deque
 from typing import Deque, Optional, Dict, Tuple
 
 from core.models import BodyPreset, ModelTuning, Personality
-from persistence.name_repo import NameRepo, render_appellation, render_nick
+from persistence.name_repo import NameRepo, render_pair
 from persistence.material_tables import DEFAULT_MATERIAL_TABLE
 from core.behavior_runtime import (
     CONTRACT_DATA, LAYER_INFRA, behavior_const, behavior_hook, get_runtime)
@@ -118,9 +118,10 @@ class CreationService:
         given = random.choice(names) if names else "静"
         name = surname + given
         pick = self._pick_nick(nicks)
-        nick = render_nick(pick)
+        # 昵称与称呼同轮填槽：{1} 在两处取同一个值（旧调用方传字符串时
+        # render_pair 的称呼为空，与原来的 render_appellation 一致）。
+        nick, appellation = render_pair(pick)
         nick = self.resolve_nick_placeholders(nick, surname, given)
-        appellation = render_appellation(pick)
         appellation = self.resolve_nick_placeholders(appellation, surname, given)
         return name, nick, appellation
 

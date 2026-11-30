@@ -40,20 +40,32 @@ class NickEntry:
     note: str = ""
     appellation: str = ""
 
-    def render(self, rng: random.Random = random) -> str:
-        """填一次昵称槽。单遍替换，候选里再出现花括号也不会被二次展开。"""
-        return self._fill(self.text, rng)
+    def _draw_slots(self, rng: random.Random) -> Dict[int, str]:
+        """每个槽位抽一次值；同一轮渲染里昵称与称呼共用这份取值。"""
+        return {index: rng.choice(values)
+                for index, values in self.substitutes.items()}
 
-    def render_appellation(self, rng: random.Random = random) -> str:
-        """填一次称呼槽（与昵称共用同行的 substitute_N 池）。"""
-        return self._fill(self.appellation, rng)
-
-    def _fill(self, text: str, rng: random.Random = random) -> str:
+    @staticmethod
+    def _fill(text: str, drawn: Dict[int, str]) -> str:
+        """单遍替换，候选里再出现花括号也不会被二次展开。"""
         def fill(match: re.Match) -> str:
-            values = self.substitutes.get(int(match.group(1)))
-            return rng.choice(values) if values else match.group(0)
+            return drawn.get(int(match.group(1)), match.group(0))
 
         return _SLOT_RE.sub(fill, text).strip()
+
+    def render(self, rng: random.Random = random) -> str:
+        """填一次昵称槽；与称呼各自调用时槽位独立取值。"""
+        return self._fill(self.text, self._draw_slots(rng))
+
+    def render_appellation(self, rng: random.Random = random) -> str:
+        """填一次称呼槽；要让它与昵称取到同一个值请用 render_pair。"""
+        return self._fill(self.appellation, self._draw_slots(rng))
+
+    def render_pair(self, rng: random.Random = random) -> Tuple[str, str]:
+        """一次抽槽、双文本共用：返回 (昵称, 称呼)，两者的 {N} 取同一个值。"""
+        drawn = self._draw_slots(rng)
+        return (self._fill(self.text, drawn),
+                self._fill(self.appellation, drawn))
 
 
 def render_nick(entry, rng: random.Random = random) -> str:
@@ -68,6 +80,13 @@ def render_appellation(entry, rng: random.Random = random) -> str:
     if isinstance(entry, NickEntry):
         return entry.render_appellation(rng)
     return ""
+
+
+def render_pair(entry, rng: random.Random = random) -> Tuple[str, str]:
+    """渲染成 (昵称, 称呼)，槽内取值共用；旧调用方传字符串时称呼为空。"""
+    if isinstance(entry, NickEntry):
+        return entry.render_pair(rng)
+    return render_nick(entry, rng), ""
 
 
 class NameRepo:
