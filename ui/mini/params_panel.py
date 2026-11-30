@@ -57,7 +57,11 @@ class MiniParamsPanel(px.Panel):
         self.uploaded_image_path = None      # 用户点选的形象图；None 表示用剪影
         self._preview_photo = None
 
+        # 姓名 / 称呼共用一个翻面输入框：正面姓名、反面称呼，初始停在称呼面。
         self.name_var = tk.StringVar(value="神秘少女")
+        self.appellation_var = tk.StringVar(value="")
+        self._face_var = tk.StringVar(value="")
+        self._face = "appellation"
         self.columnconfigure(1, weight=1)    # 左列是形象格，右列（参数）吃满余宽
 
         self._build_preview()
@@ -67,12 +71,16 @@ class MiniParamsPanel(px.Panel):
         name_row = px.transparent(body)
         name_row.pack(fill='x', pady=(0, 4))
         name_row.columnconfigure(1, weight=1)
-        px.label(name_row, "名字", tone="text_dim").grid(
-            row=0, column=0, sticky='w', padx=(0, 6))
-        px.entry(name_row, textvariable=self.name_var, height=24).grid(
-            row=0, column=1, sticky='ew', padx=(0, 4))
+        self.face_label = px.label(name_row, "称呼", tone="text_dim")
+        self.face_label.grid(row=0, column=0, sticky='w', padx=(0, 6))
+        self.face_entry = px.entry(name_row, textvariable=self._face_var,
+                                   height=24, fill="ink_soft")
+        self.face_entry.grid(row=0, column=1, sticky='ew', padx=(0, 4))
+        px.PixelButton(name_row, "翻", self.flip_face, tone="text_dim",
+                       width=26, height=24).grid(row=0, column=2, padx=(0, 4))
         px.PixelButton(name_row, "换", self.refresh_random, tone="text_dim",
-                       width=26, height=24).grid(row=0, column=2)
+                       width=26, height=24).grid(row=0, column=3)
+        self._show_face("appellation")
 
         self.scale_row = px.CycleRow(body, "规模", SCALE_CHOICES,
                                      button_width=96)
@@ -167,8 +175,10 @@ class MiniParamsPanel(px.Panel):
         """返回与 CreationService.core_from_params 约定一致的参数字典。"""
         low, high = self.scale_row.get()
         greed = max(0, int(self.will_row.get()))
+        self._sync_face()
         return {
             "name": self.name_var.get().strip() or "神秘少女",
+            "appellation": self.appellation_var.get().strip() or None,
             "nick": "",
             "original_height": REFERENCE_HEIGHT,
             "height_option": "random",
@@ -194,11 +204,37 @@ class MiniParamsPanel(px.Panel):
         self.preset_row.set_options(presets)
         self.refresh_preview()
 
+    # ---------- 翻面输入框 ----------
+    def _sync_face(self):
+        """把当前面的输入写回对应的变量。"""
+        value = self._face_var.get().strip()
+        if self._face == "name":
+            self.name_var.set(value)
+        else:
+            self.appellation_var.set(value)
+
+    def _show_face(self, face: str):
+        """切到指定面并刷新输入框与标签。"""
+        self._sync_face()
+        self._face = face
+        self._face_var.set(self.name_var.get() if face == "name"
+                           else self.appellation_var.get())
+        self.face_entry.set_fill("ink_deep" if face == "name" else "ink_soft")
+        self.face_label.configure(text="姓名" if face == "name" else "称呼")
+
+    def flip_face(self):
+        self._show_face("name" if self._face == "appellation" else "appellation")
+
     def refresh_random(self):
-        """重掷名字与参照身高（参照身高只作档案记录，不参与界面选择）。"""
-        name, _nick, _appellation = (
+        """重掷名字与称呼：两面的值都更新，但保持当前面。"""
+        name, _nick, appellation = (
             self.context.creation_service.generate_random_name_nick())
+        # 掷出的行未指定称呼时按姓名填，称呼面不会空白
+        appellation = appellation or name
         self.name_var.set(name)
+        self.appellation_var.set(appellation)
+        # 不走 _show_face，否则其开头的 _sync_face 会用旧值覆盖刚掷的结果
+        self._face_var.set(name if self._face == "name" else appellation)
 
     def reset(self):
         """卸下角色后清空身材选择与已选形象。"""

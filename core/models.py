@@ -517,12 +517,12 @@ class CharacterSnapshot:
 
     @property
     def effective_appellation(self) -> str:
-        """AI 语境用的实际称呼：显式称呼 → 显示昵称 → 姓名逐级回落。
+        """AI 语境用的实际称呼：显式称呼 → 姓名回落。
 
-        旧档没有 appellation 字段（存盘缺键 → 空串），经 nick 保持原表现；
-        新创建的角色该字段恒非空（称呼列值或姓名）。
+        账号名（nick）只供界面展示，不进称呼链；旧档没有 appellation 字段时
+        按姓名落，不奇怪。新创建的角色该字段恒非空（称呼值或姓名）。
         """
-        return self.appellation or self.nick or self.name
+        return self.appellation or self.name
 
     @property
     def total_casualties(self) -> float:

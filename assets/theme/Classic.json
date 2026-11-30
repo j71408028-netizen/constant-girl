@@ -506,6 +506,13 @@
     "PARAMS_PANEL_BG": {
       "$role": "bg-panel"
     },
+    "//翻面输入框两面底色：姓名面略深、称呼面正常，主题切换随 token 走": "",
+    "PARAMS_FACE_NAME_BG": {
+      "$role": "bg-hover"
+    },
+    "PARAMS_FACE_APPELLATION_BG": {
+      "$role": "bg-panel"
+    },
     "PARAMS_PANEL_BORDER": {
       "$role": "border"
     },

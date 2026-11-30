@@ -291,8 +291,7 @@ class CharacterAssembler:
         else:
             return {
                 "name": source["name"],
-                "nick": (source.get("appellation") or source.get("nick", "")
-                         or source["name"]),
+                "nick": (source.get("appellation") or source["name"]),
                 "height": source["height"],
                 "original_height": source.get("original_height", 1.6),
                 "personality_obj": source["personality_obj"],

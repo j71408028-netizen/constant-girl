@@ -133,9 +133,13 @@ def check_tiers() -> list:
     for public in (state.name, state.intro_visible, "寡言"):
         if public and public not in frame:
             problems.append(f"身份层应保留 public 字段：{public[:12]}")
-    # 旧档无实际称呼字段，经昵称回落进身份层；AI 看到的就是世界对她的叫法
-    if "（称呼：砚）" not in frame:
-        problems.append("身份层应展示实际称呼（旧档经昵称回落）")
+    # 有实际称呼时进身份层；与姓名同值（含旧档回落）时不重复给出
+    with_appellation = rich_state()
+    with_appellation.appellation = "砚"
+    if "（称呼：砚）" not in identity_frame(with_appellation):
+        problems.append("身份层应展示实际称呼")
+    if "（称呼：" in frame:
+        problems.append("称呼回落到姓名时身份层不应重复给出")
     if identity_frame(CharacterSnapshot(giantess_id="e", name="空")) == "":
         problems.append("空快照的身份层也不应为空")
     if [fid for fid in FIELD_INDEX.values() if fid.tier == TIER_PUBLIC] == []:
@@ -313,44 +317,45 @@ def check_catalog() -> list:
     return problems
 
 
-# ---------------- 7. 网名（显示昵称按话题开放） ----------------
+# ---------------- 7. 她偏用的称呼（按话题开放，寒暄用姓名） ----------------
 def check_nick_field() -> list:
     problems = []
     state = rich_state()
-    state.appellation = "大人"  # 与网名分叉，网名字段才有内容
+    state.appellation = "砚"  # 与姓名分叉，称呼字段才有内容
     ctx = LensContext(state=state, chat_state=ChatState(giantess_id="lens-1"))
     sharing_text, _ = render_lens(lens_for("sharing"), ctx)
-    if "网名「砚」" not in sharing_text:
-        problems.append("网络分享视角应开放网名字段")
+    if "「砚」自称" not in sharing_text:
+        problems.append("网络分享视角应开放称呼字段")
     hobby_text, _ = render_lens(lens_for("hobby"), ctx)
-    if "网名「砚」" not in hobby_text:
-        problems.append("个人爱好视角应开放网名字段")
+    if "「砚」自称" not in hobby_text:
+        problems.append("个人爱好视角应开放称呼字段")
     daily_text, _ = render_lens(lens_for("daily"), ctx)
-    if "网名" in daily_text:
-        problems.append("日常视角不应开放网名字段（寒暄不用网名）")
+    if "自称" in daily_text:
+        problems.append("日常视角不应开放称呼字段（寒暄用姓名）")
 
-    # 旧档：网名经回落成为称呼、身份层已给过同一个词，字段让位
-    legacy = rich_state()
-    legacy_ctx = LensContext(state=legacy,
-                             chat_state=ChatState(giantess_id="lens-1"))
-    legacy_text, _ = render_lens(lens_for("sharing"), legacy_ctx)
-    if "网名「砚」" in legacy_text:
-        problems.append("网名与称呼同值时不应重复给出")
+    # 账号名不进称呼字段：即便填了账号名，也只认称呼列
+    account_only = rich_state()
+    account_only.nick = "账号名"
+    account_only.appellation = ""
+    account_ctx = LensContext(state=account_only,
+                              chat_state=ChatState(giantess_id="lens-1"))
+    account_text, _ = render_lens(lens_for("sharing"), account_ctx)
+    if "账号名" in account_text:
+        problems.append("账号名不应作为称呼进入 AI 语境")
 
-    # 与姓名同值同样不给
+    # 与姓名同值不给（旧档回落姓名，不重复给）
     same = rich_state()
-    same.nick = same.name
-    same.appellation = "别人"
+    same.appellation = same.name
     same_ctx = LensContext(state=same, chat_state=ChatState(giantess_id="lens-1"))
     same_text, _ = render_lens(lens_for("sharing"), same_ctx)
-    if "网名" in same_text:
-        problems.append("网名与姓名相同时不应给出")
+    if "自称" in same_text:
+        problems.append("称呼与姓名相同时不应给出")
 
     for kind in TOPIC_KINDS:
         if kind.id in ("sharing", "hobby"):
             continue
-        if any(fid == "self.nick" for fid, _ in kind.opens):
-            problems.append(f"{kind.id} 不应开放网名字段")
+        if any(fid == "self.appellation" for fid, _ in kind.opens):
+            problems.append(f"{kind.id} 不应开放称呼字段")
     return problems
 
 

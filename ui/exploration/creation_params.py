@@ -18,6 +18,7 @@ from ui.ctk.widgets import CTkSegmentedControl
 from ui.exploration.creation_params_dlg import PersonalityCustomDialog, PresetCustomDialog
 from ui.ctk.theme import (
     PARAMS_PANEL_BG, PARAMS_PANEL_BORDER, PARAMS_BORDER_STRONG, PARAMS_HOVER,
+    PARAMS_FACE_NAME_BG, PARAMS_FACE_APPELLATION_BG,
     PARAMS_MENU_HOVER, PARAMS_SLIDER_BTN, PARAMS_SLIDER_BTN_HOVER, PARAMS_SLIDER_TRACK,
     PARAMS_GOLDEN_SLIDER_BTN, PARAMS_GOLDEN_SLIDER_BTN_HOVER, PARAMS_GOLDEN_TEXT, PARAMS_TEXT_SOFT,
     PARAMS_TEXT_MUTED, PARAMS_TEXT_DISABLED, PARAMS_LABEL, PARAMS_PLACEHOLDER,
@@ -71,7 +72,13 @@ class CreationParamsPanel(ctk.CTkFrame):
         self.personalities = self.personality_repo.load()
 
         # ---- 内部状态变量 ----
+        # 姓名与称呼共用一个翻面输入框：正面姓名、反面称呼，初始停在称呼面。
+        # 账号名（昵称）不手填，由掷骰附带，只供聊天面板与部分档案展示。
         self.name_var = tk.StringVar(value="神秘少女")
+        self.appellation_var = tk.StringVar(value="")
+        self._face_var = tk.StringVar(value="")
+        self._face = "appellation"    # "name" | "appellation"
+        self._rolled_nick: Optional[str] = None
         self.original_height_var = tk.StringVar(value="1.6")
         self.height_option = tk.StringVar(value="random")
         self.custom_height_var = tk.StringVar(value="100")
@@ -112,10 +119,11 @@ class CreationParamsPanel(ctk.CTkFrame):
         raw = max(-5, min(100, raw))
         will = raw >= 0
         greed = max(0, raw)  # 0~100
+        self._sync_face()
         return {
             "name": self.name_var.get().strip() or "神秘少女",
-            "nick": self.nick_entry.get().strip(),
-            "appellation": self._rolled_appellation,
+            "nick": self._rolled_nick or "",
+            "appellation": self.appellation_var.get().strip() or None,
             "original_height": self.original_height_var.get(),
             "height_option": self.height_option.get(),
             "custom_height": self.custom_height_var.get(),
@@ -324,34 +332,33 @@ class CreationParamsPanel(ctk.CTkFrame):
                                                command=self._import_character_card)
         self.import_btn_title.pack(side='right', padx=(0, 2))
 
-        # 名字 + 昵称 + 骰子
+        # 姓名 / 称呼共用一个翻面输入框：正面姓名、反面称呼，初始停在称呼面。
+        # 账号名（昵称）不手填，由掷骰附带，只供聊天面板与部分档案展示。
         name_frame = ctk.CTkFrame(self, fg_color="transparent")
         name_frame.grid(row=2, column=0, columnspan=5, sticky='ew', padx=(14, 16), pady=(8, 4))
         name_frame.columnconfigure(0, weight=1)
-        name_frame.columnconfigure(1, weight=1)
+        name_frame.columnconfigure(1, weight=0)
         name_frame.columnconfigure(2, weight=0)
 
-        # 掷骰附带的实际称呼（取材表称呼列，玩家不可见、不可手填）；空表示
-        # 未附，提交按默认姓名落库。
-        self._rolled_appellation: Optional[str] = None
-
-        self.name_var = tk.StringVar(value="神秘少女")
-        name_entry = ctk.CTkEntry(name_frame, textvariable=self.name_var,
-                                  placeholder_text="名字",
-                                  border_width=1,
-                                  border_color=PARAMS_BORDER_STRONG,
-                                  fg_color=PARAMS_PANEL_BG)
-        name_entry.grid(row=0, column=0, sticky='ew', padx=(0, 6))
-
-        self.nick_entry = ctk.CTkEntry(
-            name_frame,
-            placeholder_text="昵称",
+        self.face_entry = ctk.CTkEntry(
+            name_frame, textvariable=self._face_var,
+            placeholder_text="称呼",
             placeholder_text_color=PARAMS_PLACEHOLDER,
             border_width=1,
             border_color=PARAMS_BORDER_STRONG,
-            fg_color=PARAMS_PANEL_BG
+            fg_color=PARAMS_FACE_APPELLATION_BG
         )
-        self.nick_entry.grid(row=0, column=1, sticky='ew', padx=(0, 6))
+        self.face_entry.grid(row=0, column=0, sticky='ew', padx=(0, 6))
+
+        self.flip_btn = ctk.CTkButton(name_frame, text="翻至姓名 ↻", width=96,
+                                      fg_color="transparent",
+                                      text_color=PARAMS_TEXT_MUTED,
+                                      hover_color=PARAMS_HOVER,
+                                      border_width=1,
+                                      border_color=PARAMS_MENU_HOVER,
+                                      font=ui_fonts.ui_font(11),
+                                      command=self.flip_name_face)
+        self.flip_btn.grid(row=0, column=1, padx=(0, 6))
 
         self.random_btn = ctk.CTkButton(name_frame, text="🎲", width=34,
                                         fg_color="transparent",
@@ -360,19 +367,53 @@ class CreationParamsPanel(ctk.CTkFrame):
                                         border_width=1,
                                         border_color=PARAMS_MENU_HOVER,
                                         command=self.random_fill_name_nick)
-        self.random_btn.grid(row=0, column=2, padx=(6, 0))
+        self.random_btn.grid(row=0, column=2, padx=(0, 0))
+        self._show_face("appellation")
+
+    # ---------- 翻面输入框 ----------
+    def _sync_face(self):
+        """把当前面的输入写回对应的变量。"""
+        value = self._face_var.get().strip()
+        if self._face == "name":
+            self.name_var.set(value)
+        else:
+            self.appellation_var.set(value)
+
+    def _show_face(self, face: str):
+        """切到指定面并刷新输入框与按钮提示。"""
+        self._sync_face()
+        self._face = face
+        self._face_var.set(self.name_var.get() if face == "name"
+                           else self.appellation_var.get())
+        self.face_entry.configure(
+            fg_color=PARAMS_FACE_NAME_BG if face == "name"
+            else PARAMS_FACE_APPELLATION_BG,
+            placeholder_text="姓名" if face == "name" else "称呼")
+        self.flip_btn.configure(
+            text="翻至称呼 ↻" if face == "name" else "翻至姓名 ↻")
+
+    def flip_name_face(self):
+        self._show_face("name" if self._face == "appellation" else "appellation")
 
     def random_fill_name_nick(self):
-        # 服务层按本次掷出的姓/名渲染好昵称与称呼里的 {sur}/{given}，这里直接填入。
+        # 服务层按本轮姓/名渲染好账号名与称呼里的 {sur}/{given}。两面的值都更新，
+        # 但不翻面——保持玩家当前正在看的那面；账号名照旧存隐藏字段。
         name, nick, appellation = (
             self.context.creation_service.generate_random_name_nick())
+        # 掷出的行未指定称呼时按姓名填，称呼面不会空白
+        appellation = appellation or name
         self.name_var.set(name)
-        self.nick_entry.delete(0, "end")
-        if nick:
-            self.nick_entry.insert(0, nick)
-        self._rolled_appellation = appellation or None
+        self.appellation_var.set(appellation)
+        self._rolled_nick = nick or None
+        # 只把当前显示框同步到新值。不走 _show_face，否则它开头的 _sync_face
+        # 会拿旧输入框值写回、覆盖刚掷出的结果。
+        self._face_var.set(name if self._face == "name" else appellation)
         height = self.context.creation_service.generate_random_height()
         self.original_height_var.set(str(height))
+
+    def get_nick(self) -> str:
+        """掷骰附带的账号名；公开介绍页展示用。"""
+        return self._rolled_nick or ""
 
     def _build_height_input(self):
         # 参照身高行（行索引 3）
@@ -637,10 +678,9 @@ class CreationParamsPanel(ctk.CTkFrame):
             return
 
         self.name_var.set(data.get("name", ""))
-        self.nick_entry.delete(0, "end")
-        if data.get("nick"):
-            self.nick_entry.insert(0, data["nick"])
-        self._rolled_appellation = (data.get("appellation") or "").strip() or None
+        self.appellation_var.set((data.get("appellation") or "").strip())
+        self._rolled_nick = (data.get("nick") or "").strip() or None
+        self._show_face("appellation")
 
         if "original_height" in data:
             self.original_height_var.set(str(data["original_height"]))

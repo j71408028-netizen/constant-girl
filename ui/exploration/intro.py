@@ -154,7 +154,7 @@ class IntroPanel(ctk.CTkFrame):
         else:
             _, visible, tags = self.params_panel.get_intro_data()
             birthday = self.params_panel.get_birthday()
-            nick = self.params_panel.nick_entry.get().strip()
+            nick = self.params_panel.get_nick()
         self.nick_display_label.configure(text=nick if nick else "")
         display_text = visible if visible else "（无公开介绍）"
         if len(display_text) > 30:

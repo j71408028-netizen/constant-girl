@@ -332,7 +332,7 @@ TOPIC_KINDS: Tuple[TopicKind, ...] = (
         focus="他会不会也觉得这个好笑",
         frame=("你刷到什么就想立刻发给他。游戏推到哪了、这个梗好不好笑、刚看到"
                "的怪东西，都可以直接丢过去，不用铺垫。"),
-        opens=(("self.nick", 2.0), ("self.live", 1.2), ("self.position", 0.4)),
+        opens=(("self.appellation", 2.0), ("self.live", 1.2), ("self.position", 0.4)),
         denies=("world.news", "world.stance", "self.size", "self.measured",
                 "private.hidden", "private.birthday"),
         budget=260,
@@ -427,7 +427,7 @@ TOPIC_KINDS: Tuple[TopicKind, ...] = (
         frame=("说说你自己愿意花时间的事：常待的地方、手边摆弄的东西、看得下去"
                "的东西。用你已经说过的偏好和平时待的地方讲，别新编一个爱好。"),
         opens=(("self.spatial", 1.4), ("self.rhythm", 1.2),
-               ("self.live", 1.0), ("self.nick", 1.0), ("self.position", 0.6)),
+               ("self.live", 1.0), ("self.appellation", 1.0), ("self.position", 0.6)),
         denies=("world.news", "world.stance", "world.endings", "private.hidden",
                 "private.birthday", "self.size", "self.measured"),
         budget=540,

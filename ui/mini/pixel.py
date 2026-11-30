@@ -652,9 +652,12 @@ class PixelEntry(tk.Frame):
                               selectbackground=pick("line"), selectforeground=pick("text"),
                               show=show or "")
         self.entry.pack(fill='both', expand=True, padx=5)
-        _bind(self, {'bg': fill, 'highlightbackground': border})
-        _bind(self.entry, {'bg': fill, 'fg': tone, 'insertbackground': tone,
-                           'selectbackground': "line", 'selectforeground': "text"})
+        self._fill = fill
+        _bind(self, lambda: self.configure(
+            bg=pick(self._fill), highlightbackground=pick(border)))
+        _bind(self.entry, lambda: self.entry.configure(
+            bg=pick(self._fill), fg=pick(tone), insertbackground=pick(tone),
+            selectbackground=pick("line"), selectforeground=pick("text")))
 
     def get(self) -> str:
         return self.entry.get()
@@ -665,6 +668,12 @@ class PixelEntry(tk.Frame):
 
     def focus_set(self):
         self.entry.focus_set()
+
+    def set_fill(self, fill: str):
+        """切换输入框底色（翻面用），保留调色板 token 供换主题时重刷。"""
+        self._fill = fill
+        self.configure(bg=pick(fill))
+        self.entry.configure(bg=pick(fill))
 
     def bind(self, sequence=None, func=None, add=None):
         return self.entry.bind(sequence, func, add)

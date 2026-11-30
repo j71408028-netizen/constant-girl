@@ -235,18 +235,16 @@ def _birthday_text(ctx: LensContext) -> str:
 
 
 def _nick_text(ctx: LensContext) -> str:
-    """显示昵称（网名）：只有网络/爱好类话题开放，寒暄仍用实际称呼。
+    """她偏用的称呼：只有网络/爱好类话题开放，寒暄仍用姓名。
 
-    与姓名或当前称呼同值时不给——前者无信息量，后者身份层已经给过同一个词
-    （旧档无实际称呼字段时经昵称回落，正是这种情形）。
+    与姓名同值时不给——没有可区分的信息。账号名（nick）是界面展示用的账号，
+    不进 AI 语境；这里说的是她比姓名更爱用的那个称呼。
     """
-    nick = (ctx.state.nick or "").strip()
-    if not nick or nick == ctx.state.name:
+    appellation = (ctx.state.appellation or "").strip()
+    if not appellation or appellation == ctx.state.name:
         return ""
-    if nick == ctx.state.effective_appellation:
-        return ""
-    return (f"- 网名「{nick}」：网上和圈子里的熟人这么叫你；"
-            "当面寒暄不用它，聊到网络上的事或自己玩的东西时可以自然用。")
+    return (f"- 她更常用「{appellation}」自称：网上和圈子里的熟人这么叫她；"
+            "当面寒暄用姓名即可，聊到网络上的事或自己玩的东西时可以自然用。")
 
 
 ARCHIVE_FIELDS: Tuple[ArchiveField, ...] = (
@@ -254,8 +252,8 @@ ARCHIVE_FIELDS: Tuple[ArchiveField, ...] = (
     ArchiveField("pub.personality", TIER_PUBLIC, "identity", lambda c: "", 0.0),
     ArchiveField("pub.intro", TIER_PUBLIC, "identity", lambda c: "", 0.0),
     ArchiveField("pub.tags", TIER_PUBLIC, "identity", lambda c: "", 0.0),
-    # 显示昵称不进身份层（不用它寒暄），由网络/爱好类视角按需开放
-    ArchiveField("self.nick", TIER_CONTEXTUAL, "identity", _nick_text, 1.0),
+    # 她偏用的称呼不进身份层（寒暄用姓名），由网络/爱好类视角按需开放
+    ArchiveField("self.appellation", TIER_CONTEXTUAL, "identity", _nick_text, 1.0),
     ArchiveField("self.size", TIER_CONTEXTUAL, "self", _size_text, 3.0),
     ArchiveField("self.scale", TIER_CONTEXTUAL, "body", _scale_text, 1.4),
     ArchiveField("self.edge", TIER_CONTEXTUAL, "self", _edge_text, 1.5),
