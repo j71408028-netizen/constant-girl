@@ -186,8 +186,9 @@ def content_hash(path: str, container: str) -> str:
 
     - JSON 容器：按规范化 JSON 计算（重新缩进/换行不算改动）；
     - CSV / opaque：取文件字节；
-    - 目录容器：按「相对路径 + 文件哈希」排序串接，忽略 ``__pycache__``；
-      传入目录本身或目录内的主文件都行，按同一份目录内容计算。
+    - 目录容器（含取材表这种多成员组）：按「相对路径 + 文件哈希」排序串接，
+      忽略 ``__pycache__``；传入目录本身或目录内的主文件都行，按同一份目录
+      内容计算——改哪个成员都算改动。
     """
     if container in ("json_array", "json_object"):
         try:
@@ -196,7 +197,7 @@ def content_hash(path: str, container: str) -> str:
         except (OSError, ValueError):
             return ""
         return "sha256:" + hashlib.sha256(canonical_json_bytes(data)).hexdigest()
-    if container in ("json_dir", "py_package", "csv_dir"):
+    if container in ("json_dir", "py_package", "csv_dir", "csv_bundle"):
         root = path if os.path.isdir(path) else os.path.dirname(path)
         if os.path.isdir(root):
             return "sha256:" + hashlib.sha256(_dir_digest_bytes(root)).hexdigest()

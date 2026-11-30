@@ -451,6 +451,52 @@ def _materials_root(data_dir: str) -> str:
     return os.path.join(data_dir, "packs", "materials")
 
 
+#: 拆分后昵称表自己的列（与 ``core.resource_spec`` 的 nicks 成员同序）。
+_NICK_KEYS = ("nick", "appellation", "nick_note", "nick_weight",
+              "substitute_1", "substitute_2", "substitute_3")
+
+
+def _has_nick_column(path: str) -> bool:
+    """旧姓名表里是否还有昵称列（拆表前的写法）。"""
+    try:
+        with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+            headers = next(csv.reader(handle), [])
+    except (OSError, StopIteration):
+        return False
+    return "nick" in headers
+
+
+def _split_names_table(path: str, directory: str) -> bool:
+    """把旧姓名表里的昵称列拆成同组的 ``nicks.csv``；返回是否真的拆了。
+
+    拆分前的 ``names.csv`` 一行同时带姓、名与昵称，删一条昵称会连带删掉一个名；
+    2.0 起昵称是独立成员。旧表不拆的话，昵称列会被读取侧忽略、回落到内置昵称，
+    所以这一步在迁移里做掉，保证升级不减内容。
+    """
+    with open(path, "r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        headers = reader.fieldnames or []
+        rows = list(reader)
+    if "nick" not in headers:
+        return False
+    names = [[(row.get(key) or "").strip() for key in ("surname", "ppm", "name")]
+             for row in rows]
+    names = [row for row in names if row[0] or row[2]]
+    nicks = [[(row.get(key) or "").strip() for key in _NICK_KEYS]
+             for row in rows if (row.get("nick") or "").strip()]
+    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["surname", "ppm", "name"])
+        writer.writerows(names)
+    if nicks:
+        with open(os.path.join(directory, "nicks.csv"), "w",
+                  encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(_NICK_KEYS)
+            writer.writerows(nicks)
+    return True
+
+
 def step_materials(m: Migration):
     m.step("取材表")
     src_dirs = {member: os.path.join(m.data_dir, "static", member)
@@ -498,6 +544,15 @@ def step_materials(m: Migration):
                     "性格表", f"materials/{group_id}/personalities.csv",
                     "旧的「步长」列已按新语义改名为「深度」列，但两者量纲不同",
                     "复核该表的 depth_intrusion / depth_destruction 取值是否合理")
+            elif member == "names":
+                m.copy_file(source, target)
+                if m.apply:
+                    _split_names_table(target, target_dir)
+                if _has_nick_column(source):
+                    m.note(f"{member}/{group}.csv → materials/{group_id}/names.csv"
+                           " + nicks.csv（昵称拆成独立成员）")
+                else:
+                    m.note(f"{member}/{group}.csv → materials/{group_id}/names.csv")
             else:
                 m.copy_file(source, target)
                 m.note(f"{member}/{group}.csv → materials/{group_id}/{member}.csv")
@@ -829,6 +884,8 @@ def _convert_material_dirs(src_dirs: dict, target_root: str, m: Migration,
             if not os.path.isfile(source) or os.path.exists(target):
                 continue
             m.copy_file(source, target)
+            if m.apply and member == "names":
+                _split_names_table(target, os.path.dirname(target))
             if m.apply and member == "news":
                 _rewrite_csv_header(target, _news_header_map(),
                                     order=_member_field_order("news"))

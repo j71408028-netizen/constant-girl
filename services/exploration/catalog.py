@@ -141,7 +141,7 @@ class ExplorationCatalog:
         self.settings["world_setting"] = world_setting
 
     def update_material_table(self, group: str):
-        """切换取材表组：四张表一起换，不存在半混搭状态。"""
+        """切换取材表组：五张表一起换，不存在半混搭状态。"""
         self.material_table = group or DEFAULT_MATERIAL_TABLE
         self.settings["material_table"] = self.material_table
         self.creation_service.set_material_table(self.material_table)

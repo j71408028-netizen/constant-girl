@@ -44,7 +44,7 @@ class CreationService:
         self._name_data_cache = {}
 
     def set_material_table(self, group: str):
-        """切换取材表组；只有姓名表需要在这里留缓存。"""
+        """切换取材表组；姓名与昵称两张表一起在这里留缓存。"""
         self.material_table = group or DEFAULT_MATERIAL_TABLE
         # 表切换后丢弃缓存
         self._name_data_cache.pop(self.material_table, None)

@@ -32,7 +32,7 @@
 | `archive_preview.py` | 角色档案导出 | ⏸ **HTML 档案模板暂不开放**——当前只服务核心开发者调模板，尚不作为资源开发者的扩写点 |
 | `evolution_dump.py` | 演化模型 | ✅ 可加载行为包（`--pack` / `--world`）——不用建世界包、不用开局，直接看行为包对演化的覆盖效果；不指定包时只反映核心演化模型自身的改动 |
 | `behavior_hooks_report.py` | 行为包钩子 | ✅ 写行为包前先看一眼：按 scope 列出全部可覆盖目标（细度 / 层级 / 签名 / 常量默认值），`--json` 给机器可读目录；`evolution_dump.py --list-hooks` 同一入口 |
-| `nickname_report.py` | 昵称表抽取碰撞 | ✅ 改完姓名表的权重 / 槽位后，看反复抽取会不会撞名：行级与文本级有效池、生日曲线（理论 + 蒙特卡洛）、归一化与序列相似度口径的近似重复，`--json` 机器可读。口径与 `NameRepo` / `CreationService` 一致，`--group` 换表 |
+| `nickname_report.py` | 昵称表抽取碰撞 | ✅ 改完昵称表的权重 / 槽位后，看反复抽取会不会撞名：行级与文本级有效池、生日曲线（理论 + 蒙特卡洛）、归一化与序列相似度口径的近似重复，`--json` 机器可读。口径与 `NameRepo` / `CreationService` 一致，`--group` 换表 |
 
 ## 命名：`<领域>_<输出>.py`
 

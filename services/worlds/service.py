@@ -400,7 +400,7 @@ class WorldManager:
                 if os.path.isfile(src_addr):
                     shutil.copy2(src_addr,
                                  os.path.join(dst_dir, dst + _ADDR_SUFFIX))
-        # 取材表：整组目录搬回自由层（四个成员一起走，组名冲突时整体改名）。
+        # 取材表：整组目录搬回自由层（五个成员一起走，组名冲突时整体改名）。
         for group in manifest.resources.get("materials", []):
             dst_dir = os.path.join(packs_root, "materials")
             os.makedirs(dst_dir, exist_ok=True)

@@ -145,50 +145,71 @@ check("render_pair 对非 NickEntry 兼容旧调用方",
       render_pair("{sur}的昵称", random.Random(1)) == ("{sur}的昵称", ""))
 
 
-# ---------------- 4. 姓名表称呼列解析（含缺候选降级） ----------------
+# ---------------- 4. 昵称表称呼列解析（含缺候选降级） ----------------
 
-def _load_from_rows(header, rows):
-    """临时 CSV 喂给 NameRepo.load（resolve 指向临时文件），返回四元组。"""
+def _load_from_rows(header, rows, legacy=False):
+    """临时目录写表喂给 NameRepo.load，返回四元组。
+
+    ``legacy=True`` 时按拆分前的写法把昵称行写进 ``names.csv``、不建
+    ``nicks.csv``，用来锁旧包的回退读法。
+    """
     tmp = tempfile.mkdtemp(prefix="cg_names_check_")
     try:
-        path = os.path.join(tmp, "names.csv")
-        with open(path, "w", encoding="utf-8-sig", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(header)
-            writer.writerows(rows)
+        names_path = os.path.join(tmp, "names.csv")
+        nicks_path = os.path.join(tmp, "nicks.csv")
+        if legacy:
+            with open(names_path, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(header)
+                writer.writerows(rows)
+        else:
+            with open(names_path, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["surname", "ppm", "name"])
+                writer.writerows([["王", "1", "静"]])
+            with open(nicks_path, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(header)
+                writer.writerows(rows)
         repo = NameRepo()
-        repo.resolve = lambda group=None: path
+        repo.resolve = lambda group=None: names_path
+        repo.resolve_nicks = lambda group=None: nicks_path
         return repo.load()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-_HEADER = ["surname", "ppm", "name", "nick", "nick_weight",
-           "substitute_1", "appellation"]
+_NICK_HEADER = ["nick", "appellation", "nick_weight", "substitute_1"]
 
 _, _, _, nicks = _load_from_rows(
-    _HEADER, [["王", "1", "静", "{1}儿", "1", "圣", "{1}驾"]])
+    _NICK_HEADER, [["{1}儿", "{1}驾", "1", "圣"]])
 check("称呼列随昵称行载入并共用槽位池",
       nicks and nicks[0].appellation == "{1}驾"
       and nicks[0].substitutes.get(1) == ("圣",),
       str(nicks))
 
 _, _, _, nicks = _load_from_rows(
-    _HEADER, [["王", "1", "静", "小静", "1", "圣", "{2}上"]])
+    _NICK_HEADER, [["小静", "{2}上", "1", "圣"]])
 check("称呼槽缺候选只丢称呼不丢行",
       nicks and nicks[0].text == "小静" and nicks[0].appellation == "",
       str(nicks))
 
-_, _, _, nicks = _load_from_rows(
-    ["surname", "ppm", "name", "nick", "nick_weight"],
-    [["王", "1", "静", "小静", "1"]])
-check("旧表缺称呼列按未附处理",
+_, _, _, nicks = _load_from_rows(["nick", "nick_weight"], [["小静", "1"]])
+check("昵称表缺称呼列按未附处理",
       nicks and nicks[0].text == "小静" and nicks[0].appellation == "",
       str(nicks))
 
 _, _, _, nicks = _load_from_rows(
-    _HEADER, [["王", "1", "静", "", "1", "圣", "娘娘"]])
+    _NICK_HEADER, [["", "娘娘", "1", "圣"]])
 check("无昵称的行不产出昵称条目", nicks == [], str(nicks))
+
+# 拆分前的旧包：昵称还在 names.csv 里，没有 nicks.csv
+_, _, _, nicks = _load_from_rows(
+    ["surname", "ppm", "name", "nick", "nick_weight", "substitute_1"],
+    [["王", "1", "静", "{1}儿", "2", "圣"]], legacy=True)
+check("旧包把昵称写在姓名表里仍能读到",
+      [n.text for n in nicks] == ["{1}儿"] and nicks[0].weight == 2.0,
+      str(nicks))
 
 print()
 if failures:

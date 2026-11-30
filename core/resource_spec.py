@@ -291,18 +291,27 @@ _QUIP_FIELDS = _csv_fields(
 )
 
 
-# 取材表的四个成员。姓名 / 身材 / 性格三张表产出角色状态，新闻表的索引列正是
+# 取材表的五个成员。姓名 / 身材 / 性格三张表产出角色状态，新闻表的索引列正是
 # 这些状态变量（尺寸等级来自身高，介入度与破坏性来自性格演化），所以它们共用
-# 一套坐标系，只能整组替换。昵称的权重、轮换槽位与注释也写在姓名表里，不另立成员。
+# 一套坐标系，只能整组替换。
+#
+# 姓名与昵称分成两个成员：姓名表只管姓与名（掷名用的库存），昵称表只管昵称
+# （配额、槽位、注释）。两件事的维护节奏完全不同——调昵称配额不该碰姓名的行，
+# 删一条昵称更不该带走一个名——所以不共用一张表。
 
 _NAME_FIELDS = _csv_fields(
     ("surname", "str", "姓"), ("ppm", "number", "权重"),
-    ("name", "str", "名"), ("nick", "str", "昵称"),
+    ("name", "str", "名"),
+)
+
+_NICK_FIELDS = _csv_fields(
+    ("nick", "str", "昵称"),
     ("appellation", "str", "实际称呼"),
     ("nick_note", "str", "昵称注释"),
     ("nick_weight", "number", "昵称权重"),
     ("substitute_1", "str", "候选1"), ("substitute_2", "str", "候选2"),
     ("substitute_3", "str", "候选3"),
+    required=("nick",),
 )
 
 _PRESET_FIELDS = _csv_fields(
@@ -342,10 +351,12 @@ _NEWS_FIELDS = _csv_fields(
 )
 
 #: 取材表的成员清单（顺序即界面展示顺序，第一项是主文件模板指向的成员）。
-#: 四项都不强制存在：组内至少有一份 CSV 即成立，缺的成员读取时回落到内置组。
+#: 五项都不强制存在：组内至少有一份 CSV 即成立，缺的成员读取时回落到内置组。
 MATERIAL_MEMBERS: Tuple[MemberSpec, ...] = (
     MemberSpec("names", "姓名表", fields=_NAME_FIELDS,
-               note="surname 与 name 为空的行会被跳过；nick_note 只作说明，不参与抽取"),
+               note="surname 与 name 为空的行会被跳过；只有姓与名，昵称见 nicks.csv"),
+    MemberSpec("nicks", "昵称表", fields=_NICK_FIELDS,
+               note="一行一条昵称；nick_note 只作说明，不参与抽取"),
     MemberSpec("presets", "身材表", fields=_PRESET_FIELDS,
                note="列即字段，weight 不进字段顺序"),
     MemberSpec("personalities", "性格表", fields=_PERSONALITY_FIELDS,
@@ -419,7 +430,7 @@ RESOURCE_TYPES: Tuple[ResourceTypeSpec, ...] = (
         max_items=1,
         ui_pick="single",
         trait_values=("realistic", "fantasy", "anime", "scifi"),
-        note="取材表：目录即一份资源，内含姓名 / 身材 / 性格 / 新闻四个 CSV 成员，"
+        note="取材表：目录即一份资源，内含姓名 / 昵称 / 身材 / 性格 / 新闻五个 CSV 成员，"
              "整组替换；缺席的成员回落到内置组",
     ),
     ResourceTypeSpec(

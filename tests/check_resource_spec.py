@@ -389,11 +389,12 @@ try:
     check(registry.resource_id_from_entry("challenges", "v1.2.chal") == "v1.2",
           "带后缀容器只剥声明后缀")
 
-    # 取材表：多成员容器（一个目录 = 一组四张 CSV，成员可缺席回落）
+    # 取材表：多成员容器（一个目录 = 一组五张 CSV，成员可缺席回落）
     material_dir = os.path.join(_tmp, "packs", "materials", "default")
     os.makedirs(material_dir, exist_ok=True)
     for member_key, header in (
-            ("names", ["surname", "ppm", "name", "nick"]),
+            ("names", ["surname", "ppm", "name"]),
+            ("nicks", ["nick", "nick_weight"]),
             ("presets", ["name", "height_ratio", "leg_ratio", "foot_length_ratio"]),
             ("personalities", ["name", "init_intrusion", "depth_intrusion"]),
             ("news", ["size_category", "intrusion", "destruction", "text"])):
@@ -407,13 +408,13 @@ try:
     check(registry.list_ids("materials", _tmp) == ["default"],
           "多成员容器按目录枚举组", registry.list_ids("materials", _tmp))
     check(not [d for d in registry.validate_resource("materials", material_primary)
-               if d.is_error()], "四成员齐全的组通过校验")
+               if d.is_error()], "五成员齐全的组通过校验")
     os.remove(os.path.join(material_dir, "news.csv"))
     absent = registry.validate_resource("materials", material_primary)
     check(not [d for d in absent if d.is_error()]
           and any(d.code == "absent_member" for d in absent),
           "非必填成员缺席只给回落提示", [d.code for d in absent])
-    for member_key in ("names", "presets", "personalities"):
+    for member_key in ("names", "nicks", "presets", "personalities"):
         os.remove(os.path.join(material_dir, f"{member_key}.csv"))
     empty = registry.validate_resource("materials", material_dir)
     check(any(d.code == "empty_bundle" for d in empty),

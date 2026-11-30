@@ -504,7 +504,7 @@ class ResourceHubPanel(ctk.CTkFrame):
 
     def _build_materials_section(self):
         body, _ = self._add_section(
-            "取材表", note="一组四张表同时生效，切换即时生效")
+            "取材表", note="一组五张表同时生效，切换即时生效")
         body.columnconfigure(0, weight=2, uniform="hub_tables")
         body.columnconfigure(1, weight=3, uniform="hub_tables")
 

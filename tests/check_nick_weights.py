@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""昵称按行加权 + 轮换槽位的自检：权重与词都在姓名表里，代码只负责抽取与渲染。
+"""昵称按行加权 + 轮换槽位的自检：权重与词都在昵称表里，代码只负责抽取与渲染。
 
 用法：``python tests/check_nick_weights.py``
 纯逻辑，不建窗口、不联网；只读 data/，临时表写到系统临时目录。
 
 行为锁：
-- 姓名表每一行昵称带自己的权重，按权重抽取；权重合计 1000（归一化单位）。
+- 昵称是独立成员 ``nicks.csv``，与姓名表 ``names.csv`` 各读各的：删一条昵称
+  不带走一个名，调配额不动姓名的行；
+- 昵称表每一行带自己的权重，按权重抽取；权重合计 1000（归一化单位）。
   各调性配比是编辑口径、不是行为契约，这里不锁：配比统计与目标校验见
   ``developer_tools/nickname_buckets.py``；
 - 注释头是 ``调性｜用心度｜族｜说明``：调性五值、用心度三值，两者逐行标；
@@ -48,27 +50,38 @@ def check(name, ok, extra=""):
         failures.append(name)
 
 
-def write_names(rows, header=None, directory=None):
-    """把二维列表写成一张临时姓名表，返回 (路径, 目录)。"""
-    header = header or ["surname", "ppm", "name", "nick", "nick_weight",
-                        "substitute_1", "substitute_2", "substitute_3"]
+NICK_HEADER = ["nick", "appellation", "nick_note", "nick_weight",
+               "substitute_1", "substitute_2", "substitute_3"]
+
+
+def write_tables(nick_rows, header=None, directory=None, names=None):
+    """写一张临时昵称表（连同一张姓名表）到临时目录，返回目录路径。"""
+    header = header or NICK_HEADER
     folder = directory or tempfile.mkdtemp()
-    path = os.path.join(folder, "names.csv")
-    with open(path, "w", encoding="utf-8-sig", newline="") as handle:
+    with open(os.path.join(folder, "nicks.csv"), "w",
+              encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle, lineterminator="\r\n")
         writer.writerow(header)
-        writer.writerows(rows)
-    return path, folder
+        writer.writerows(nick_rows)
+    with open(os.path.join(folder, "names.csv"), "w",
+              encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle, lineterminator="\r\n")
+        writer.writerow(["surname", "ppm", "name"])
+        writer.writerows(names or [["王", "1", "静"]])
+    return folder
 
 
-def load_path(path):
-    """绕过 member_path 的回落，直接读指定路径的一张表。"""
-    original = NameRepo.resolve
-    NameRepo.resolve = lambda self, group=None: path
+def load_path(folder):
+    """绕过 member_path 的回落，直接读指定目录里的两张表。"""
+    names = os.path.join(folder, "names.csv")
+    nicks = os.path.join(folder, "nicks.csv")
+    original, original_nicks = NameRepo.resolve, NameRepo.resolve_nicks
+    NameRepo.resolve = lambda self, group=None: names
+    NameRepo.resolve_nicks = lambda self, group=None: nicks
     try:
         return NameRepo().load("anything")
     finally:
-        NameRepo.resolve = original
+        NameRepo.resolve, NameRepo.resolve_nicks = original, original_nicks
 
 
 # ---------------- 1. 随仓库发出去的那张表 ----------------
@@ -132,17 +145,16 @@ check("权重合计 1000（归一化单位，不锁调性配比）",
 
 # ---------------- 2. 表结构：逐行权重与槽位 ----------------
 
-folder = tempfile.mkdtemp()
-path, _ = write_names([
-    ["王", "1", "静", "固定昵称", "", "", "", ""],
-    ["", "", "", "{sur}的{1}", "3", "猫，狗", "", ""],
-    ["", "", "", "{1}{2}", "1", "甲,乙,甲", "一,二", ""],
-    ["", "", "", "{1}缺候选", "9", "", "", ""],
-    ["", "", "", "零权重", "0", "", "", ""],
-    ["", "", "", "负权重", "-2", "", "", ""],
-    ["", "", "", "坏权重", "abc", "", "", ""],
-], directory=folder)
-_, _, _, local = load_path(path)
+folder = write_tables([
+    ["固定昵称", "", "", "", "", "", ""],
+    ["{sur}的{1}", "", "", "3", "猫，狗", "", ""],
+    ["{1}{2}", "", "", "1", "甲,乙,甲", "一,二", ""],
+    ["{1}缺候选", "", "", "9", "", "", ""],
+    ["零权重", "", "", "0", "", "", ""],
+    ["负权重", "", "", "-2", "", "", ""],
+    ["坏权重", "", "", "abc", "", "", ""],
+])
+_, _, _, local = load_path(folder)
 texts = [n.text for n in local]
 check("缺候选 / 非正权重行跳过，坏权重按 1 收",
       texts == ["固定昵称", "{sur}的{1}", "{1}{2}", "坏权重"], str(texts))
@@ -163,12 +175,10 @@ check("旧表没有注释列时按空注释读", all(n.note == "" for n in local
 
 # ---------------- 2.5 昵称注释列：只说明，不参与抽取 ----------------
 
-path, _ = write_names([
-    ["", "", "", "{1}撞南墙", "家族池：真小名×尾巴（5 名 × 32 尾）", "4", "阿梨,阿棠", ""],
-    ["", "", "", "固定昵称", "原样保留：{sur} 绑定句", "1", "", ""],
-], header=["surname", "ppm", "name", "nick", "nick_note", "nick_weight",
-           "substitute_1", "substitute_2"], directory=tempfile.mkdtemp())
-_, _, _, noted = load_path(path)
+noted = load_path(write_tables([
+    ["{1}撞南墙", "", "家族池：真小名×尾巴（5 名 × 32 尾）", "4", "阿梨,阿棠", "", ""],
+    ["固定昵称", "", "原样保留：{sur} 绑定句", "1", "", "", ""],
+]))[3]
 check("昵称注释随行读入",
       [n.note for n in noted] == ["家族池：真小名×尾巴（5 名 × 32 尾）",
                                  "原样保留：{sur} 绑定句"],
@@ -180,16 +190,18 @@ check("注释不进渲染文本",
 check("注释不改变槽位替换",
       {noted[0].render(local_rng) for _ in range(40)} == {"阿梨撞南墙", "阿棠撞南墙"})
 
-_names_member = spec_of("materials").member("names")
-check("姓名表声明了昵称注释列", "nick_note" in _names_member.field_keys())
-check("昵称注释列不强制存在", "nick_note" not in _names_member.required_keys())
+_nicks_member = spec_of("materials").member("nicks")
+check("昵称表声明了注释列", "nick_note" in _nicks_member.field_keys())
+check("昵称表声明了昵称列并强制存在", "nick" in _nicks_member.required_keys())
+check("姓名表不再声明昵称列",
+      "nick" not in spec_of("materials").member("names").field_keys())
 
 # ---------------- 3. 按权重抽取 ----------------
 
-_, _, _, two = load_path(write_names([
-    ["", "", "", "常出现", "9", "", "", ""],
-    ["", "", "", "少见", "1", "", "", ""],
-])[0])
+_, _, _, two = load_path(write_tables([
+    ["常出现", "", "", "9", "", "", ""],
+    ["少见", "", "", "1", "", "", ""],
+]))
 pick_rng = random.Random(11)
 picks = [weighted_choice(two, rng=pick_rng).text for _ in range(1000)]
 check("权重差在抽样里看得出来（约 9:1）",
@@ -294,7 +306,7 @@ for e in _builtin:
         variants *= max(1, len(values))
     _combos += variants
 check("内置表组合数超过 3000", _combos > 3000, f"{_combos}")
-check("姓与名的库存没被替换行带走",
+check("姓与名的库存没被昵称表带走",
       len(NameRepo().load("default")[0]) == 300
       and len(NameRepo().load("default")[2]) == 889)
 
@@ -333,11 +345,11 @@ for text, cands in _merged.items():
           entry is not None and entry.substitutes == expected,
           str(entry.substitutes) if entry else "缺行")
 
-# ---------------- 6. 不再有第五个成员 / 组合器模块 ----------------
+# ---------------- 6. 昵称是独立成员 / 不再有组合器模块 ----------------
 
-check("取材表成员回到四个",
+check("取材表成员含独立的昵称表",
       tuple(m.key for m in spec_of("materials").members) ==
-      ("names", "presets", "personalities", "news"))
+      ("names", "nicks", "presets", "personalities", "news"))
 check("nick_fragments 不再是合法成员",
       "nick_fragments" not in material_tables.MEMBER_KEYS)
 check("nick_composer 模块已移除",

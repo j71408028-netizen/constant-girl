@@ -362,7 +362,7 @@ class MainWindowManager:
             self.generator_panel.on_identity_changed()
 
     def on_material_table_changed(self, group):
-        """取材表整组切换：四张表一起换，再刷新依赖它们的选择器。"""
+        """取材表整组切换：五张表一起换，再刷新依赖它们的选择器。"""
         self.context.update_material_table(group)
         self.refresh_personality_and_preset_combos()
 

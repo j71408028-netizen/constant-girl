@@ -193,17 +193,24 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
 容器形状、主文件模板、字段清单、id 规则、存储根、设置键、界面显示名与选择粒度。
 
 取材表（`materials`）是唯一的多成员容器（`csv_bundle`）：一个目录就是一份资源，
-内含 `names.csv` / `presets.csv` / `personalities.csv` / `news.csv` 四个成员。
-四张表共用一套角色状态坐标系——新闻表的索引列正是身材表算出的尺寸等级与
-性格表演化的介入度/破坏性——所以只能整组替换，资源设置里也只占一个键
-（`material_table`）。昵称的权重、轮换槽位与注释都写在 `names.csv` 里：一行一条，
-`nick_weight` 决定抽中频次，`{1}` / `{2}` 由同行的 `substitute_N` 换词，
-`nick_note` 只记这一行是什么（原句、家族池、保留原因），不参与抽取；
-可选的 `appellation` 列为该行附实际称呼（世界里她被叫的名字，供 AI 语境，
-与界面显示昵称解耦），缺省按姓名落库。
+内含 `names.csv` / `nicks.csv` / `presets.csv` / `personalities.csv` / `news.csv`
+五个成员。身材 / 性格 / 新闻三张表共用一套角色状态坐标系——新闻表的索引列正是
+身材表算出的尺寸等级与性格表演化的介入度/破坏性——所以只能整组替换，资源设置里
+也只占一个键（`material_table`）。
+
+**姓名与昵称是两张表**：`names.csv` 只管姓（`surname` / `ppm`）与名（`name`），
+`nicks.csv` 只管昵称（一行一条）。两件事的维护节奏不同——调昵称配额不该碰姓名的行，
+删一条昵称更不该带走一个名——所以不共用一张表。昵称表的 `nick_weight` 决定抽中频次，
+`{1}` / `{2}` 由同行的 `substitute_N` 换词，`nick_note` 只记这一行是什么（原句、
+家族池、保留原因），不参与抽取；可选的 `appellation` 列为该行附实际称呼（世界里她被
+叫的名字，供 AI 语境，与界面显示昵称解耦），缺省按姓名落库。`{sur}` / `{given}`
+在掷名时按**同一轮**抽到的姓与名替换。
+
 成员可缺席：缺哪个就落到内置 `default` 组里的同名文件
 （`persistence/material_tables.py`），这样只覆盖一两张表不必复制整套，
-以后新增成员类型也不必迁移存量组。
+以后新增成员类型也不必迁移存量组。`nicks.csv` 在整个回落链上都不存在时（拆分前
+导出的旧表把昵称写在 `names.csv` 里），`NameRepo` 退回读 `nick` 列；迁移会把
+旧表就地拆成两份。
 
 派生出口是 `persistence/resources/registry.py`，其余模块一律从这里取值：
 
