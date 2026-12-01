@@ -25,6 +25,7 @@ class SettingsRepo:
             "comparison_count": 5,
             "comparison_order": "match",
             "world_setting": "appear",
+            "name_face": "name",
             "world_stance": "coexist",
             "seed": 0,
             "color_theme": "blue",

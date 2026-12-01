@@ -99,6 +99,7 @@ class ExplorationCatalog:
         self.comparison_order = settings.get("comparison_order", "match")
         self.selected_parts = settings.get("selected_parts", ALL_PART_NAMES.copy())
         self.world_setting = settings.get("world_setting", "appear")
+        self.name_face = settings.get("name_face", "name")
         self.reverse_details_order = settings.get("reverse_details_order", False)
 
     @staticmethod
@@ -139,6 +140,10 @@ class ExplorationCatalog:
     def update_world_setting(self, world_setting: str):
         self.world_setting = world_setting
         self.settings["world_setting"] = world_setting
+
+    def update_name_face(self, name_face: str):
+        self.name_face = name_face
+        self.settings["name_face"] = name_face
 
     def update_material_table(self, group: str):
         """切换取材表组：五张表一起换，不存在半混搭状态。"""

@@ -57,11 +57,11 @@ class MiniParamsPanel(px.Panel):
         self.uploaded_image_path = None      # 用户点选的形象图；None 表示用剪影
         self._preview_photo = None
 
-        # 姓名 / 称呼共用一个翻面输入框：正面姓名、反面称呼，初始停在称呼面。
+        # 姓名 / 称呼共用一个翻面输入框：初始面由世界设置的 name_face 决定。
         self.name_var = tk.StringVar(value="神秘少女")
         self.appellation_var = tk.StringVar(value="")
         self._face_var = tk.StringVar(value="")
-        self._face = "appellation"
+        self._face = context.name_face
         self.columnconfigure(1, weight=1)    # 左列是形象格，右列（参数）吃满余宽
 
         self._build_preview()
@@ -80,7 +80,7 @@ class MiniParamsPanel(px.Panel):
                        width=26, height=24).grid(row=0, column=2, padx=(0, 4))
         px.PixelButton(name_row, "换", self.refresh_random, tone="text_dim",
                        width=26, height=24).grid(row=0, column=3)
-        self._show_face("appellation")
+        self._show_face(self._face)
 
         self.scale_row = px.CycleRow(body, "规模", SCALE_CHOICES,
                                      button_width=96)
@@ -224,6 +224,11 @@ class MiniParamsPanel(px.Panel):
 
     def flip_face(self):
         self._show_face("name" if self._face == "appellation" else "appellation")
+
+    def update_name_face(self, name_face: str):
+        """设置页改了默认面：立即把当前输入框翻到新面。"""
+        self._show_face(name_face if name_face in ("name", "appellation")
+                        else "name")
 
     def refresh_random(self):
         """重掷名字与称呼：两面的值都更新，但保持当前面。"""

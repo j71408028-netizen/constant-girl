@@ -322,6 +322,7 @@ class MainWindowManager:
                 self._settings_repo,
                 self.settings,
                 on_world_setting_changed=self.on_world_setting_changed,
+                on_name_face_changed=self.on_name_face_changed,
                 gui_ref=self,
                 world_manager=self.world_manager,
             )
@@ -351,6 +352,12 @@ class MainWindowManager:
         self.world_setting = world_setting
         if hasattr(self, 'generator_panel'):
             self.generator_panel.update_world_setting(world_setting)
+
+    def on_name_face_changed(self, name_face):
+        """设置页改了默认面：同步到运行态与已打开的创建面板。"""
+        self.context.update_name_face(name_face)
+        if hasattr(self, 'generator_panel'):
+            self.generator_panel.update_name_face(name_face)
 
     def on_identity_changed(self):
         """设置页改了身份认领：探索页重绑当前聊天并刷未读徽标。

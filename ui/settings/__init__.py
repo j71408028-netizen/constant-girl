@@ -56,6 +56,9 @@ ORDER_OPTIONS = {"匹配度": "match", "尺寸升序": "size_asc",
 # 体型设定：显示名 → 值
 WORLD_OPTIONS = {"出现": "appear", "绝对巨大化": "abs_giant", "相对巨大化": "rel_giant"}
 
+# 创建面板姓名 / 称呼翻面框的初始面：显示名 → 值
+NAME_FACE_OPTIONS = {"姓名": "name", "称呼": "appellation"}
+
 # 分类导航：(显示名, 右侧内容的行序号)。顺序即左侧自上而下的顺序。
 _NAV_SECTIONS = (
     ("世界", 0),
@@ -79,7 +82,8 @@ class SettingsDialog(ModalDialog):
     """应用设置的模态对话框，改动即时保存。
 
     ``on_world_setting_changed`` 转发给主窗口（体型设定要同步给生成器页），
-    ``gui_ref`` 用于换色后整体重绘，``world_manager`` 提供世界包锁定的设置键。
+    ``on_name_face_changed`` 转发默认面变更给创建面板；``gui_ref`` 用于换色后
+    整体重绘，``world_manager`` 提供世界包锁定的设置键。
     """
 
     def __init__(
@@ -88,6 +92,7 @@ class SettingsDialog(ModalDialog):
             settings_repo: 'SettingsRepo',
             initial_settings: Dict,
             on_world_setting_changed: Optional[Callable] = None,
+            on_name_face_changed: Optional[Callable] = None,
             gui_ref=None,
             world_manager=None,
     ):
@@ -101,6 +106,7 @@ class SettingsDialog(ModalDialog):
         self.dungeon_settings = self.dungeon_settings_repo.load()
         self.settings = initial_settings
         self.on_world_setting_changed = on_world_setting_changed
+        self.on_name_face_changed = on_name_face_changed
         self.gui_ref = gui_ref
         self.world_manager = world_manager
         self.world_state = getattr(world_manager, "world_state", None) \
@@ -122,6 +128,7 @@ class SettingsDialog(ModalDialog):
         self.comparison_count = self.settings.get("comparison_count", 5)
         self.comparison_order = self.settings.get("comparison_order", "match")
         self.world_setting = self.settings.get("world_setting", "appear")
+        self.name_face = self.settings.get("name_face", "name")
         self.ai_configs = self._load_ai_configs()
         self.ai_provider = self.settings.get("ai_provider", "zhipu")
         if self.ai_provider not in self.ai_configs:
@@ -334,6 +341,18 @@ class SettingsDialog(ModalDialog):
         for display, value in WORLD_OPTIONS.items():
             if value == self.world_setting:
                 self.world_setting_button.set(display)
+                break
+
+        _, ctrl = self._make_row(body, row, "默认面")
+        row += 1
+        self.name_face_var = tk.StringVar(value=self.name_face)
+        self.name_face_button = self._make_option_button(
+            ctrl, list(NAME_FACE_OPTIONS.keys()),
+            self._on_name_face_changed, self.name_face_var
+        )
+        for display, value in NAME_FACE_OPTIONS.items():
+            if value == self.name_face:
+                self.name_face_button.set(display)
                 break
 
         _, ctrl = self._make_row(body, row, "种子")
@@ -997,6 +1016,8 @@ class SettingsDialog(ModalDialog):
         locked = self.world_state.locked_keys() if self.world_state is not None else set()
         self.world_setting_button.configure(
             state="disabled" if "world_setting" in locked else "normal")
+        self.name_face_button.configure(
+            state="disabled" if "name_face" in locked else "normal")
         self.seed_entry.configure(state="disabled" if "seed" in locked else "normal")
         self.seed_random_btn.configure(state="disabled" if "seed" in locked else "normal")
 
@@ -1008,6 +1029,13 @@ class SettingsDialog(ModalDialog):
                 self.world_setting_button.set(display)
                 break
         self.world_setting = world_setting
+
+        name_face = self.settings.get("name_face", "name")
+        for display, value in NAME_FACE_OPTIONS.items():
+            if value == name_face:
+                self.name_face_button.set(display)
+                break
+        self.name_face = name_face
 
         seed = self.settings.get("seed", 0)
         self.seed_var.set(str(seed) if seed != 0 else "")
@@ -1393,6 +1421,12 @@ class SettingsDialog(ModalDialog):
         self._autosave(world_setting=self.world_setting)
         if self.on_world_setting_changed:
             self.on_world_setting_changed(self.world_setting)
+
+    def _on_name_face_changed(self, choice):
+        self.name_face = NAME_FACE_OPTIONS.get(choice, "name")
+        self._autosave(name_face=self.name_face)
+        if self.on_name_face_changed:
+            self.on_name_face_changed(self.name_face)
 
     def _on_order_option_changed(self, choice):
         self.comparison_order = ORDER_OPTIONS.get(choice, "match")

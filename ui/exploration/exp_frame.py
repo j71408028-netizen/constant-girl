@@ -660,6 +660,9 @@ class ExplorationPanel(ctk.CTkFrame):
     def update_world_setting(self, world_setting: str):
         self.params_panel.update_world_setting(world_setting)
 
+    def update_name_face(self, name_face: str):
+        self.params_panel.update_name_face(name_face)
+
     def set_world_active(self, active: bool):
         """世界包加载时探索模式标题保持不变（外观由导航栏统一呈现）。"""
         pass

@@ -72,12 +72,12 @@ class CreationParamsPanel(ctk.CTkFrame):
         self.personalities = self.personality_repo.load()
 
         # ---- 内部状态变量 ----
-        # 姓名与称呼共用一个翻面输入框：正面姓名、反面称呼，初始停在称呼面。
+        # 姓名与称呼共用一个翻面输入框：初始面由世界设置的 name_face 决定。
         # 账号名（昵称）不手填，由掷骰附带，只供聊天面板与部分档案展示。
         self.name_var = tk.StringVar(value="神秘少女")
         self.appellation_var = tk.StringVar(value="")
         self._face_var = tk.StringVar(value="")
-        self._face = "appellation"    # "name" | "appellation"
+        self._face = context.name_face    # "name" | "appellation"
         self._rolled_nick: Optional[str] = None
         self.original_height_var = tk.StringVar(value="1.6")
         self.height_option = tk.StringVar(value="random")
@@ -368,7 +368,7 @@ class CreationParamsPanel(ctk.CTkFrame):
                                         border_color=PARAMS_MENU_HOVER,
                                         command=self.random_fill_name_nick)
         self.random_btn.grid(row=0, column=2, padx=(0, 0))
-        self._show_face("appellation")
+        self._show_face(self._face)
 
     # ---------- 翻面输入框 ----------
     def _sync_face(self):
@@ -379,9 +379,14 @@ class CreationParamsPanel(ctk.CTkFrame):
         else:
             self.appellation_var.set(value)
 
-    def _show_face(self, face: str):
-        """切到指定面并刷新输入框与按钮提示。"""
-        self._sync_face()
+    def _show_face(self, face: str, sync: bool = True):
+        """切到指定面并刷新输入框与按钮提示。
+
+        ``sync=False`` 用于整份数据刚被替换的场景：此时输入框里还是旧值，
+        回写会覆盖刚载入的姓名或称呼。
+        """
+        if sync:
+            self._sync_face()
         self._face = face
         self._face_var.set(self.name_var.get() if face == "name"
                            else self.appellation_var.get())
@@ -405,6 +410,11 @@ class CreationParamsPanel(ctk.CTkFrame):
 
     def flip_name_face(self):
         self._show_face("name" if self._face == "appellation" else "appellation")
+
+    def update_name_face(self, name_face: str):
+        """设置页改了默认面：立即把当前输入框翻到新面。"""
+        self._show_face(name_face if name_face in ("name", "appellation")
+                        else "name")
 
     def random_fill_name_nick(self):
         # 服务层按本轮姓/名渲染好账号名与称呼里的 {sur}/{given}。两面的值都更新，
@@ -691,7 +701,7 @@ class CreationParamsPanel(ctk.CTkFrame):
         self.name_var.set(data.get("name", ""))
         self.appellation_var.set((data.get("appellation") or "").strip())
         self._rolled_nick = (data.get("nick") or "").strip() or None
-        self._show_face("appellation")
+        self._show_face(self.context.name_face, sync=False)
 
         if "original_height" in data:
             self.original_height_var.set(str(data["original_height"]))

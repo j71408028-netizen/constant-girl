@@ -20,7 +20,7 @@
     identities.json             # （可选）包声明的聊天身份表；条目 id 加载时限定为 <world_id>-<id>
     <类型>/<id>.meta.json       # 每份资源随行的兄弟信封
 
-包内 settings 只允许“世界块”设置键：世界设定、种子、姓名表、新闻表、身材表、性格表。
+包内 settings 只允许“世界块”设置键：世界设定、默认面、种子、姓名表、新闻表、身材表、性格表。
 旧版 ``quips/<style>`` 单文件布局不再接受，导入时会按缺少 ``quips.csv`` 成员报错。
 """
 
@@ -62,8 +62,10 @@ TABLE_SETTING_KEYS = {
     for spec in RESOURCE_TYPES
     if spec.container in ("csv", "csv_dir", "csv_bundle") and spec.settings_keys
 }
-WORLD_SETTING_KEYS = ("world_setting", "seed", *TABLE_SETTING_KEYS)
+WORLD_SETTING_KEYS = ("world_setting", "name_face", "seed", *TABLE_SETTING_KEYS)
 WORLD_SETTING_VALUES = {"appear", "abs_giant", "rel_giant"}
+#: 创建面板姓名/称呼翻面输入框的初始面；世界包可锁定，缺省姓名面。
+NAME_FACE_VALUES = {"name", "appellation"}
 
 #: 世界包清单 ``traits`` 字段的词表：包声明的世界观基调（slug 见 core.resource_spec.TRAIT_LABELS）。
 WORLD_TRAIT_VALUES = ("realistic", "fantasy", "anime", "scifi")
@@ -236,6 +238,11 @@ class WorldPackManifest:
             errors.append(
                 f"world_setting 取值非法: {world_setting!r}"
                 f"（应为 {sorted(WORLD_SETTING_VALUES)} 之一）")
+        name_face = self.settings.get("name_face")
+        if name_face is not None and name_face not in NAME_FACE_VALUES:
+            errors.append(
+                f"name_face 取值非法: {name_face!r}"
+                f"（应为 {sorted(NAME_FACE_VALUES)} 之一）")
         seed = self.settings.get("seed")
         if seed is not None and not isinstance(seed, int):
             errors.append(f"seed 必须为整数（实际: {seed!r}）")
@@ -483,7 +490,7 @@ class WorldState:
     """世界包激活状态：决定各 repo 从包目录还是自由目录读取资源。
 
     - owns(rtype)：包是否拥有该资源类型（决定管理器禁用与路径接管）
-    - locked_keys()：包锁定的设置键（世界设定/种子以 settings 为准；取材表以 owns 为准）
+    - locked_keys()：包锁定的设置键（世界设定/默认面/种子以 settings 为准；取材表以 owns 为准）
     - effective_settings()：仅叠加锁定键
     - pack_path()/resolve()：包内资源的读取路径
     """

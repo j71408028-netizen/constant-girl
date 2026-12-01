@@ -205,6 +205,10 @@ class ExplorationContext:
         return self.catalog.world_setting
 
     @property
+    def name_face(self) -> str:
+        return self.catalog.name_face
+
+    @property
     def reverse_details_order(self) -> bool:
         return self.catalog.reverse_details_order
 
@@ -219,6 +223,9 @@ class ExplorationContext:
 
     def update_world_setting(self, world_setting: str):
         self.catalog.update_world_setting(world_setting)
+
+    def update_name_face(self, name_face: str):
+        self.catalog.update_name_face(name_face)
 
     def update_material_table(self, group: str):
         self.catalog.update_material_table(group)
