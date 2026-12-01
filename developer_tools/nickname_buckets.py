@@ -132,8 +132,9 @@ def collect(nicks, by):
 def build_appellations(group):
     """称呼池构成：池里有多少条、留空占多少权重、预期掷出称呼的比例。
 
-    「预期预填率」= 绑定行（必带）与解耦行（按池里的非留空权重）加权的比例，
-    明确不给的行不计入。池为空时解耦行必定掷空。
+    「预期预填率」= 绑定行（按非空计）与解耦行（按池里的非留空权重）加权的比例，
+    明确不给的行不计入。绑定行写什么就给什么，自绑定也照给；只有解耦行会因抽到的
+    称呼与昵称同名而置空，所以实际掷出比例略低于此值。池为空时解耦行必定掷空。
     """
     repo = NameRepo()
     nicks = repo.load(group)[3]
@@ -175,7 +176,7 @@ def format_appellations(s):
         lines.append(f"  {label:<14}{s['rows'][key]:>6}"
                      f"{s['row_weights'][key]:>10.2f}")
     lines.append(f"  预期掷出称呼：{s['expected_fill']:.1%}"
-                 "（按权重；绑定行必带，解耦行按池里非留空的占比）")
+                 "（绑定行写什么给什么；解耦行按池里非留空权重，撞名置空略降）")
     if not s["entries"]:
         lines.append("  池为空：解耦行全部掷空，表里只走行内绑定")
     return "\n".join(lines)

@@ -9,7 +9,9 @@
 - 昵称列写 ``NONE`` 的行只提供称呼，不参与掷昵称；
 - 行内称呼本身也是池的一条；纯称呼行的 ``NONE`` 是一条「留空」权重；
 - 解耦的称呼用自己那条的槽位，不跟昵称共槽；绑定才共槽；
-- 池为空时行内空的行留空；抽到的称呼与昵称相同也留空；
+- 池为空时解耦行留空；解耦抽到的称呼与昵称相同也留空；
+- 行内绑定原样保留：``{1}`` / ``{1}`` 这种自绑定掷出的称呼就等于昵称，
+  不按撞名置空（作者写成同一个值就是要她这么被叫）；
 - 池按 ``appellation_weight`` 加权，缺列按 1，非正数不入池；
 - 昵称权重非正的行整行停用，既不掷也不入池。
 """
@@ -167,8 +169,18 @@ check("池为空：解耦行留空", nick == "固定昵称" and appellation == "
 name, nick, appellation = roll(
     nicks=(NickEntry("{1}", 1, {1: ("同名",)}, "", "", APPEL_POOL),),
     pool=(AppellationEntry("{1}", 1, {1: ("同名",)}),))
-check("抽到的称呼与昵称相同：置空", nick == "同名" and appellation == "",
+check("解耦抽到的称呼与昵称相同：置空", nick == "同名" and appellation == "",
       str((nick, appellation)))
+
+name, nick, appellation = roll(
+    nicks=(NickEntry("{1}", 1, {1: ("林欣玉",)}, "", "{1}", APPEL_BOUND),))
+check("行内自绑定：称呼与昵称同名也保留，不置空",
+      nick == "林欣玉" and appellation == "林欣玉",
+      str((nick, appellation)))
+
+name, nick, appellation = roll(
+    nicks=(NickEntry("墨羽", 1, {}, "", "墨羽", APPEL_BOUND),))
+check("行内绑定写死同名：原样保留", appellation == "墨羽", appellation)
 
 random.seed(0)
 name, nick, appellation = roll(
@@ -260,9 +272,16 @@ _service = CreationService(material_table="default")
 _rolled = [_service.generate_random_name_nick() for _ in range(20)]
 check("内置表连掷 20 次都有昵称",
       all(nick for _name, nick, _app in _rolled))
-check("内置表掷出的称呼不会与昵称相同",
-      all(app == "" or app != nick for _name, nick, app in _rolled),
-      str([r for r in _rolled if r[2] == r[1]]))
+_same_bind = [n for n in _nicks
+              if n.appellation_mode == APPEL_BOUND and n.text == n.appellation]
+check("内置表里存在自绑定行（昵称即称呼）", len(_same_bind) > 0, str(len(_same_bind)))
+if _same_bind:
+    CreationService.reset_nick_window()
+    _svc_same = CreationService(name_repo=FakeNameRepo([_same_bind[0]]))
+    _same_rolled = [_svc_same.generate_random_name_nick() for _ in range(3)]
+    check("内置表自绑定行掷出的称呼等于昵称且非空",
+          all(app and app == nick for _name, nick, app in _same_rolled),
+          str(_same_rolled))
 
 print()
 if failures:

@@ -20,11 +20,11 @@ NICK_ANTI_REPEAT_WINDOW = behavior_const(
     layer=LAYER_INFRA, contract=CONTRACT_DATA)
 
 
-#: 称呼池的近距防重窗口。池比昵称表小得多，窗口取小值：只挡「相邻几个角色
-#: 叫同一个称呼」，不至于把权重压平；行为包用
-#: ``CreationService.appellation.anti_repeat_window`` 覆盖，0 关闭。
+#: 称呼池的近距防重窗口。池条目少、权重集中（全名与留空两条就占去大半），
+#: 窗口会把它们挡成软上限、让配额失真，所以默认关闭；行为包用
+#: ``CreationService.appellation.anti_repeat_window`` 覆盖，按条目记账。
 APPEL_ANTI_REPEAT_WINDOW = behavior_const(
-    "CreationService", "appellation.anti_repeat_window", 4,
+    "CreationService", "appellation.anti_repeat_window", 0,
     layer=LAYER_INFRA, contract=CONTRACT_DATA)
 
 
@@ -196,8 +196,12 @@ class CreationService:
 
         姓名按取材表的三段池独立抽，再用该表的 ``sep`` 拼接；空段自动跳过。
         称呼按这一行的声明取：行内写了就用它（与昵称共用一次填槽），写
-        ``NONE`` 给空串，行内空则从称呼池独立抽一条。抽到的称呼渲染后若与
-        昵称相同则按空处理——她被用账号名称呼没有意义。
+        ``NONE`` 给空串，行内空则从称呼池独立抽一条。
+
+        行内称呼原样保留，包括 ``{1}`` / ``{1}`` 这种自绑定——作者把它写成
+        同一个值就是要「她就被这么叫」，不是漏填。只有从池里解耦抽到的称呼
+        才做撞名检查：那条本不是为她写的，渲染后与昵称相同则按空处理，
+        她被用账号名称呼没有意义。
         """
         data = self._load_name_data()
         if data.surnames or data.names or data.lasts:
@@ -212,12 +216,13 @@ class CreationService:
         # 昵称与称呼同轮填槽：{1} 在两处取同一个值（旧调用方传字符串时
         # render_pair 的称呼为空，与原来的 render_appellation 一致）。
         nick, appellation = render_pair(pick)
-        if getattr(pick, "appellation_mode", APPEL_BOUND) == APPEL_POOL:
+        decoupled = getattr(pick, "appellation_mode", APPEL_BOUND) == APPEL_POOL
+        if decoupled:
             entry = self._pick_appellation(self._load_appellation_pool())
             appellation = entry.render() if entry is not None else ""
         nick = self.resolve_nick_placeholders(nick, surname, given, last)
         appellation = self.resolve_nick_placeholders(appellation, surname, given, last)
-        if appellation and appellation == nick:
+        if decoupled and appellation and appellation == nick:
             appellation = ""
         return name, nick, appellation
 
