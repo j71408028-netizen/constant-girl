@@ -17,6 +17,15 @@ _SLOT_RE = re.compile(r"\{(\d+)\}")
 #: 候选队列的分隔符：Excel 里手打容易敲成全角，两种都认。
 _CANDIDATE_RE = re.compile(r"[,，]")
 
+#: 单元格里的显式「无」。昵称列写它是「这行不是昵称、只提供称呼」；
+#: 称呼列写它是「这行不给称呼」。两列含义不同，都只认大写。
+NONE = "NONE"
+
+#: 昵称行的称呼来源：行内固定（绑定）／从称呼池独立抽（解耦）／明确不给。
+APPEL_BOUND = "bound"
+APPEL_POOL = "pool"
+APPEL_NONE = "none"
+
 
 def _candidates(cell: str) -> Tuple[str, ...]:
     """``"啊啊啊啊, 呜呜呜"`` → 去空、去重、保序的候选元组。"""
@@ -26,10 +35,11 @@ def _candidates(cell: str) -> Tuple[str, ...]:
 
 @dataclass(frozen=True)
 class NickEntry:
-    """昵称表里的一行：昵称与可选的实际称呼，可带 ``{1}`` 轮换槽位与自己的权重。
+    """昵称表里的一行：昵称与它怎么取称呼，可带 ``{1}`` 轮换槽位与自己的权重。
 
-    ``appellation`` 是称呼列的实际称呼（世界里她实际被叫的名字，供 AI 语境
-    使用）；列空表示未附，掷出后由调用方默认姓名。``note`` 是 ``nick_note``
+    ``appellation_mode`` 决定这一行的称呼从哪来：``bound`` 用行内称呼列
+    （``appellation`` 为文本）；``pool`` 表示行内没指定，掷出后从称呼池独立
+    抽一条；``none`` 表示她明确不给称呼，掷出即为空。``note`` 是 ``nick_note``
     列的原样文本，只用来在表里说明这一行是什么（原句、家族池、保留原因），
     不参与渲染，也不影响抽取权重。
     """
@@ -39,6 +49,7 @@ class NickEntry:
     substitutes: Dict[int, Tuple[str, ...]] = field(default_factory=dict)
     note: str = ""
     appellation: str = ""
+    appellation_mode: str = APPEL_BOUND
 
     def _draw_slots(self, rng: random.Random) -> Dict[int, str]:
         """每个槽位抽一次值；同一轮渲染里昵称与称呼共用这份取值。"""
@@ -68,6 +79,28 @@ class NickEntry:
                 self._fill(self.appellation, drawn))
 
 
+@dataclass(frozen=True)
+class AppellationEntry:
+    """称呼池里的一条：任何昵称都可以借用的称呼。
+
+    池由昵称表里所有非空、非 ``NONE`` 的称呼单元格组成，外加昵称列写 ``NONE``
+    的纯称呼行。``text`` 为空的一条表示「这次不给称呼」，它的权重就是留空的
+    比例。``substitutes`` 是这一条自己的槽位候选，与借它的那行昵称无关——
+    解耦的称呼只能用自己这一条的 ``{N}``，要跟昵称共槽得写回行内（绑定）。
+    """
+
+    text: str = ""
+    weight: float = 1.0
+    substitutes: Dict[int, Tuple[str, ...]] = field(default_factory=dict)
+    note: str = ""
+
+    def render(self, rng: random.Random = random) -> str:
+        """填一次自己这一条的槽位；空条目渲染成空串。"""
+        drawn = {index: rng.choice(values)
+                 for index, values in self.substitutes.items()}
+        return NickEntry._fill(self.text, drawn)
+
+
 def render_nick(entry, rng: random.Random = random) -> str:
     """把一行昵称条目渲染成文本；兼容旧调用方直接传字符串的情况。"""
     if isinstance(entry, NickEntry):
@@ -89,11 +122,23 @@ def render_pair(entry, rng: random.Random = random) -> Tuple[str, str]:
     return render_nick(entry, rng), ""
 
 
+@dataclass(frozen=True)
+class NameData:
+    """一组取材表读出来的四张清单：姓、姓权重、名、昵称行、称呼池。"""
+
+    surnames: List[str] = field(default_factory=list)
+    surname_weights: List[float] = field(default_factory=list)
+    names: List[str] = field(default_factory=list)
+    nicks: List[NickEntry] = field(default_factory=list)
+    appellations: List[AppellationEntry] = field(default_factory=list)
+
+
 class NameRepo:
     """姓名表与昵称表读取器：定位取材表组内的 ``names.csv`` 与 ``nicks.csv``。"""
 
     def __init__(self, world_state=None):
         self._world_state = world_state
+        self._cache: Dict[Optional[str], NameData] = {}
 
     def get_groups(self) -> List[str]:
         """返回可用取材表组名（按名称排序）。"""
@@ -113,17 +158,34 @@ class NameRepo:
         两张表各读各的：姓名表只贡献姓与名，昵称表只贡献昵称，删一行的代价
         不跨表。昵称按 ``nick_weight`` 抽取（缺省 1、非正数不入场），``{1}``
         一类槽位由同行的 ``substitute_N`` 轮换取词；缺候选的行整行跳过。
-        ``appellation`` 称呼列缺省按未附处理；称呼槽位缺候选只丢称呼、不丢整行。
         ``nick_note`` 是纯说明列，缺这列按空注释处理。
 
         昵称表缺席时按惯例回落到内置组；``nicks.csv`` 在整个回落链上都找不到
         （拆分前导出的旧包把昵称写在姓名表里）时，退回读姓名表的 ``nick`` 列，
         读法与拆分前一致。
         """
+        data = self._load(group)
+        return list(data.surnames), list(data.surname_weights), list(data.names), list(data.nicks)
+
+    def load_appellations(self, group: Optional[str] = None) -> List[AppellationEntry]:
+        """加载称呼池：昵称表里所有非空、非 ``NONE`` 的称呼单元格 + 纯称呼行。
+
+        池与昵称共用一次解析（同一份 CSV 不重复读）。池为空表示这张表只走
+        行内绑定；有池时，行内没指定称呼的昵称行会从池里独立抽一条。
+        """
+        return list(self._load(group).appellations)
+
+    def _load(self, group: Optional[str] = None) -> NameData:
+        """按组缓存的一次解析；``load`` 与 ``load_appellations`` 共用结果。"""
+        cached = self._cache.get(group)
+        if cached is not None:
+            return cached
         csv_path = self.resolve(group)
         surnames, weights, names = self._read_names(csv_path, group)
-        nicks = self._read_nicks(group, csv_path)
-        return surnames, weights, names, nicks
+        nicks, appellations = self._read_nicks(group, csv_path)
+        data = NameData(surnames, weights, names, nicks, appellations)
+        self._cache[group] = data
+        return data
 
     @staticmethod
     def _rows(path: str, label: str, group: Optional[str]) -> Optional[List[Dict[str, str]]]:
@@ -154,44 +216,98 @@ class NameRepo:
                 names.append(name)
         return surnames, weights, names
 
-    def _read_nicks(self, group: Optional[str], names_path: str) -> List[NickEntry]:
+    def _read_nicks(self, group: Optional[str], names_path: str) -> Tuple[List[NickEntry], List[AppellationEntry]]:
         nicks_path = self.resolve_nicks(group)
         rows = self._rows(nicks_path, "昵称表", group)
         if rows is None:
             # 拆分前的旧包：昵称列还在姓名表里
             rows = self._rows(names_path, "姓名表", group) or []
         nicks: List[NickEntry] = []
+        appellations: List[AppellationEntry] = []
         for row in rows:
-            entry = _nick_from_row(row)
-            if entry is not None:
-                nicks.append(entry)
-        return nicks
+            nick, appellation = _parse_row(row)
+            if nick is not None:
+                nicks.append(nick)
+            if appellation is not None:
+                appellations.append(appellation)
+        return nicks, appellations
 
 
-def _nick_from_row(row: Dict[str, str]) -> Optional[NickEntry]:
-    """一行昵称 → ``NickEntry``；空昵称、非正权重、缺槽位候选时返回 None。"""
-    nick = (row.get('nick') or '').strip()
-    if not nick:
-        return None
+def _number_cell(row: Dict[str, str], key: str, default: float) -> float:
+    """数值列；缺列、空值、坏值都按默认值。"""
     try:
-        nick_weight = float((row.get('nick_weight') or '').strip() or 1)
+        return float((row.get(key) or "").strip() or default)
     except ValueError:
-        nick_weight = 1.0
-    if nick_weight <= 0:
-        return None
-    appellation = (row.get('appellation') or '').strip()
-    nick_slots = {int(n) for n in _SLOT_RE.findall(nick)}
-    appellation_slots = {int(n) for n in _SLOT_RE.findall(appellation)}
+        return default
+
+
+def _parse_row(row: Dict[str, str]):
+    """一行昵称表 → ``(昵称条目 | None, 称呼池条目 | None)``。
+
+    ``nick`` 为空的行整行跳过（与拆分前一致）；``nick`` 为 ``NONE`` 的行不参与
+    掷昵称，只把称呼列放进池。称呼列三种取值的含义见 ``NONE`` 常量：文本＝
+    行内绑定，空＝从池抽，``NONE``＝明确不给。行内称呼同时是池的一条，除非它
+    就是 ``NONE``。
+    """
+    nick = (row.get("nick") or "").strip()
+    if not nick:
+        return None, None
+    raw_appellation = (row.get("appellation") or "").strip()
+    note = (row.get("nick_note") or "").strip()
+    pool_only = nick == NONE
+    has_appellation = bool(raw_appellation) and raw_appellation != NONE
+
+    nick_slots = set() if pool_only else {int(n) for n in _SLOT_RE.findall(nick)}
+    app_slots = {int(n) for n in _SLOT_RE.findall(raw_appellation)} if has_appellation else set()
     slots: Dict[int, Tuple[str, ...]] = {}
-    for index in sorted(nick_slots | appellation_slots):
-        values = _candidates(row.get(f'substitute_{index}', ''))
+    broken_appellation = False
+    for index in sorted(nick_slots | app_slots):
+        values = _candidates(row.get(f"substitute_{index}", ""))
         if values:
             slots[index] = values
         elif index in nick_slots:
             print(f"昵称表：昵称 {nick!r} 缺 substitute_{index}，跳过这一行")
-            return None
+            return None, None
         else:
-            print(f"昵称表：昵称 {nick!r} 的称呼缺 substitute_{index}，称呼按未附处理")
-            appellation = ""
-    note = (row.get('nick_note') or '').strip()
-    return NickEntry(nick, nick_weight, slots, note, appellation)
+            print(f"昵称表：昵称 {nick!r} 的称呼缺 substitute_{index}，这行不给称呼")
+            broken_appellation = True
+    if broken_appellation:
+        has_appellation = False
+
+    entry = None
+    if not pool_only:
+        weight = _number_cell(row, "nick_weight", 1.0)
+        if weight <= 0:
+            # 权重 0 的行整行停用：既不入池，也不参与掷昵称。
+            return None, None
+        if has_appellation:
+            mode = APPEL_BOUND
+        elif raw_appellation == NONE or broken_appellation:
+            mode = APPEL_NONE
+        else:
+            mode = APPEL_POOL
+        entry = NickEntry(nick, weight, slots, note,
+                          raw_appellation if has_appellation else "", mode)
+
+    pool_entry = None
+    pool_weight = _pool_weight(row, pool_only)
+    if pool_weight > 0:
+        if has_appellation:
+            pool_entry = AppellationEntry(raw_appellation, pool_weight, slots, note)
+        elif pool_only and raw_appellation == NONE:
+            # 纯称呼行里的 NONE：池里的一条「这次不给称呼」，权重即留空比例
+            pool_entry = AppellationEntry("", pool_weight, {}, note)
+    return entry, pool_entry
+
+
+def _pool_weight(row: Dict[str, str], pool_only: bool) -> float:
+    """称呼作为池条目的权重。
+
+    可选列 ``appellation_weight`` 优先（行内称呼想比别的更常被借用时就填它）；
+    纯称呼行没有昵称可加权，权重就写在 ``nick_weight`` 那一列；其余按等权 1。
+    """
+    if "appellation_weight" in row:
+        return _number_cell(row, "appellation_weight", 1.0)
+    if pool_only:
+        return _number_cell(row, "nick_weight", 1.0)
+    return 1.0

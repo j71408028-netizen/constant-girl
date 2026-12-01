@@ -5,7 +5,8 @@ from collections import deque
 from typing import Deque, Optional, Dict, Tuple
 
 from core.models import BodyPreset, ModelTuning, Personality
-from persistence.name_repo import NameRepo, render_pair
+from persistence.name_repo import (
+    APPEL_BOUND, APPEL_POOL, NameRepo, render_pair)
 from persistence.material_tables import DEFAULT_MATERIAL_TABLE
 from core.behavior_runtime import (
     CONTRACT_DATA, LAYER_INFRA, behavior_const, behavior_hook, get_runtime)
@@ -19,11 +20,27 @@ NICK_ANTI_REPEAT_WINDOW = behavior_const(
     layer=LAYER_INFRA, contract=CONTRACT_DATA)
 
 
+#: 称呼池的近距防重窗口。池比昵称表小得多，窗口取小值：只挡「相邻几个角色
+#: 叫同一个称呼」，不至于把权重压平；行为包用
+#: ``CreationService.appellation.anti_repeat_window`` 覆盖，0 关闭。
+APPEL_ANTI_REPEAT_WINDOW = behavior_const(
+    "CreationService", "appellation.anti_repeat_window", 4,
+    layer=LAYER_INFRA, contract=CONTRACT_DATA)
+
+
 def nick_anti_repeat_window() -> int:
     """读取近距防重窗口的有效值；坏值按关闭处理。"""
+    return _window_of("nick.anti_repeat_window")
+
+
+def appellation_anti_repeat_window() -> int:
+    """读取称呼池防重窗口的有效值；坏值按关闭处理。"""
+    return _window_of("appellation.anti_repeat_window")
+
+
+def _window_of(key: str) -> int:
     try:
-        value = int(get_runtime().resolve_value(
-            "CreationService.nick.anti_repeat_window"))
+        value = int(get_runtime().resolve_value(f"CreationService.{key}"))
     except (TypeError, ValueError):
         return 0
     return max(0, value)
@@ -36,19 +53,25 @@ class CreationService:
     #: 当成同一行互相挡掉。换取材表即清空。
     _recent_nicks: Deque[int] = deque()
     _recent_nicks_group: str = ""
+    #: 称呼池的近距防重，与昵称分开记账：同一条称呼不在相邻几次里反复出现。
+    _recent_appellations: Deque[int] = deque()
+    _recent_appellations_group: str = ""
 
     def __init__(self, name_repo: Optional[NameRepo] = None,
                  material_table: str = DEFAULT_MATERIAL_TABLE):
         self._name_repo = name_repo or NameRepo()
         self.material_table = material_table or DEFAULT_MATERIAL_TABLE
         self._name_data_cache = {}
+        self._appellation_cache = {}
 
     def set_material_table(self, group: str):
-        """切换取材表组；姓名与昵称两张表一起在这里留缓存。"""
+        """切换取材表组；姓名、昵称与称呼池一起在这里留缓存。"""
         self.material_table = group or DEFAULT_MATERIAL_TABLE
         # 表切换后丢弃缓存
         self._name_data_cache.pop(self.material_table, None)
         self._name_data_cache.pop(DEFAULT_MATERIAL_TABLE, None)
+        self._appellation_cache.pop(self.material_table, None)
+        self._appellation_cache.pop(DEFAULT_MATERIAL_TABLE, None)
 
     def _load_name_data(self) -> Tuple[list, list, list, list]:
         if self.material_table not in self._name_data_cache:
@@ -57,6 +80,14 @@ class CreationService:
                 surnames, weights, names, nicks = self._name_repo.load(DEFAULT_MATERIAL_TABLE)
             self._name_data_cache[self.material_table] = (surnames, weights, names, nicks)
         return self._name_data_cache[self.material_table]
+
+    def _load_appellation_pool(self) -> list:
+        """称呼池；旧读取器（测试里的假 repo）没有这个方法时按空池处理。"""
+        if self.material_table not in self._appellation_cache:
+            loader = getattr(self._name_repo, "load_appellations", None)
+            pool = list(loader(self.material_table)) if callable(loader) else []
+            self._appellation_cache[self.material_table] = pool
+        return self._appellation_cache[self.material_table]
 
     #: 昵称表里可在掷出时替换的占位符：{sur} → 姓，{given} → 名。
     _NICK_PLACEHOLDER_RE = re.compile(r"\{sur\}|\{given\}")
@@ -78,40 +109,59 @@ class CreationService:
         """清空近距防重窗口（切表、测试或「重新开始」时用）。"""
         cls._recent_nicks.clear()
         cls._recent_nicks_group = ""
+        cls._recent_appellations.clear()
+        cls._recent_appellations_group = ""
+
+    @staticmethod
+    def _pick_recent(items, recent: Deque[int], window: int):
+        """按权重抽一条，跳过最近抽过的下标。
+
+        「抽到窗口内的就重抽」等价于先把这些从池子里剔掉再重新归一：条件
+        分布一致，但不用重试循环，也绝不会抽空。窗口大于池子时池子会空，
+        此时退回整池——退化的只是防重本身，不是抽取。
+        """
+        if window <= 0:
+            recent.clear()
+            return weighted_choice(items)
+        while len(recent) > window:
+            recent.popleft()
+        blocked = set(recent)
+        pool = [item for i, item in enumerate(items) if i not in blocked]
+        pick = weighted_choice(pool or items)
+        index_of = {id(item): i for i, item in enumerate(items)}
+        recent.append(index_of.get(id(pick), -1))
+        while len(recent) > window:
+            recent.popleft()
+        return pick
 
     def _pick_nick(self, nicks):
-        """按权重抽一行昵称，跳过最近掷过的行。
-
-        「掷到窗口内的行就重抽」等价于先把这些行从池子里剔掉再重新归一：
-        条件分布一致，但不用重试循环，也绝不会掷空。窗口大于表内行数时
-        池子会空，此时退回整池——退化的只是防重本身，不是抽取。
-        """
+        """按权重抽一行昵称，跳过最近掷过的行。"""
         if not nicks:
             return weighted_choice(nicks)
-        window = nick_anti_repeat_window()
         cls = type(self)
         if cls._recent_nicks_group != self.material_table:
             cls.reset_nick_window()
             cls._recent_nicks_group = self.material_table
-        if window <= 0:
-            cls._recent_nicks.clear()
-            return weighted_choice(nicks)
-        while len(cls._recent_nicks) > window:
-            cls._recent_nicks.popleft()
-        blocked = set(cls._recent_nicks)
-        pool = [n for i, n in enumerate(nicks) if i not in blocked]
-        pick = weighted_choice(pool or nicks)
-        index_of = {id(n): i for i, n in enumerate(nicks)}
-        cls._recent_nicks.append(index_of.get(id(pick), -1))
-        while len(cls._recent_nicks) > window:
-            cls._recent_nicks.popleft()
-        return pick
+        return cls._pick_recent(nicks, cls._recent_nicks,
+                                nick_anti_repeat_window())
+
+    def _pick_appellation(self, pool):
+        """按权重抽一条称呼，跳过最近抽过的条目；空池返回 None。"""
+        if not pool:
+            return None
+        cls = type(self)
+        if cls._recent_appellations_group != self.material_table:
+            cls._recent_appellations.clear()
+            cls._recent_appellations_group = self.material_table
+        return cls._pick_recent(pool, cls._recent_appellations,
+                                appellation_anti_repeat_window())
 
     def generate_random_name_nick(self) -> Tuple[str, str, str]:
-        """掷姓名与昵称，同轮附实际称呼。
+        """掷姓名与昵称，同轮定出实际称呼。
 
-        取材表称呼列非空时按本轮姓/名渲染返回；列空返回空串，由调用方按
-        「默认姓名」落库。
+        称呼按这一行的声明取：行内写了就用它（与昵称共用一次填槽），写
+        ``NONE`` 给空串，行内空则从称呼池独立抽一条。抽到的称呼渲染后若与
+        昵称相同则按空处理——她被用账号名称呼没有意义。
         """
         surnames, weights, names, nicks = self._load_name_data()
         surname = random.choices(surnames, weights=weights, k=1)[0] if surnames and weights else "王"
@@ -121,8 +171,13 @@ class CreationService:
         # 昵称与称呼同轮填槽：{1} 在两处取同一个值（旧调用方传字符串时
         # render_pair 的称呼为空，与原来的 render_appellation 一致）。
         nick, appellation = render_pair(pick)
+        if getattr(pick, "appellation_mode", APPEL_BOUND) == APPEL_POOL:
+            entry = self._pick_appellation(self._load_appellation_pool())
+            appellation = entry.render() if entry is not None else ""
         nick = self.resolve_nick_placeholders(nick, surname, given)
         appellation = self.resolve_nick_placeholders(appellation, surname, given)
+        if appellation and appellation == nick:
+            appellation = ""
         return name, nick, appellation
 
     @staticmethod

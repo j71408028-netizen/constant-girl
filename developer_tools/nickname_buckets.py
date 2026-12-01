@@ -17,7 +17,9 @@
 
 - **调性**（首段）：``疏冷`` / ``自持`` / ``威压`` / ``无心`` / ``缠溺``，她与世界的
   关系位，见 resources.md「昵称定调：调性 × 用心度」。
-- **用心度**（第二段）：``低`` / ``中`` / ``高``，她在这块牌子上花了多少心思。
+- **用心度**（第二段）：``1`` / ``2`` / ``3`` 分类码，按族名机械映射（不再逐行判质量）：
+  ``1`` = 网络meme、短小网感与内容池（垃圾/敷衍/乱码/拟声那一类）；``2`` = 意象系列、
+  裸人名（人名·非直接引用）与造词与符号；``3`` = 其他。这是内容分类、不是质量打分。
 - **族**（第三段）：这一行属于哪个池或哪一类，如 ``事业``、``纯名池·日式汉字：16 人``、
   ``西式可爱×尾巴：6 名 × 32 尾``。只描述内容来源，不决定配额。
 - **说明**（第四段起）：散文，只给人看，不参与任何统计。
@@ -44,7 +46,7 @@ if hasattr(sys.stdout, "reconfigure"):
 from persistence.name_repo import NameRepo  # noqa: E402
 
 TONES = ("疏冷", "自持", "威压", "无心", "缠溺")
-EFFORTS = ("低", "中", "高")
+EFFORTS = ("1", "2", "3")
 # 废止的质量桶。只在读旧行时用来定位真正的族段，不再参与统计。
 LEGACY_BUCKETS = ("精制", "粗制", "垃圾", "人名")
 SEP = "｜"
@@ -125,6 +127,58 @@ def collect(nicks, by):
     else:
         keys.sort(key=lambda k: (-groups[k][1], k))
     return [(k, groups[k][0], groups[k][1], groups[k][2]) for k in keys]
+
+
+def build_appellations(group):
+    """称呼池构成：池里有多少条、留空占多少权重、预期掷出称呼的比例。
+
+    「预期预填率」= 绑定行（必带）与解耦行（按池里的非留空权重）加权的比例，
+    明确不给的行不计入。池为空时解耦行必定掷空。
+    """
+    repo = NameRepo()
+    nicks = repo.load(group)[3]
+    pool = repo.load_appellations(group)
+    total_w = sum(p.weight for p in pool)
+    blank_w = sum(p.weight for p in pool if not p.text)
+    rows = {"bound": 0, "pool": 0, "none": 0}
+    weights = {"bound": 0.0, "pool": 0.0, "none": 0.0}
+    for entry in nicks:
+        mode = getattr(entry, "appellation_mode", "bound")
+        mode = mode if mode in rows else "bound"
+        rows[mode] += 1
+        weights[mode] += entry.weight
+    nick_w = sum(weights.values())
+    pool_fill = (1 - blank_w / total_w) if total_w else 0.0
+    expected = ((weights["bound"] + weights["pool"] * pool_fill) / nick_w
+                if nick_w else 0.0)
+    return {
+        "group": group,
+        "entries": len(pool),
+        "blank_entries": sum(1 for p in pool if not p.text),
+        "pool_weight": round(total_w, 4),
+        "blank_share": round(blank_w / total_w, 6) if total_w else 0.0,
+        "rows": dict(rows),
+        "row_weights": {key: round(value, 4) for key, value in weights.items()},
+        "expected_fill": round(expected, 4),
+    }
+
+
+def format_appellations(s):
+    """称呼池报告的文本版。"""
+    lines = [
+        f"称呼池: {s['entries']} 条  / 权重 {s['pool_weight']:.2f}"
+        f"  / 其中留空 {s['blank_entries']} 条（{s['blank_share']:.1%}）",
+        f"  {'行类型':<14}{'行数':>6}{'权重':>10}",
+    ]
+    for key, label in (("bound", "行内绑定"), ("pool", "解耦抽池"),
+                       ("none", "明确不给")):
+        lines.append(f"  {label:<14}{s['rows'][key]:>6}"
+                     f"{s['row_weights'][key]:>10.2f}")
+    lines.append(f"  预期掷出称呼：{s['expected_fill']:.1%}"
+                 "（按权重；绑定行必带，解耦行按池里非留空的占比）")
+    if not s["entries"]:
+        lines.append("  池为空：解耦行全部掷空，表里只走行内绑定")
+    return "\n".join(lines)
 
 
 def parse_targets(text, order):
@@ -247,6 +301,8 @@ def main():
     parser.add_argument("--top", type=int, default=20,
                         help="--by family 时列前多少个族（默认 20，其余合并）")
     parser.add_argument("--json", action="store_true", help="输出机器可读数据")
+    parser.add_argument("--appellation", action="store_true",
+                        help="附称呼池报告：池构成、留空占比与预期掷出称呼的比例")
     args = parser.parse_args()
 
     order = {"tone": TONES, "effort": EFFORTS}.get(args.by, ())
@@ -262,10 +318,15 @@ def main():
         parser.error(f"取材表组 {args.group!r} 没有可用昵称条目")
 
     if args.json:
+        if args.appellation:
+            report["appellation"] = build_appellations(args.group)
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
 
     print(format_table(report))
+    if args.appellation:
+        print()
+        print(format_appellations(build_appellations(args.group)))
     if targets:
         print("\n目标校验")
         if not check_targets(report):
