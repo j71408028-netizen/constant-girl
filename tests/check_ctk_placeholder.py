@@ -215,6 +215,24 @@ check("聚焦编辑中不插提示词",
       typing._entry.get() == "" and not typing._placeholder_text_active,
       repr(typing._entry.get()))
 
+# 2d2. 掷骰改值：聚焦状态下外部清空，靠显式激活补回提示（翻面输入框）
+rolled_var = FakeVar("静酱")
+rolled = FakeHost(rolled_var, placeholder="少女未给出她所期望的称呼",
+                  focused=True)
+rolled._textvariable_callback("name", "write", "write")
+check("掷出有称呼时不显示提示",
+      not rolled._placeholder_text_active and rolled._entry.get() == "",
+      repr(rolled._entry.get()))
+rolled_var.set("")
+rolled._textvariable_callback("name", "write", "write")
+check("聚焦状态下清空不自动补回提示",
+      not rolled._placeholder_text_active, repr(rolled._entry.get()))
+rolled._activate_placeholder()
+check("显式激活补回提示（掷空场景）",
+      rolled._entry.get() == "少女未给出她所期望的称呼"
+      and rolled._placeholder_text_active and rolled_var.get() == "",
+      repr(rolled._entry.get()))
+
 # 2e. 收起提示要还原 show 掩码（密码框）
 secret = FakeHost(FakeVar(""), placeholder="密钥", show="*")
 secret._activate_placeholder()

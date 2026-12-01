@@ -402,8 +402,9 @@ class CharacterSnapshot:
     giantess_id: str
     name: str
     nick: str = ""
-    # 实际称呼：世界里她实际被叫的名字。创建期由取材表称呼列附带（列空默认
-    # 姓名），创建后仅聊天 AI 可改，玩家不可编辑；UI 展示仍用 nick。
+    # 实际称呼：她愿意被叫的名字。创建期由取材表称呼列附带，列空即留空
+    # （"她没给称呼"本身是关系信号）；创建后仅聊天 AI 可改，玩家不可编辑；
+    # UI 展示仍用 nick。叙事里指称她用的非空名字见 effective_appellation。
     appellation: str = ""
     original_height: float = 1.6
     height: float = 1.6
@@ -517,10 +518,12 @@ class CharacterSnapshot:
 
     @property
     def effective_appellation(self) -> str:
-        """AI 语境用的实际称呼：显式称呼 → 姓名回落。
+        """叙事指称：显式称呼 → 姓名回落，恒非空。
 
-        账号名（nick）只供界面展示，不进称呼链；旧档没有 appellation 字段时
-        按姓名落，不奇怪。新创建的角色该字段恒非空（称呼值或姓名）。
+        appellation 可空——留空表示她没给称呼（愿用真名或不愿露面，两种解读
+        都保留，程序不替玩家判定）。报告、新闻、副本等需要指称她的场合一律
+        经本属性取名字，真名指代即"报告把真名调查出来"。账号名（nick）只供
+        界面展示，不进称呼链。
         """
         return self.appellation or self.name
 

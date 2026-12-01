@@ -340,8 +340,10 @@ class CreationService:
         return {
             "name": params["name"],
             "nick": params["nick"],
-            # 实际称呼：掷中取材表称呼列用之，否则默认姓名
-            "appellation": (params.get("appellation") or "").strip() or params["name"],
+            # 实际称呼：掷中取材表称呼列用之，否则留空（"她没给称呼"本身是
+            # 关系信号）；叙事指称由 CharacterSnapshot.effective_appellation
+            # 在消费端回落姓名
+            "appellation": (params.get("appellation") or "").strip(),
             "personality_obj": personality_obj,
             "preset_obj": preset_obj,
             "height": height,

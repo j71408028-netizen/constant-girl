@@ -342,7 +342,7 @@ class CreationParamsPanel(ctk.CTkFrame):
 
         self.face_entry = ctk.CTkEntry(
             name_frame, textvariable=self._face_var,
-            placeholder_text="称呼",
+            placeholder_text="少女未给出她所期望的称呼",
             placeholder_text_color=PARAMS_PLACEHOLDER,
             border_width=1,
             border_color=PARAMS_BORDER_STRONG,
@@ -388,9 +388,20 @@ class CreationParamsPanel(ctk.CTkFrame):
         self.face_entry.configure(
             fg_color=PARAMS_FACE_NAME_BG if face == "name"
             else PARAMS_FACE_APPELLATION_BG,
-            placeholder_text="姓名" if face == "name" else "称呼")
+            placeholder_text="姓名" if face == "name" else "少女未给出她所期望的称呼")
+        self._sync_placeholder()
         self.flip_btn.configure(
             text="翻至称呼 ↻" if face == "name" else "翻至姓名 ↻")
+
+    def _sync_placeholder(self):
+        """程序改写 _face_var 后补回提示显隐。
+
+        输入框仍持有焦点时，补丁的写入回调不会自动激活提示；显式调用补丁挂载的
+        方法，让掷骰掷空、翻面翻到空称呼时都能重新看到提示。有值时方法自身会
+        跳过，不会误显示。
+        """
+        if hasattr(self.face_entry, "_activate_placeholder"):
+            self.face_entry._activate_placeholder()
 
     def flip_name_face(self):
         self._show_face("name" if self._face == "appellation" else "appellation")
@@ -400,14 +411,14 @@ class CreationParamsPanel(ctk.CTkFrame):
         # 但不翻面——保持玩家当前正在看的那面；账号名照旧存隐藏字段。
         name, nick, appellation = (
             self.context.creation_service.generate_random_name_nick())
-        # 掷出的行未指定称呼时按姓名填，称呼面不会空白
-        appellation = appellation or name
+        # 未附称呼的行留空：空态表示她没给称呼，叙事指称另行回落姓名
         self.name_var.set(name)
         self.appellation_var.set(appellation)
         self._rolled_nick = nick or None
         # 只把当前显示框同步到新值。不走 _show_face，否则它开头的 _sync_face
         # 会拿旧输入框值写回、覆盖刚掷出的结果。
         self._face_var.set(name if self._face == "name" else appellation)
+        self._sync_placeholder()
         height = self.context.creation_service.generate_random_height()
         self.original_height_var.set(str(height))
 

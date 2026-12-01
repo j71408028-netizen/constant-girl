@@ -211,6 +211,58 @@ check("旧包把昵称写在姓名表里仍能读到",
       [n.text for n in nicks] == ["{1}儿"] and nicks[0].weight == 2.0,
       str(nicks))
 
+# ---------------- 5. 创建期空称呼留空，消费端回落姓名 ----------------
+
+from core.models import BodyPreset, Personality  # noqa: E402
+from persistence.character_repo import CharacterRepo  # noqa: E402
+from services.exploration.character import CharacterAssembler  # noqa: E402
+
+
+class _EmptyRepo:
+    def load(self):
+        return []
+
+
+_personality = Personality(
+    name="温和", init_intrusion=1.0, depth_intrusion=0.1,
+    init_destruction=1.0, depth_destruction=0.1,
+    sensitivity=1.0, gravity=0.5)
+
+
+def _core_params(appellation):
+    return {
+        "name": "王静", "nick": "账号名", "appellation": appellation,
+        "original_height": 1.6, "height_option": "custom",
+        "custom_height": "30", "min_slider": 0, "max_slider": 1,
+        "will": False, "greed": 0,
+        "current_personality_obj": _personality,
+        "current_preset_obj": BodyPreset(name="测试身材"),
+        "selected_tags": [], "intro_hidden": "", "intro_visible": "",
+        "birthday": "", "uploaded_image_path": None,
+    }
+
+
+_empty_repo = _EmptyRepo()
+core_empty = CreationService.core_from_params(
+    _core_params("   "), {}, _empty_repo, _empty_repo)
+check("创建期空称呼落库不塌缩成姓名", core_empty["appellation"] == "",
+      repr(core_empty["appellation"]))
+core_given = CreationService.core_from_params(
+    _core_params("  静酱  "), {}, _empty_repo, _empty_repo)
+check("创建期带称呼落库保留原值", core_given["appellation"] == "静酱",
+      repr(core_given["appellation"]))
+
+_assembler = CharacterAssembler(
+    CharacterRepo(tempfile.mkdtemp(prefix="appellation_test_")), {})
+state_empty = _assembler.character_from_core_or_report(core_empty)
+check("空称呼的角色叙事指称回落姓名",
+      state_empty.appellation == ""
+      and state_empty.effective_appellation == "王静",
+      str((state_empty.appellation, state_empty.effective_appellation)))
+payload = _assembler.dungeon_data_from_any(state_empty)
+check("空称呼的角色副本载荷 nick 用真名",
+      payload["nick"] == "王静", str(payload))
+
 print()
 if failures:
     print(f"[check_nick_placeholder] FAILED {len(failures)}/{total}: "

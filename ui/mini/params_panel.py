@@ -229,8 +229,7 @@ class MiniParamsPanel(px.Panel):
         """重掷名字与称呼：两面的值都更新，但保持当前面。"""
         name, _nick, appellation = (
             self.context.creation_service.generate_random_name_nick())
-        # 掷出的行未指定称呼时按姓名填，称呼面不会空白
-        appellation = appellation or name
+        # 未附称呼的行留空：空态表示她没给称呼，叙事指称另行回落姓名
         self.name_var.set(name)
         self.appellation_var.set(appellation)
         # 不走 _show_face，否则其开头的 _sync_face 会用旧值覆盖刚掷的结果
