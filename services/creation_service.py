@@ -6,7 +6,7 @@ from typing import Deque, Optional, Dict, Tuple
 
 from core.models import BodyPreset, ModelTuning, Personality
 from persistence.name_repo import (
-    APPEL_BOUND, APPEL_POOL, NameRepo, render_pair)
+    APPEL_BOUND, APPEL_POOL, NameData, NameRepo, render_pair)
 from persistence.material_tables import DEFAULT_MATERIAL_TABLE
 from core.behavior_runtime import (
     CONTRACT_DATA, LAYER_INFRA, behavior_const, behavior_hook, get_runtime)
@@ -73,13 +73,30 @@ class CreationService:
         self._appellation_cache.pop(self.material_table, None)
         self._appellation_cache.pop(DEFAULT_MATERIAL_TABLE, None)
 
-    def _load_name_data(self) -> Tuple[list, list, list, list]:
+    def _load_name_data(self) -> NameData:
+        """按当前取材表加载三段姓名数据，空组回落到内置组。"""
         if self.material_table not in self._name_data_cache:
-            surnames, weights, names, nicks = self._name_repo.load(self.material_table)
-            if not surnames and not names and not nicks and self.material_table != DEFAULT_MATERIAL_TABLE:
-                surnames, weights, names, nicks = self._name_repo.load(DEFAULT_MATERIAL_TABLE)
-            self._name_data_cache[self.material_table] = (surnames, weights, names, nicks)
+            data = self._read_name_data(self.material_table)
+            if (not data.surnames and not data.names and not data.lasts
+                    and not data.nicks
+                    and self.material_table != DEFAULT_MATERIAL_TABLE):
+                data = self._read_name_data(DEFAULT_MATERIAL_TABLE)
+            self._name_data_cache[self.material_table] = data
         return self._name_data_cache[self.material_table]
+
+    def _read_name_data(self, group: str) -> NameData:
+        """优先读三段接口；测试里的旧假 repo 只有四元组 load 时按旧形状补齐。"""
+        loader = getattr(self._name_repo, "load_parts", None)
+        if callable(loader):
+            return loader(group)
+        surnames, weights, names, nicks = self._name_repo.load(group)
+        return NameData(
+            surnames=list(surnames),
+            surname_weights=list(weights),
+            names=list(names),
+            name_weights=[1.0] * len(names),
+            nicks=list(nicks),
+        )
 
     def _load_appellation_pool(self) -> list:
         """称呼池；旧读取器（测试里的假 repo）没有这个方法时按空池处理。"""
@@ -89,19 +106,20 @@ class CreationService:
             self._appellation_cache[self.material_table] = pool
         return self._appellation_cache[self.material_table]
 
-    #: 昵称表里可在掷出时替换的占位符：{sur} → 姓，{given} → 名。
-    _NICK_PLACEHOLDER_RE = re.compile(r"\{sur\}|\{given\}")
+    #: 昵称表里可在掷出时替换的占位符：{sur} → 姓，{given} → 名，{last} → 末段。
+    _NICK_PLACEHOLDER_RE = re.compile(r"\{sur\}|\{given\}|\{last\}")
 
     @classmethod
-    def resolve_nick_placeholders(cls, nick: str, surname: str, given: str) -> str:
-        """把昵称表里的 ``{sur}`` / ``{given}`` 换成当前掷出的姓 / 名。
+    def resolve_nick_placeholders(cls, nick: str, surname: str, given: str,
+                                  last: str = "") -> str:
+        """把昵称表里的 ``{sur}`` / ``{given}`` / ``{last}`` 换成当前掷出的三段。
 
-        单次扫描替换，未知花括号原样保留；姓或名为空时对应占位符替换成空串。
+        单次扫描替换，未知花括号原样保留；某段为空时对应占位符替换成空串。
         创建参数面板掷昵称时走这里，保证填入的已经是渲染后的文本。
         """
         if not nick:
             return nick
-        values = {"{sur}": surname, "{given}": given}
+        values = {"{sur}": surname, "{given}": given, "{last}": last}
         return cls._NICK_PLACEHOLDER_RE.sub(lambda m: values[m.group(0)], nick)
 
     @classmethod
@@ -156,26 +174,49 @@ class CreationService:
         return cls._pick_recent(pool, cls._recent_appellations,
                                 appellation_anti_repeat_window())
 
+    @staticmethod
+    def _pick_name_part(values, weights, rng=random) -> str:
+        """从一段候选里按权重抽一个；池为空返回空，``NONE`` 可抽成空串。"""
+        if not values:
+            return ""
+        if weights and len(weights) == len(values):
+            try:
+                return rng.choices(values, weights=weights, k=1)[0]
+            except (ValueError, IndexError):
+                pass
+        return rng.choice(values)
+
+    @staticmethod
+    def _join_name(parts, sep: str) -> str:
+        """非空段按整表分隔符连接；空段不留下多余分隔符。"""
+        return (sep or "").join(part for part in parts if part)
+
     def generate_random_name_nick(self) -> Tuple[str, str, str]:
         """掷姓名与昵称，同轮定出实际称呼。
 
+        姓名按取材表的三段池独立抽，再用该表的 ``sep`` 拼接；空段自动跳过。
         称呼按这一行的声明取：行内写了就用它（与昵称共用一次填槽），写
         ``NONE`` 给空串，行内空则从称呼池独立抽一条。抽到的称呼渲染后若与
         昵称相同则按空处理——她被用账号名称呼没有意义。
         """
-        surnames, weights, names, nicks = self._load_name_data()
-        surname = random.choices(surnames, weights=weights, k=1)[0] if surnames and weights else "王"
-        given = random.choice(names) if names else "静"
-        name = surname + given
-        pick = self._pick_nick(nicks)
+        data = self._load_name_data()
+        if data.surnames or data.names or data.lasts:
+            surname = self._pick_name_part(data.surnames, data.surname_weights)
+            given = self._pick_name_part(data.names, data.name_weights)
+            last = self._pick_name_part(data.lasts, data.last_weights)
+        else:
+            # 整表没有任何姓名候选时才用旧兜底；缺某一段不等于要补王/静。
+            surname, given, last = "王", "静", ""
+        name = self._join_name((surname, given, last), data.sep)
+        pick = self._pick_nick(data.nicks)
         # 昵称与称呼同轮填槽：{1} 在两处取同一个值（旧调用方传字符串时
         # render_pair 的称呼为空，与原来的 render_appellation 一致）。
         nick, appellation = render_pair(pick)
         if getattr(pick, "appellation_mode", APPEL_BOUND) == APPEL_POOL:
             entry = self._pick_appellation(self._load_appellation_pool())
             appellation = entry.render() if entry is not None else ""
-        nick = self.resolve_nick_placeholders(nick, surname, given)
-        appellation = self.resolve_nick_placeholders(appellation, surname, given)
+        nick = self.resolve_nick_placeholders(nick, surname, given, last)
+        appellation = self.resolve_nick_placeholders(appellation, surname, given, last)
         if appellation and appellation == nick:
             appellation = ""
         return name, nick, appellation

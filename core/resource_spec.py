@@ -300,8 +300,10 @@ _QUIP_FIELDS = _csv_fields(
 # 删一条昵称更不该带走一个名——所以不共用一张表。
 
 _NAME_FIELDS = _csv_fields(
-    ("surname", "str", "姓"), ("ppm", "number", "权重"),
-    ("name", "str", "名"),
+    ("surname", "str", "姓"), ("ppm", "number", "姓权重"),
+    ("name", "str", "名"), ("name_ppm", "number", "名权重"),
+    ("last", "str", "末段"), ("last_ppm", "number", "末段权重"),
+    ("sep", "str", "拼接分隔符（SPACE=空格）"),
 )
 
 _NICK_FIELDS = _csv_fields(
@@ -354,7 +356,8 @@ _NEWS_FIELDS = _csv_fields(
 #: 五项都不强制存在：组内至少有一份 CSV 即成立，缺的成员读取时回落到内置组。
 MATERIAL_MEMBERS: Tuple[MemberSpec, ...] = (
     MemberSpec("names", "姓名表", fields=_NAME_FIELDS,
-               note="surname 与 name 为空的行会被跳过；只有姓与名，昵称见 nicks.csv"),
+               note="surname / name / last 各自收集，空单元格不贡献候选、"
+                    "NONE 贡献空候选；sep 取第一个非空值，昵称见 nicks.csv"),
     MemberSpec("nicks", "昵称表", fields=_NICK_FIELDS,
                note="一行一条昵称；nick_note 只作说明，不参与抽取"),
     MemberSpec("presets", "身材表", fields=_PRESET_FIELDS,

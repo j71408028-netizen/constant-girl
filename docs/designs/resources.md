@@ -155,8 +155,8 @@ data/packs/minigames/<id>/manifest.json
 
 | 成员 | 关键列 | 说明 |
 |---|---|---|
-| `names.csv` 姓名 | `surname, ppm, name` | 只管姓与名，掷名用的库存。三列各自收集：哪格空着就不贡献那条。`ppm` 是姓的抽样权重（缺省 1，非数字也按 1） |
-| `nicks.csv` 昵称 | `nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` | 一行一条昵称，与姓名表各读各的：删一条昵称不带走一个名。`nick` 可写 `{sur}` / `{given}` / `{1}`；`appellation` 是该行的实际称呼（可选，写法同 `nick`，缺省按姓名落库）；`nick_note` 是这一行的说明（不参与抽取）；`nick_weight` 是这一行的抽取权重（缺省 1，非正数不入场） |
+| `names.csv` 姓名 | `surname, ppm, name, name_ppm, last, last_ppm, sep` | 姓 / 名 / 末段三段按位置拼接、各自收集、各自加权：哪格空着就不贡献那条，写 `NONE` 则贡献一个带权空候选；`last` 只是第三段，不重排西式姓/名。`ppm` / `name_ppm` / `last_ppm` 是三段各自的抽样权重（缺省 1，非数字也按 1，非正数不入场）。`sep` 是整表拼接分隔符，取第一个非空值：空 = 直接相连，`SPACE` = 空格，其余按字面值。`name_ppm` / `last` / `last_ppm` / `sep` 都可缺省 |
+| `nicks.csv` 昵称 | `nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` | 一行一条昵称，与姓名表各读各的：删一条昵称不带走一个名。`nick` 可写 `{sur}` / `{given}` / `{last}` / `{1}`；`appellation` 是该行的实际称呼（可选，写法同 `nick`，缺省按姓名落库）；`nick_note` 是这一行的说明（不参与抽取）；`nick_weight` 是这一行的抽取权重（缺省 1，非正数不入场） |
 | `presets.csv` 身材 | `name` + 15 个 `*_ratio` 比例列 | 比例列必须全部填、取值在 0 与 2 之间（越界按该字段默认值补，空着则整行跳过）；`weight` 可选，缺省 1 |
 | `personalities.csv` 性格 | `name` + `init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, description` | init / depth 决定角色进入时的介入度、破坏性与每单位步进深入多少；数值列缺一格整行跳过（`gravity` 例外，旧表没有按 0） |
 | `news.csv` 新闻 | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2` | 表头顺序即索引优先级顺序 |
@@ -166,11 +166,12 @@ data/packs/minigames/<id>/manifest.json
 节奏本来就不同，所以各占一个成员。拆分前导出的旧表仍可读：`nicks.csv` 在整个回落链上
 都不存在时，`NameRepo` 按 `names.csv` 里的 `nick` 列读；迁移会把旧表就地拆成两份。
 
-**昵称占位符与轮换槽位**：`nick` 列里的 `{sur}` 指本次抽到的姓、`{given}` 指本次抽到的名
-（即 `name` 列的值）；`{1}` / `{2}` 则从本行的 `substitute_1` / `substitute_2` 里轮换取词。
-候选按逗号分隔（中英文逗号都认，重复按一份算），缺候选的行整行跳过。掷昵称时先填数字
-槽位、再用同一轮的姓/名单次替换占位符，不认识的占位符原样保留。例：抽到「王」+「静」，
-`{sur}家的{1}` 配候选「猫,狗」→ `王家的猫` 或 `王家的狗`。
+**昵称占位符与轮换槽位**：`nick` 列里的 `{sur}` 指本次抽到的姓、`{given}` 指本次抽到的名、
+`{last}` 指本次抽到的末段（分别对应 `surname` / `name` / `last` 列）；`{1}` / `{2}` 则从本行的
+`substitute_1` / `substitute_2` 里轮换取词。候选按逗号分隔（中英文逗号都认，重复按一份算），
+缺候选的行整行跳过。掷昵称时先填数字槽位、再用同一轮的姓/名/末段单次替换占位符，不认识的
+占位符原样保留。例：抽到「王」+「静」，`{sur}家的{1}` 配候选「猫,狗」→ `王家的猫` 或
+`王家的狗`。
 
 **`appellation` 是实际称呼列**：世界里她实际被叫的名字，与玩家确定的显示昵称解耦——
 显示昵称只上界面，实际称呼进所有 AI 语境（描述条目的 `{nick}`、近况新闻、副本提示词、
@@ -433,7 +434,7 @@ data/packs/minigames/<id>/manifest.json
 
 | 成员 | 列 |
 |---|---|
-| `names.csv` | `surname, ppm, name` |
+| `names.csv` | `surname, ppm, name, name_ppm, last, last_ppm, sep` |
 | `nicks.csv` | `nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` |
 | `presets.csv` | `name` + `height_ratio, leg_ratio, foot_length_ratio, arm_span_ratio, index_finger_ratio, palm_length_ratio, chest_width_ratio, thigh_diameter_ratio, forearm_diameter_ratio, index_finger_diameter_ratio, fingerprint_width_ratio, finger_gap_ratio, knee_height_ratio, ankle_height_ratio, stride_ratio`（`weight` 可选） |
 | `personalities.csv` | `name, init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, description`（`weight` 可选） |

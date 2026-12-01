@@ -479,14 +479,19 @@ def _split_names_table(path: str, directory: str) -> bool:
         rows = list(reader)
     if "nick" not in headers:
         return False
-    names = [[(row.get(key) or "").strip() for key in ("surname", "ppm", "name")]
+    # 昵称列拆走，姓名侧保留全部非昵称列（含后来新增的末段与权重列）。
+    name_keys = [key for key in headers if key and key not in _NICK_KEYS]
+    names = [[(row.get(key) or "").strip() for key in name_keys]
              for row in rows]
-    names = [row for row in names if row[0] or row[2]]
+    part_keys = [key for key in ("surname", "name", "last") if key in name_keys]
+    if part_keys:
+        keep = [name_keys.index(key) for key in part_keys]
+        names = [row for row in names if any(row[i] for i in keep)]
     nicks = [[(row.get(key) or "").strip() for key in _NICK_KEYS]
              for row in rows if (row.get("nick") or "").strip()]
     with open(path, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["surname", "ppm", "name"])
+        writer.writerow(name_keys or ["surname", "ppm", "name"])
         writer.writerows(names)
     if nicks:
         with open(os.path.join(directory, "nicks.csv"), "w",

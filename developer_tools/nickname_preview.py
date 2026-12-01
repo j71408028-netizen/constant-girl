@@ -5,7 +5,7 @@
     python developer_tools/nickname_preview.py -n 40          # 每批 40 个
     python developer_tools/nickname_preview.py -c 200 --seed 7  # 只抽一次 200 个并出统计
 
-走的是 NameRepo + weighted_choice 的真实路径（先按 nick_weight 抽行，再填槽），
+走的是 NameRepo + weighted_choice 的真实路径（先从三段池抽姓名，再按 nick_weight 抽行、填槽），
 所以看到的重复率就是玩家会遇到的。注释只取第二段（分类）当标签，省得调权重时
 还要在这里维护一份桶口径。只读 data/，不写用户数据。
 """
@@ -42,18 +42,23 @@ def tag(nick):
 
 
 def roll(data, rng):
-    """按创建期的顺序掷一次：先姓与名，再抽行、填槽、换 {sur}/{given}。"""
-    surnames, weights, names, nicks = data
-    surname = rng.choices(surnames, weights=weights, k=1)[0] if surnames else "王"
-    given = rng.choice(names) if names else "静"
-    entry = weighted_choice(nicks, rng=rng)
-    text = CreationService.resolve_nick_placeholders(render_nick(entry, rng), surname, given)
+    """按创建期的顺序掷一次：先抽姓名三段，再抽行、填槽、换占位符。"""
+    if data.surnames or data.names or data.lasts:
+        surname = CreationService._pick_name_part(
+            data.surnames, data.surname_weights, rng)
+        given = CreationService._pick_name_part(data.names, data.name_weights, rng)
+        last = CreationService._pick_name_part(data.lasts, data.last_weights, rng)
+    else:
+        surname, given, last = "王", "静", ""
+    entry = weighted_choice(data.nicks, rng=rng)
+    text = CreationService.resolve_nick_placeholders(
+        render_nick(entry, rng), surname, given, last)
     return text, entry
 
 
 def show_batch(data, rng, size, seen, start):
     """抽一批并逐行打印；本批内重复标 ※，跨批重复标 ‡。"""
-    nicks = data[3]
+    nicks = data.nicks
     for i in range(size):
         text, entry = roll(data, rng)
         mark = " "
@@ -74,8 +79,8 @@ def main():
     parser.add_argument("--group", default="default", help="取材表组名")
     args = parser.parse_args()
 
-    data = NameRepo().load(args.group)
-    nicks = data[3]
+    data = NameRepo().load_parts(args.group)
+    nicks = data.nicks
     if not nicks:
         print("表里没有昵称")
         sys.exit(1)

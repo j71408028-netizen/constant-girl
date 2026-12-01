@@ -124,13 +124,22 @@ def render_pair(entry, rng: random.Random = random) -> Tuple[str, str]:
 
 @dataclass(frozen=True)
 class NameData:
-    """一组取材表读出来的四张清单：姓、姓权重、名、昵称行、称呼池。"""
+    """一组取材表读出来的姓名三段、各自权重、昵称行与称呼池。
+
+    三段的候选各自收集：某一格为空表示这一行不向该段贡献候选；
+    写 ``NONE`` 则贡献一个空候选，仍按该段的权重参与抽取。
+    ``sep`` 是整表共用的三段拼接分隔符，空串表示直接相连。
+    """
 
     surnames: List[str] = field(default_factory=list)
     surname_weights: List[float] = field(default_factory=list)
     names: List[str] = field(default_factory=list)
+    name_weights: List[float] = field(default_factory=list)
+    lasts: List[str] = field(default_factory=list)
+    last_weights: List[float] = field(default_factory=list)
     nicks: List[NickEntry] = field(default_factory=list)
     appellations: List[AppellationEntry] = field(default_factory=list)
+    sep: str = ""
 
 
 class NameRepo:
@@ -160,12 +169,21 @@ class NameRepo:
         一类槽位由同行的 ``substitute_N`` 轮换取词；缺候选的行整行跳过。
         ``nick_note`` 是纯说明列，缺这列按空注释处理。
 
-        昵称表缺席时按惯例回落到内置组；``nicks.csv`` 在整个回落链上都找不到
-        （拆分前导出的旧包把昵称写在姓名表里）时，退回读姓名表的 ``nick`` 列，
-        读法与拆分前一致。
+        这是旧调用方的四元组接口；需要 ``last``、名权重与分隔符时用
+        :meth:`load_parts`。昵称表缺席时按惯例回落到内置组；``nicks.csv``
+        在整个回落链上都找不到（拆分前导出的旧包把昵称写在姓名表里）时，
+        退回读姓名表的 ``nick`` 列，读法与拆分前一致。
         """
         data = self._load(group)
         return list(data.surnames), list(data.surname_weights), list(data.names), list(data.nicks)
+
+    def load_parts(self, group: Optional[str] = None) -> NameData:
+        """加载姓名表的三段池、各自权重与拼接分隔符。
+
+        与 :meth:`load` 共用同一份解析缓存；返回的 ``NameData`` 同时带着昵称
+        与称呼池，服务层只取自己需要的字段。
+        """
+        return self._load(group)
 
     def load_appellations(self, group: Optional[str] = None) -> List[AppellationEntry]:
         """加载称呼池：昵称表里所有非空、非 ``NONE`` 的称呼单元格 + 纯称呼行。
@@ -181,9 +199,20 @@ class NameRepo:
         if cached is not None:
             return cached
         csv_path = self.resolve(group)
-        surnames, weights, names = self._read_names(csv_path, group)
+        (surnames, weights, names, name_weights,
+         lasts, last_weights, sep) = self._read_names(csv_path, group)
         nicks, appellations = self._read_nicks(group, csv_path)
-        data = NameData(surnames, weights, names, nicks, appellations)
+        data = NameData(
+            surnames=surnames,
+            surname_weights=weights,
+            names=names,
+            name_weights=name_weights,
+            lasts=lasts,
+            last_weights=last_weights,
+            nicks=nicks,
+            appellations=appellations,
+            sep=sep,
+        )
         self._cache[group] = data
         return data
 
@@ -200,21 +229,44 @@ class NameRepo:
             return []
 
     def _read_names(self, path: str, group: Optional[str]):
+        """姓名表 → 三段候选、各自权重与整表分隔符。
+
+        每一格独立收集：空单元格不贡献候选，``NONE`` 贡献一个空候选；
+        非正权重与坏权重按不入场处理（坏值先按 1 读，和旧表一致）。
+        ``sep`` 取第一个非空值，``SPACE`` 映射成空格，其余按字面值。
+        """
         surnames: List[str] = []
-        weights: List[float] = []
+        surname_weights: List[float] = []
         names: List[str] = []
+        name_weights: List[float] = []
+        lasts: List[str] = []
+        last_weights: List[float] = []
+        sep = ""
+        sep_warned = False
         for row in self._rows(path, "姓名表", group) or []:
-            surname = (row.get('surname') or '').strip()
-            name = (row.get('name') or '').strip()
-            if surname:
-                surnames.append(surname)
-                try:
-                    weights.append(float((row.get('ppm') or '').strip() or 1.0))
-                except ValueError:
-                    weights.append(1.0)
-            if name:
-                names.append(name)
-        return surnames, weights, names
+            for key, values, weights, weight_key in (
+                    ("surname", surnames, surname_weights, "ppm"),
+                    ("name", names, name_weights, "name_ppm"),
+                    ("last", lasts, last_weights, "last_ppm")):
+                value = _part_cell(row, key)
+                if value is None:
+                    continue
+                weight = _number_cell(row, weight_key, 1.0)
+                if weight > 0:
+                    values.append(value)
+                    weights.append(weight)
+
+            raw_sep = (row.get("sep") or "").strip()
+            if not raw_sep:
+                continue
+            value = " " if raw_sep.upper() == "SPACE" else raw_sep
+            if not sep:
+                sep = value
+            elif value != sep and not sep_warned:
+                print(f"姓名表 {group or DEFAULT_MATERIAL_TABLE} 的 sep 不一致，"
+                      f"按第一个值 {sep!r} 拼接")
+                sep_warned = True
+        return surnames, surname_weights, names, name_weights, lasts, last_weights, sep
 
     def _read_nicks(self, group: Optional[str], names_path: str) -> Tuple[List[NickEntry], List[AppellationEntry]]:
         nicks_path = self.resolve_nicks(group)
@@ -231,6 +283,14 @@ class NameRepo:
             if appellation is not None:
                 appellations.append(appellation)
         return nicks, appellations
+
+
+def _part_cell(row: Dict[str, str], key: str) -> Optional[str]:
+    """姓名的一段；空单元格返回 ``None``，``NONE`` 返回空候选。"""
+    value = (row.get(key) or "").strip()
+    if not value:
+        return None
+    return "" if value == NONE else value
 
 
 def _number_cell(row: Dict[str, str], key: str, default: float) -> float:
