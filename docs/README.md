@@ -26,6 +26,7 @@
 | 你是 | 先读 | 再读 |
 |---|---|---|
 | 玩家 | [`../README.md`](../README.md)「快速开始」 | [`designs/README.md`](designs/README.md) |
+| 想理解程序整体为什么这样设计 | [`design_philosophy.md`](design_philosophy.md)（常驻的她 / 观测面 / 不做什么） | [`tone.md`](tone.md)（名字与取材表的定调）、[`designs/README.md`](designs/README.md)（机制全景） |
 | 写界面文案 / 提示词 | [`terminology.md`](terminology.md) | [`designs/README.md`](designs/README.md) |
 | 写名字 / 昵称 / 称呼 / 描述风格 | [`tone.md`](tone.md)（定调：调性 × 用心度） | [`designs/resources.md`](designs/resources.md)（落到 `names.csv` / `nicks.csv` 的写法与现状） |
 | 在 Linux / macOS 上跑 | [`platforms.md`](platforms.md) | 根 [`../README.md`](../README.md)「平台支持」 |
