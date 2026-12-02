@@ -985,13 +985,15 @@ class CardManager(ctk.CTkFrame):
             self._lock_overlay.destroy()
             self._lock_overlay = None
 
+        # mask 阶段把 top_row 里的两个控件都摘掉了；pack(before=...) 要求
+        # 参照控件当前已在 pack 管理器中，所以先恢复 head_right 再恢复 scope_box。
+        self.head_right.pack(side='right')
         self.scope_box.pack(side='left', before=self.head_right)
         if getattr(self, 'type_view_active', False):
             self.type_view.pack(fill='both', expand=True, padx=12,
                                 pady=(10, 12))
         else:
             self._show_workspace()
-        self.head_right.pack(side='right')
 
     def update_theme(self, theme_mode: str):
         # CTk 控件自行响应外观变化；选择器底色与分组说明是算出来的，需要重绘。
