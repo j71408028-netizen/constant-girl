@@ -1249,6 +1249,17 @@ class SettingsDialog(ModalDialog):
         self._ai_buttons = {}
         self._refresh_ai_editor()
 
+    def _ai_committed_values(self):
+        """按回填口径返回 AI 表单各字段当前对应的已保存值。"""
+        cfg = self.ai_configs.get(self.ai_provider, {})
+        defaults = PROVIDER_DEFAULTS.get(self.ai_provider, {})
+        return {
+            "name": cfg.get("name") or defaults.get("name", ""),
+            "url": cfg.get("url") or defaults.get("url", ""),
+            "model": cfg.get("model") or defaults.get("model", ""),
+            "api_key": cfg.get("api_key") or "",
+        }
+
     def _refresh_ai_editor(self):
         """按 ``self.ai_configs`` 与 ``self.ai_provider`` 重建列表并回填表单。"""
         if not hasattr(self, "_ai_list_frame"):
@@ -1273,12 +1284,11 @@ class SettingsDialog(ModalDialog):
             btn.pack(fill='x', pady=(0, 4))
             self._ai_buttons[profile_id] = btn
 
-        cfg = self.ai_configs.get(self.ai_provider, {})
-        defaults = PROVIDER_DEFAULTS.get(self.ai_provider, {})
-        self.ai_name_var.set(cfg.get("name") or defaults.get("name", ""))
-        self.ai_url_var.set(cfg.get("url") or defaults.get("url", ""))
-        self.ai_model_var.set(cfg.get("model") or defaults.get("model", ""))
-        self.ai_key_var.set(cfg.get("api_key") or "")
+        committed = self._ai_committed_values()
+        self.ai_name_var.set(committed["name"])
+        self.ai_url_var.set(committed["url"])
+        self.ai_model_var.set(committed["model"])
+        self.ai_key_var.set(committed["api_key"])
 
         can_delete = len(self.ai_configs) > 1
         self._ai_test_label.configure(text="", text_color=SETTINGS_TEXT_SOFT)
@@ -1300,6 +1310,8 @@ class SettingsDialog(ModalDialog):
         """把表单某一项写回当前配置；空值按「回落到服务商默认」处理。"""
         value = var.get().strip()
         if not value and not allow_empty:
+            # 校验不通过时把输入框还原成已保存值，避免界面停在改动未落盘的状态
+            var.set(self._ai_committed_values().get(key, ""))
             self._ai_test_label.configure(
                 text=f"{label}不能为空", text_color=DLG_ERR)
             return
@@ -1482,10 +1494,10 @@ class SettingsDialog(ModalDialog):
     def _flush_text_entries(self, focus=None):
         """把失焦的文本输入框里的内容提交掉（值没变则不写盘）。
 
-        调用点只有两处：关闭对话框时、以及各输入框自己的 ``<FocusOut>``。
-        不再用整个窗口的 ``<FocusIn>`` 兜底——焦点在对话框内部每换一次控件都会
-        触发一遍，叠加 ``tkfont.families()`` 的字体验证，会把点击变成一串
-        同步的写盘。
+        调用点是关闭对话框时；各输入框自己的 ``<FocusOut>`` 直接调各自的
+        commit，不走这里。不再用整个窗口的 ``<FocusIn>`` 兜底——焦点在对话框
+        内部每换一次控件都会触发一遍，叠加 ``tkfont.families()`` 的字体验证，
+        会把点击变成一串同步的写盘。
 
         ``focus`` 是刚刚拿到焦点的控件；它是哪个输入框，哪个就还没「离开」，
         跳过不提交。
@@ -1508,6 +1520,23 @@ class SettingsDialog(ModalDialog):
                 continue
             if var.get() != committed:
                 commit()
+
+        # AI 表单只在 FocusOut / Return 时提交；焦点仍停在输入框内就关窗
+        # （Escape / 窗口按钮）时两者都不触发，编辑内容会丢失。补一次兜底提交。
+        # 比较基准与 _refresh_ai_editor 的回填口径一致，避免把「留空用默认」
+        # 误写成显式的默认 URL。
+        if hasattr(self, "_ai_entries"):
+            ai_committed = self._ai_committed_values()
+            for caption, key, var, commit in (
+                ("配置名称", "name", self.ai_name_var, self._commit_ai_name),
+                ("接口 URL", "url", self.ai_url_var, self._commit_ai_url),
+                ("模型名称", "model", self.ai_model_var, self._commit_ai_model),
+                ("API Key", "api_key", self.ai_key_var, self._commit_ai_key),
+            ):
+                if self._ai_entries.get(caption) is focus:
+                    continue
+                if var.get() != ai_committed.get(key):
+                    commit()
 
         if focus in (self.report_font_entry, self.desc_font_entry, self.dungeon_font_entry):
             return
