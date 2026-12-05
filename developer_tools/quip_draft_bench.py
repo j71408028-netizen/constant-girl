@@ -16,14 +16,14 @@ SIZE_CATEGORIES 这五个档上，profile 只能给每档写「大概能碰什�
   - 着重部位跟主轴（介入度）走；
   - 动作类型严格对应副轴（破坏性）1~4，决定用多少力、力落在多大范围、留下什么，
     与介入度无关；
-  - 表现手法跟副轴走，定「怎么写」不定「写到哪」（对比／比喻／特写／转述或错认／
-    数字错位／静止／省略／单一感官）；
+  - 表现手法跟副轴走，定这一段写什么、不定句子怎么组织（对比／比喻／触感／铺陈／
+    转述或错认／小痕迹等）；
   - 视角是平铺的开口，按权重抽，只给一句入法，不带候选词表——词表一旦进题面，
     写手就会把它当成必写清单，文体跟着清单塌成同一种。
 
-针对 DeepSeek 调过，也只在 DeepSeek 上调过：卡面措辞、视角说明、收束句禁令、输出
-JSON 的形状都是照 deepseek-v4 系列的反应反复改出来的。换后端要重新看一遍题面，
-模型对"列表"和"否定句式"的反应差别很大。
+针对模型调过：卡面措辞、视角说明与输出 JSON 的形状都反复改过。句式不进题面：
+句数、碎句、句内顺序、收束句、长句与比喻撑句一律不再要求，只报字数与内容。
+换后端仍要重新看一遍题面，模型对"列表"和"否定句式"的反应差别很大。
 
 尚未完全稳定：一到两成条目仍要人手改（主要是破坏用词、字数不足），个别批整格会被
 模型的自我检查污染（parse_response 会丢弃但那一格就等于没写），破坏性 2 与 3 的
@@ -33,6 +33,13 @@ JSON 的形状都是照 deepseek-v4 系列的反应反复改出来的。换后�
 `text.slack`（默认 15%）两头放宽，只拦明显压不够或写散了的条目。原因是同一档内自然长度
 本来就有几十字浮动（原稿里同一档最短与最长差 40~90 字），卡在题面下限上写会把句子挤断；
 而不同模型对"多少字"的把握差别也远大于 15%。宽出一段不等于鼓励写长：题面只报目标区间。
+
+地貌词表（`landforms`）是出题用的脚手架，不是成品的尺子。它只干两件事：出题时按档位
+列出这一下有资格碰的东西；人自查时回答「这条写的是不是这一档」。成品润色过一遍之后
+会换说法（「办公楼」「站前广场」未必在表里），在表里的也未必还带接触动词，所以
+`check` 与 `append` 只把越档、无可判档接触报成提示，不拦落盘。扩表的标准是能不能多给
+写手一种可写的场面——站台、筒仓、隧道、沉淀池各是一套几何、一套人和一套反应；同义换个
+叫法（办公楼 / 商业大厦、写字楼 / 大厦）不进。
 
 用法（仓库根目录执行）：
     python developer_tools/quip_draft_bench.py doctor        # profile 体检
@@ -120,6 +127,11 @@ EXCLUDED_CELLS = frozenset({(1, 4), (4, 1)})
 #: 实际存在的格：每级 14 个。
 VALID_CELLS = tuple((i, d) for i in range(1, 5) for d in range(1, 5)
                     if (i, d) not in EXCLUDED_CELLS)
+#: 内圈 4 格：出题时被命中的概率最高（日常动作 × 轻微到成片的破坏），条目要更厚。
+#: 口径见 quip_profiles/README.md「格的厚度：内圈厚于外围」——内圈每格多于外围每格。
+INNER_CELLS = ((2, 2), (2, 3), (3, 2), (3, 3))
+#: 这条口径的例外：性相关的描述统一放 (4,4)，允许它比内圈还厚，不参与比较。
+THICK_EXEMPT = (4, 4)
 
 #: 旧语料里的替换标记：`[类型字母:细分编号:文本]`（a 衣着、b 姿势）。工具不再生成它，
 #: 这里只负责识别与剥离：字数按去掉标记后的正文算，标记内部的文字不参与越档判定。
@@ -153,8 +165,11 @@ class Profile:
             raise ProfileError(f"{source}: profile 顶层必须是对象")
         self.source = str(source)
         self.data = data
-        self.name = str(data.get("name") or Path(str(source)).stem or "profile")
-        self.title = str(data.get("title") or self.name)
+        #: id 是工具侧身份（CSV 名、回执、日志），与题面里显示的题材名分开。
+        #: 老 profile 没有 id 时退回 name，保持旧数据路径不变。
+        self.name = str(data.get("id") or data.get("name")
+                        or Path(str(source)).stem or "profile")
+        self.title = str(data.get("title") or data.get("name") or self.name)
         self.subject = str(data.get("subject") or "主体")
         self.band_label = str(data.get("band_label") or "尺度")
 
@@ -218,8 +233,13 @@ class Profile:
         #: 收卷容差：题面只报 text_min~text_max，判定按 ±这个比例放宽。
         self.text_slack = float(text.get("slack", TEXT_SLACK))
         self.summary_max = int(text.get("summary_max", 8))
-        self.sentence_min = int(text.get("sentences", (1, 3))[0])
-        self.sentence_max = int(text.get("sentences", (1, 3))[1])
+        #: 句数/碎句上限都是可选项：不配就不管句子怎么组织，只管字数与内容。
+        sentences = text.get("sentences")
+        self.sentence_min = int(sentences[0]) if sentences else None
+        self.sentence_max = int(sentences[1]) if sentences else None
+        sc = text.get("short_clause") or {}
+        self.short_len = int(sc["max_len"]) if "max_len" in sc else None
+        self.short_limit = int(sc["limit"]) if "limit" in sc else None
 
         self.rules = [str(r) for r in data.get("rules") or []]
         self.notes = data.get("notes") or {}
@@ -704,6 +724,22 @@ def load_profile(spec):
         return Profile(json.load(f), path)
 
 
+def profile_identities():
+    """所有 profile 的工具侧身份 → 文件名。身份撞车会让 CSV 和回执混在一起。"""
+    out = defaultdict(list)
+    for path in sorted(PROFILE_DIR.glob("*.json")):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        ident = str(data.get("id") or data.get("name") or path.stem)
+        out[ident].append(path.name)
+    return dict(out)
+
+
 def profile_problems(p):
     """doctor 用：能写能跑的底线，全部列出来而不是首个报错就停。"""
     bad = []
@@ -794,6 +830,12 @@ def profile_problems(p):
         bad.append(f"text.min({p.text_min}) 要小于 text.max({p.text_max})")
     if not 0 <= p.text_slack < 0.5:
         bad.append(f"text.slack({p.text_slack}) 要落在 0~0.5：容差再大，字数就不成要求了")
+    if p.short_len is not None and not 2 <= p.short_len <= 12:
+        bad.append(f"text.short_clause.max_len({p.short_len}) 要落在 2~12")
+    if p.short_limit is not None and p.short_limit < 0:
+        bad.append(f"text.short_clause.limit({p.short_limit}) 不能是负数")
+    if (p.sentence_min is None) != (p.sentence_max is None):
+        bad.append("text.sentences 要成对给上下限；只给一个当成没配")
     return bad
 
 
@@ -809,6 +851,19 @@ def _wrap(words, limit=14, tail="全表见 profile"):
     return "、".join(words[:limit]) + more
 
 
+def _rotate(words, offset):
+    """按卡把词表转一下再截断。
+
+    一档的词表通常比题面列得下的多，固定从第一个取，后面的词永远上不了卡面，
+    扩表也就白扩。转一下，同一档不同卡看到的是不同的那一截。
+    """
+    words = list(words or ())
+    if not words:
+        return words
+    k = offset % len(words)
+    return words[k:] + words[:k]
+
+
 def channel_names(p):
     """旧 profile 里判据用到的收尾层面；新 profile 的手法没有层面，返回空。"""
     out = []
@@ -820,30 +875,27 @@ def channel_names(p):
 
 
 def size_anchor_line(anchor):
-    """缩比锚的解释：只交代这一档多大，不再让写手拿它折算判据。"""
-    return f"缩比：{anchor}（这一档多大；正文不写尺寸）"
+    """把档位大小说成一句，不给它起名字。"""
+    return f"这一档大约多大：{anchor}。正文不要写尺寸。"
 
 
 def glossary(p):
-    """题面里的术语与称呼写法：光给词，写手（人或模型）猜不出它要自己做什么。"""
+    """称呼的直接写法；不再单设「术语」栏，也不给含义打包的标签。"""
     channels = channel_names(p)
     out = []
     if channels:
-        out.append(f"判据层面：{' / '.join(channels)}；落到任一层都算到位，层面名不写进正文。")
-    out.append("称呼：可以直接写称呼，也可以用 {name}（角色名）/ {nick}（昵称）占位符，"
+        out.append(f"收尾落在哪一层都行：{' / '.join(channels)}；不要把这一层的名字写进正文。")
+    out.append("称呼可以直接写；也可以写 {name}（角色名）/ {nick}（昵称），"
                "运行时替换成当前角色；花括号只认这两个。")
     return out
 
 
 def writing_rules(p):
-    """进题面的写作规则：只留能改变这一段怎么写的。"""
+    """进题面的写作规则：只说这一段写什么，不规定句子怎么组织。"""
     rules = [
-        f"{p.text_min}~{p.text_max} 字，{p.sentence_min}~{p.sentence_max} 句；"
-        "句子长短不齐，不写排比与整齐的对照。",
-        "「表现手法」说的是这一段怎么写，不是写到哪一步；照它写，别把它当结果交代。",
-        "不规定句内顺序：不写「先…再…」「最后…」这种位置关系；正文里也不许出现手法名。",
-        f"不用收束句：{'、'.join(POSITION_BANNED[:10])}这类把话合拢的说法一律不写。",
-        "可接触范围只限定主体能碰到多大的东西，不是要求这一条必须发生接触。",
+        f"正文 {p.text_min}~{p.text_max} 字。",
+        "下面给的写法只说这一段要写什么；句子怎么组织由你定。",
+        "上面「能碰到的东西」只限定主体能碰到多大的东西，不是要求这一条必须发生接触。",
     ]
     return rules + p.rules
 
@@ -881,6 +933,32 @@ def action_hint(mode):
         mode, "只定强度、范围与破坏边界；具体动作由你挑，不要写成姿势。")
 
 
+def _compact_avoid(p, avoid, limit=8):
+    """把同格旧文压成梗概：开头、短标签、碰过的东西，不贴整段正文。
+
+    整段旧文进 user 段会把卡面埋掉，还会让模型把「不要重复」当成主要任务。
+    """
+    out = []
+    for item in (avoid or ())[:limit]:
+        if isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            summary = str(item.get("summary") or "").strip()
+        else:
+            text = str(item).strip()
+            summary = ""
+        if not text:
+            continue
+        bits = []
+        if summary:
+            bits.append(f"「{summary}」")
+        bits.append(text[:12] + ("…" if len(text) > 12 else ""))
+        hits = [w for w in p.word_order if w in text][:3]
+        if hits:
+            bits.append("碰过" + "、".join(hits))
+        out.append(" · ".join(bits))
+    return out
+
+
 def build_card(p, brief, part_offset=0):
     """按已有题面重建场景卡字段（部位、衣着、姿势、动作类型、手法）。
 
@@ -915,6 +993,9 @@ def build_brief(p, band, i, d, k, seed, style_note="", part_offset=0):
     angle = p.pick_angle(cell_index + k * 7 + seed * 3)
 
     ok, _near, upper, _blocked = p.contact_budget(band)
+    # 词表按卡轮换：题面只列得下十几个词，固定取前几个会让后半张表永不上卡面。
+    ok = _rotate(ok, cell_index + k * 5 + seed * 7)
+    upper = _rotate(upper, cell_index + k * 3 + seed)
     brief = {
         "id": f"{band}-{i}{d}-{k + 1}",
         "profile": p.name,
@@ -940,18 +1021,17 @@ def build_brief(p, band, i, d, k, seed, style_note="", part_offset=0):
 
 
 def _angle_line(b, limit=6):
-    """视角只给一个开口和一句说明，不给可选词表。
+    """只给「由谁说」的直接说明；标签留给人工校正，不进题面。
 
-    词表一旦出现，写手就会把它当成必写清单，句子的文体跟着清单塌成同一种。
+    `limit` 保留兼容旧调用，词表一直不进题面：它会被当成必写清单。
     """
     note = (b.get("witness_note") or "").strip()
-    return f"{b['witness']}（{note}）" if note else b["witness"]
+    return note or str(b.get("witness") or "").strip()
 
 
 def _reach_line(b):
-    """手法：短名在前，后面跟这一条对写法的要求；短名本身不进正文。"""
-    genre = b.get("genre") or ""
-    return f"{genre}（{b['reach']}）" if genre else b["reach"]
+    """只把写法说明原样交给写手；短名留给人工校正，不进题面。"""
+    return str(b.get("reach") or "").strip()
 
 
 def _touch_lines(p, brief, limit=14):
@@ -1004,33 +1084,29 @@ def render_cell_md(p, cell_briefs, group_no=None, group_total=None):
     ]
     for n, b in enumerate(cell_briefs):
         mark = CIRCLED[n] if n < len(CIRCLED) else f"({n + 1})"
-        lines.append(f"- {mark} {p.craft['part_label']}：{b['part_display']} ｜ "
-                     f"动作类型：{b['action_mode']}")
-        lines.append(f"  {p.craft['reach_label']}：{_reach_line(b)}")
+        lines.append(f"- {mark} 着重部位：{b['part_display']}（必须写到）")
+        lines.append(f"  这一下：{action_hint(b['action_mode'])}")
+        lines.append(f"  写法：{_reach_line(b)}")
         extra = []
         if b["posture"]:
             posture = f"姿势：{b['posture']}"
             if b["posture_limit"]:
                 posture += f"（{b['posture_limit']}）"
             extra.append(posture)
-        extra.append(f"视角：{_angle_line(b)}")
+        extra.append(f"由谁说：{_angle_line(b)}")
         lines.append("  " + "｜".join(extra))
     lines += [
         "",
-        "**可接触范围（写到接触时用）**",
-        "- 这是描写里允许主体接触的物体范围，不是动作清单，也不是要求这一条必须接触。",
+        "**能碰到的东西（写到接触时才用）**",
+        "- 只列这一档能碰到的东西；不是必须写接触，也不是动作清单。",
     ]
     lines += [f"- {line}" for line in _touch_lines(p, b0)]
     lines += ["- 列表是示例，不是白名单；同类物体可以写，但不要跨到更高一档。"]
     lines += [
         "",
-        "**术语**",
-    ]
-    lines += [f"- {g}" for g in b0["glossary"]]
-    lines += [
-        "",
         "**写作**",
     ]
+    lines += [f"- {g}" for g in b0["glossary"]]
     lines += [f"- {c}" for c in b0["rules"]]
     lines += ["", "**落盘**"]
     lines += [f"- {c}" for c in b0["contract"]]
@@ -1051,23 +1127,22 @@ def render_cell_text(p, cell_briefs, index=1, total=1):
         lines.append(f"  {size_anchor_line(b0['band_anchor'])}")
     for n, b in enumerate(cell_briefs):
         mark = CIRCLED[n] if n < len(CIRCLED) else f"({n + 1})"
-        lines.append(f"  {mark} {p.craft['part_label']}：{b['part_display']} ｜ "
-                     f"动作类型：{b['action_mode']}")
-        lines.append(f"    {p.craft['reach_label']}：{_reach_line(b)}")
+        lines.append(f"  {mark} 着重部位：{b['part_display']}（必须写到）")
+        lines.append(f"    这一下：{action_hint(b['action_mode'])}")
+        lines.append(f"    写法：{_reach_line(b)}")
         extra = []
         if b["posture"]:
             posture = f"姿势：{b['posture']}"
             if b["posture_limit"]:
                 posture += f"（{b['posture_limit']}）"
             extra.append(posture)
-        extra.append(f"视角：{_angle_line(b)}")
+        extra.append(f"由谁说：{_angle_line(b)}")
         lines.append("    " + "｜".join(extra))
-    lines.append("  可接触范围（写到接触时用；不是动作清单，也不是必须接触）：")
+    lines.append("  能碰到的东西（写到接触时才用；不是动作清单，也不是必须接触）：")
     lines += [f"  - {line}" for line in _touch_lines(p, b0, limit=10)]
     lines.append("  - 列表是示例，不是白名单；不要写到更高一档。")
-    lines.append("  术语：")
-    lines += [f"  - {g}" for g in b0["glossary"]]
     lines.append("  写作：")
+    lines += [f"  - {g}" for g in b0["glossary"]]
     lines += [f"  - {r}" for r in b0["rules"]]
     lines.append("  落盘：")
     lines += [f"  - {c}" for c in b0["contract"]]
@@ -1238,6 +1313,38 @@ def clause_of(p, text, pos):
     return text
 
 
+def short_clauses(p, text):
+    """按标点切开的短句；只有 profile 显式配了 short_clause 才统计。"""
+    if p.short_len is None:
+        return []
+    out = []
+    for m in p.rx_clause.finditer(text):
+        c = m.group().strip()
+        if c and len(c) <= p.short_len:
+            out.append(c)
+    return out
+
+
+#: 喻词。整句级比喻看的是这一句有没有靠比喻立起来，不是名词上挂了一个「像」。
+SIMILE_RE = re.compile(r"像|好像|仿佛|似的")
+#: 直接引语。全库只有一成多的条目带引号，写成对话记录就偏了。
+QUOTE_RE = re.compile(r"[“「]")
+
+
+def long_similes(text, min_len=18):
+    """被句号切开的句子里，靠喻词立起来、且不短于 min_len 字的那几句。
+
+    挂在名词身上的短定语（「像被踩过的纸盒」）不算：那种插入不改变句子的组织，
+    整条读下来仍是动作依次报一遍。语料里八成六的条目至少有一句这样的比喻句。
+    """
+    out = []
+    for s in re.split(r"[。！？]", text):
+        s = s.strip()
+        if len(s) >= min_len and SIMILE_RE.search(s):
+            out.append(s)
+    return out
+
+
 def spans_of(text, vocab):
     """所有命中，去掉被更长词包含的短命中（江堤里的「江」、大桥里的「桥」）。"""
     raw = [(m.start(), m.end(), w) for w in vocab for m in re.finditer(re.escape(w), text)]
@@ -1346,13 +1453,27 @@ def structural_issues(p, rows, first_line=2):
         if "{" in residue or "}" in residue:
             issues.append((n, f"含未知占位符（只认 {'、'.join(KNOWN_PLACEHOLDERS)}）"))
         if not (p.text_lo <= len(text) <= p.text_hi):
-            issues.append((n, f"字数 {len(text)} 不在 {p.text_lo}~{p.text_hi}"
-                              f"（题面 {p.text_min}~{p.text_max}，容差 ±{p.text_slack:.0%}）"
+            # 只报题面那一个目标区间，并把差距写成动作；容差只决定判不判，不进反馈。
+            if len(text) < p.text_min:
+                fix = (f"至少再补 {p.text_min - len(text)} 字"
+                       f"（补到上限要 {p.text_max - len(text)} 字）；"
+                       "把已写到的处境补具体：碰到了什么、变成什么样")
+            else:
+                fix = (f"至少删 {len(text) - p.text_max} 字"
+                       f"（删到下限要 {len(text) - p.text_min} 字）；"
+                       "删掉重复的意思，留下最具体的那处变化")
+            issues.append((n, f"正文 {len(text)} 字，目标 {p.text_min}~{p.text_max} 字；{fix}"
                               + (f"；不含标记，标记另占 {len(raw) - len(text)} 字"
                                  if len(raw) != len(text) else "")))
-        sentences = len(re.findall(r"[。！？]", text))
-        if not (p.sentence_min <= sentences <= p.sentence_max):
-            issues.append((n, f"{sentences} 句，要 {p.sentence_min}~{p.sentence_max} 句"))
+        if p.sentence_min is not None:
+            sentences = len(re.findall(r"[。！？]", text))
+            if not (p.sentence_min <= sentences <= p.sentence_max):
+                issues.append((n, f"{sentences} 句，要 {p.sentence_min}~{p.sentence_max} 句"))
+        if p.short_limit is not None:
+            short = short_clauses(p, text)
+            if len(short) > p.short_limit:
+                issues.append((n, f"{p.short_len} 字以内的碎句 {len(short)} 句"
+                                  f"（{'、'.join(short)}），最多 {p.short_limit} 句"))
         summary = (r.get("summary") or "").strip()
         if summary and not (SUMMARY_MIN <= len(summary) <= p.summary_max):
             issues.append((n, f"summary {len(summary)} 字，要 {SUMMARY_MIN}~{p.summary_max} 字"))
@@ -1382,26 +1503,30 @@ def draft_row(p, band, i, d, text, summary=""):
 
 
 def validate_draft(p, band, i, d, text, summary, seen):
-    """单条草稿的全部判据。返回（错误列表，提醒列表，画像记录）。"""
+    """单条草稿的全部判据。返回（错误列表，提醒列表，画像记录）。
+
+    `landforms` 只用来管出题：卡片按档位给出这一下有资格碰的东西，写手照它选。
+    成品润色过一遍之后，对象常常换了说法、换了词——「办公楼」「站前广场」未必在表里，
+    在表里的也未必还带接触动词。所以越档与「无可判档接触」只作提示，不拦落盘。
+    """
     text = (text or "").strip()
     row = draft_row(p, band, i, d, text, summary)
     errors = [why for _n, why in structural_issues(p, [row])]
     rec = analyse(p, [row])[0]
-    if rec["over"]:
-        errors.append("越档：" + "、".join(f"{w} 至少要 {'/'.join(p.words[w])}"
-                                          for w in rec["over"]))
     if rec["banned"]:
         errors.append("禁用词：" + "、".join(rec["banned"]))
-    if rec["closing"]:
-        errors.append("收束句或位置词：" + "、".join(rec["closing"])
-                      + "（把判据挤到结尾，写出来必然是总结句）")
+    # 收束句/整句比喻只留在 check 里做统计，不拦生成，也不进重试反馈。
     warns = []
+    if rec["over"]:
+        warns.append("词表提示：" + "、".join(f"{w} 在 landforms 里只挂在 {'/'.join(p.words[w])}"
+                                            for w in rec["over"])
+                     + "——词表管的是出题，成品不必按它改")
     if rec["vague"]:
         warns.append("模糊词不能承担尺度：" + "、".join(rec["vague"]))
     if text in seen:
         errors.append("与已有条目重复")
     if not rec["contact"] and p.rx_contact.search(text) and not p.rx_observe.search(text):
-        warns.append("这一句没有可判档的地貌接触，尺度无从复核")
+        warns.append("这一句没有可判档的地貌接触：词表没认出来，不代表写错了")
     return errors, warns, rec
 
 
@@ -1476,15 +1601,15 @@ def append_rows(p, csv_path, new_rows, apply=False):
 # AI 接入
 # ---------------------------------------------------------------------------
 
-def ai_client():
-    """仓库里已配置的后端；没配返回 (None, "")，不影响其它子命令。"""
+def ai_client(profile_id=None):
+    """仓库里已配置的后端；指定 profile_id 可挑一份命名配置，没配返回 (None, "")。"""
     try:
         from core.ai import get_ai_client
     except Exception as exc:                                     # noqa: BLE001
         print(f"! 读不到 core.ai（{type(exc).__name__}: {exc}），AI 模式不可用。", file=sys.stderr)
         return None, ""
     try:
-        client, name = get_ai_client()
+        client, name = get_ai_client(provider=profile_id)
     except Exception as exc:                                     # noqa: BLE001
         print(f"! AI 客户端初始化失败（{type(exc).__name__}: {exc}）", file=sys.stderr)
         return None, ""
@@ -1500,47 +1625,44 @@ def complete(client, messages, temperature=0.8):
 
 
 def _card_lines(p, brief):
-    """一张卡的锚点与方向：强锚点在前，方向在后，顺序就是写的时候该看的顺序。"""
-    head = [f"- {p.craft['part_label']}：{brief['part_display']}"]
+    """一组题面：必须写到的部位在前，其余是直接说明，不再分「锚点/方向」。"""
+    head = [f"- 着重部位：{brief['part_display']}（必须写到）"]
     if brief["posture"]:
         posture = f"- 姿势：{brief['posture']}"
         if brief["posture_limit"]:
             posture += f"（{brief['posture_limit']}）"
         head.append(posture)
-    tail = [f"- 动作类型：{brief['action_mode']}。{action_hint(brief['action_mode'])}",
-            f"- {p.craft['reach_label']}：{_reach_line(brief)}"]
-    tail.append(f"- 视角：{_angle_line(brief, limit=5)}")
+    tail = [f"- 这一下：{action_hint(brief['action_mode'])}",
+            f"- 写法：{_reach_line(brief)}",
+            f"- 由谁说：{_angle_line(brief)}"]
     return head, tail
 
 
 def build_messages(p, briefs, avoid=(), rejects=()):
-    """把一组同格的卡翻成模型指令。
+    """把一组同格的题面翻成模型指令。
 
-    档位、术语、规则与输出格式放 system，卡放 user：`briefs` 只有一项时是单条题面，
-    多于一项时一次写一组，每条各跟一张卡。强锚点只有着重部位（含跟它一起给出的衣着）
-    和给出的姿势；动作只给类型，表现手法、视角与可接触范围都不替写手把句子写完。
+    档位、称呼写法、规则与输出格式放 system，逐条要求放 user。每条只说清四件事：
+    必须写到的部位、这一下用多少力、这一段写什么、由谁说；不规定句子怎么组织。
     """
     b0 = briefs[0]
     n = len(briefs)
     system_lines = [
-        f"你在为「{p.title}」题材写短句。这个题材里，主体是{p.subject}。",
+        f"你在为「{p.title}」题材写一条描述。这个题材里，主体是{p.subject}。",
         "",
         f"### {p.band_label}：{b0['band']}"
         + (f"（{b0['band_display']}）" if b0["band_display"] else ""),
         b0["band_can"],
     ]
     if b0["band_anchor"]:
-        system_lines.append(f"这一档的{size_anchor_line(b0['band_anchor'])}")
+        system_lines.append(size_anchor_line(b0["band_anchor"]))
     system_lines += [
         "",
-        "## 术语",
-        *(f"- {g}" for g in b0["glossary"]),
-        "",
         "## 规则",
+        *(f"- {g}" for g in b0["glossary"]),
         *(f"- {r}" for r in b0["rules"]),
         "",
         "## 输出",
-        (f"只输出一个 JSON 数组，只含 {n} 个对象（按卡的顺序，一条一个）：" if n > 1
+        (f"只输出一个 JSON 数组，只含 {n} 个对象（按上面的顺序，一条一个）：" if n > 1
          else "只输出一个 JSON 数组，只含 1 个对象："),
         f'[{{"text": "正文", "summary": "{SUMMARY_MIN}~{p.summary_max} 字短标签"}}]',
         "不要输出数组以外的解释，不要代码块。",
@@ -1550,33 +1672,34 @@ def build_messages(p, briefs, avoid=(), rejects=()):
     cards = [_card_lines(p, b) for b in briefs]
     if n == 1:
         head, tail = cards[0]
-        user_lines = ["## 强锚点（必须照做）", *head, "", "## 写作方向", *tail]
+        user_lines = ["## 这一条", *head, *tail]
     else:
-        user_lines = [f"## 每条一张卡（{n} 条，一条一卡，按顺序写，不要合并）"]
+        user_lines = [f"## {n} 条，一条一组，按顺序写，不要合并"]
         for k, (head, tail) in enumerate(cards, 1):
             if k > 1:
                 user_lines.append("")
             user_lines += [f"### 第 {k} 条", *head, *tail]
     user_lines += [
         "",
-        "## 可接触范围（写到接触时用）",
-        "- 这是描写里允许主体接触的物体范围，不是动作清单，也不是要求这一条必须接触。",
+        "## 能碰到的东西（写到接触时才用）",
+        "- 只列这一档能碰到的东西；不是必须写接触，也不是动作清单。",
     ]
     if all(b["action_mode"] == "静态" for b in briefs):
-        user_lines.append(("- 这条是静态：不要为了用上范围而硬加接触。" if n == 1
-                           else "- 这组都是静态：不要为了用上范围而硬加接触。"))
+        user_lines.append(("- 这一下不施力：不要为了用上上面的东西硬加接触。" if n == 1
+                           else "- 这几下都不施力：不要为了用上上面的东西硬加接触。"))
     user_lines += [f"- {line}" for line in _touch_lines(p, b0, limit=10)]
     if avoid:
-        user_lines.append("同组已有条目，不要重复它们的意思与开头：")
-        user_lines += [f"- {t}" for t in avoid[:8]]
+        user_lines.append("同格已写过的梗概（不要重复开头，也不要再碰列出来的东西）：")
+        user_lines += [f"- {t}" for t in _compact_avoid(p, avoid)]
     if rejects:
-        user_lines.append("上一轮不合格的原因，这次必须避开：")
-        user_lines += [f"- {r}" for r in rejects[:8]]
+        user_lines.append("上一轮没过的原因（这次只改这些）：")
+        user_lines += [f"- {r}" for r in list(dict.fromkeys(
+            str(x) for x in rejects if str(x).strip()))[:2]]
     if n == 1:
         user_lines.append("按上面的格式写 1 条。")
     else:
-        user_lines.append(f"上面 {n} 张卡各写 1 条，共 {n} 条；"
-                          "彼此的处境与观察者要能看出差别。")
+        user_lines.append(f"上面 {n} 条各写 1 条，共 {n} 条；"
+                          "彼此的处境与由谁说要能看出差别。")
 
     if b0["style_note"]:
         system += "\n\n## 风格附加要求\n" + b0["style_note"].strip()
@@ -1660,14 +1783,12 @@ def cmd_plan(args, p):
     if not briefs:
         print("没有要出的题：所有目标格都已写满（--force 可强行重出）。")
         return 0
-    mode_names = "、".join(p.craft["action_modes"][lv] for lv in range(1, 5))
-    intro = (f"每条一张卡：着重部位（可带衣着/姿势）＋ 动作类型（{mode_names}）"
-             "＋ 表现手法＋视角。只有着重部位和给出的姿势/衣着是强锚点；"
-             "动作类型由破坏性定，管用多少力、力落在多大范围、留下什么，具体动作自己挑；"
-             "表现手法定怎么写，不定写到哪。"
-             "档位只给缩比锚（这一档多大），"
-             "可接触范围只限定"
-             "描写里允许主体碰到的东西，不是必须碰到。落盘时坐标由工具填，不用管。")
+    intro = ("每条给四项：着重部位（可带衣着/姿势）、这一下用多少力与留下什么、"
+             "这一段写什么、由谁说。着重部位和给出的姿势/衣着必须写到；"
+             "力与范围已经写在「这一下」里，具体动作自己挑；"
+             "「写法」只说这一段写什么，不管句子怎么组织。"
+             "档位那一行只说这一档大约多大；能碰到的东西只限尺度，不是必须写接触。"
+             "坐标由工具填，不用管。")
     md = [f"# {p.title} 题面（{len(briefs)} 条 · profile={p.name} · seed={seed}）", "",
           intro, ""]
     md += [render_cell_md(p, g, n, len(groups)) for n, (_key, g) in enumerate(groups, 1)]
@@ -1713,6 +1834,8 @@ def cmd_check(args, p):
     vague_hit = [r for r in recs if r["vague"] and not r["over"]]
     banned_hit = [r for r in recs if r["banned"]]
     closing_hit = [r for r in recs if r["closing"]]
+    simile_hit = [r for r in recs if long_similes(r["text"])]
+    quote_hit = [r for r in recs if QUOTE_RE.search(r["text"])]
     extra = Counter(r["band"] for r in recs if r["band"] not in p.rank)
 
     by_cell = defaultdict(list)
@@ -1755,13 +1878,15 @@ def cmd_check(args, p):
         "模糊词承担尺度": len(vague_hit),
         "禁用词": len(banned_hit),
         "收束句或位置词": len(closing_hit),
+        "整句级比喻": len(simile_hit),
+        "带直接引语": len(quote_hit),
         "同格重复": len(dups),
         "视角单一": len(flat_angle),
         "不足目标的格": len(missing),
         "挖掉的格": dead,
         "非档位条目": dict(extra),
     }
-    failed = bool(issues or over or banned_hit)
+    failed = bool(issues or banned_hit)
 
     if args.json:
         print(json.dumps({
@@ -1790,10 +1915,16 @@ def cmd_check(args, p):
           + ("；非档位条目 " + "、".join(f"{k} {v}" for k, v in sorted(extra.items()))
              if extra else ""))
     print(f"读入 {len(rows)} 条，结构：{len(issues)} 处问题")
-    print(f"档位：可判且无越档/模糊词 {clean}，无可判对象 {no_obj}，越档 {len(over)}，"
-          f"模糊词代替尺度 {len(vague_hit)}，禁用词 {len(banned_hit)}，"
-          f"收束句/位置词 {len(closing_hit)}")
+    print(f"档位：接触对象全部对得上 {clean}，无可判对象 {no_obj}，"
+          f"词表越档 {len(over)}，模糊词代替尺度 {len(vague_hit)}"
+          "（这三项按 landforms 判，只说明对不上词表，不作判错）")
+    print(f"判错：禁用词 {len(banned_hit)}；收束句/位置词 {len(closing_hit)} 仅统计，不拦条")
     print(f"句类：接触 {kinds['接触']}、观测 {kinds['观测']}、其他 {kinds['其他']}")
+    n_rec = len(recs)
+    pct = (lambda n, d: f"{n / d:.0%}" if d else "0%")
+    print(f"文学整理：整句级比喻 {len(simile_hit)}（{pct(len(simile_hit), n_rec)}，"
+          f"语料基线 86%），带直接引语 {len(quote_hit)}（{pct(len(quote_hit), n_rec)}，"
+          "一批不宜过三分之一）")
     print(f"重复：同格重复 {len(dups)} 处，视角单一 {len(flat_angle)} 格")
     rank_entries = sum(1 for r in recs if r["band"] in p.rank)
     total_target = len(p.bands) * len(VALID_CELLS) * args.count
@@ -1813,7 +1944,7 @@ def cmd_check(args, p):
             print("  " + fmt(it))
 
     section("结构问题", issues, lambda it: f"行{it[0]} {it[1]}")
-    section("越档", over, lambda r: f"行{r['line']} [{r['band']}] "
+    section("词表越档（只作参考）", over, lambda r: f"行{r['line']} [{r['band']}] "
             + "、".join(f"{w}→{'/'.join(p.words[w])}" for w in r["over"])
             + (f"\n      {r['text']}" if detail else ""))
     section("模糊词代替尺度", vague_hit, lambda r: f"行{r['line']} [{r['band']}] "
@@ -1854,7 +1985,7 @@ def cmd_check(args, p):
                         print(f"    卡{k + 1} {card['part_display']}·{card['action_mode']}"
                               f" → {card['reach_line']}{extra}")
                 for r in group:
-                    flag = "  ← 越档" if r["over"] else ""
+                    flag = "  ← 词表里挂着别的档" if r["over"] else ""
                     print(f"  行{r['line']:>3} {describe_rec(p, r)}{flag}")
                     print(f"        {r['text']}")
         if missing:
@@ -1865,6 +1996,31 @@ def cmd_check(args, p):
                 print(f"  …另有 {len(missing) - len(show)} 格；--all 列出全部")
 
     return 1 if failed else 0
+
+
+def _print_thickness(p, counts):
+    """内圈 4 格 vs 外围 10 格的厚度对照，`(4,4)` 不参与比较。
+
+    口径：内圈每格条目数要多于外围每格——内圈被出题命中的概率更高（见
+    quip_profiles/README.md「格的厚度：内圈厚于外围」）。撑不住时直接给出补哪几格、缺多少，
+    省得再拿眼睛去比两张表。
+    """
+    def q(cell):
+        return sum(counts.get((b,) + cell, 0) for b in p.bands)
+
+    inner = {c: q(c) for c in INNER_CELLS}
+    outer = {c: q(c) for c in VALID_CELLS if c not in INNER_CELLS and c != THICK_EXEMPT}
+    if not outer:
+        return
+    lo = min(inner.values())
+    top_cell, top_n = max(outer.items(), key=lambda kv: kv[1])
+    print("格厚度：内圈 " + "、".join(f"{i}-{d}:{n}" for (i, d), n in sorted(inner.items()))
+          + f"（最小 {lo}）；外围（(4,4) 除外）最大 {top_cell[0]}-{top_cell[1]}:{top_n}")
+    if lo > top_n:
+        return
+    need = [f"{i}-{d}(缺{top_n + 1 - n})" for (i, d), n in sorted(inner.items()) if n <= top_n]
+    print(f"  ← 违反「内圈厚于外围」：补 {'、'.join(need)}；"
+          f"或把外圈 {top_cell[0]}-{top_cell[1]} 的 {top_n} 条收掉一些")
 
 
 def cmd_status(args, p):
@@ -1890,6 +2046,7 @@ def cmd_status(args, p):
     print(f"\n满格 {done}/{cells_total}；条目 {entries}/{total_target}；超填 {overfull} 格"
           + (f"；另有非档位条目 {other}" if other else "")
           + (f"；挖掉的格（·）里还留着 {dead} 条" if dead else ""))
+    _print_thickness(p, counts)
     gaps = [(b, i, d, args.count - counts.get((b, i, d), 0))
             for b, i, d in p.iter_cells() if counts.get((b, i, d), 0) < args.count]
     if gaps:
@@ -1901,14 +2058,23 @@ def cmd_status(args, p):
 
 def cmd_doctor(args, p):
     print(f"profile={p.name}（{p.source}）")
+    clash = {k: v for k, v in profile_identities().items() if len(v) > 1}
+    if clash:
+        print("  ! profile 身份重名：" + "、".join(
+            f"{k} ← {'/'.join(v)}" for k, v in sorted(clash.items()))
+            + "；这些文件会共用默认 CSV 与回执名")
     print(f"题材「{p.title}」主体「{p.subject}」；{p.band_label} {len(p.bands)} 档：{'、'.join(p.bands)}")
     print(f"地貌词 {len(p.words)}；模糊词 {len(p.vague)}；禁用词 {len(p.banned)}；"
           f"接触方式 {len(p.touch)} 条")
+    print("  地貌词只管出题：卡片按档位给出这一下有资格碰的东西；润色过的成品换了说法，"
+          "不按它判")
     covered = sum(1 for i, d in VALID_CELLS if (i, d) in p.grid)
     print(f"格释义 {covered}/{len(VALID_CELLS)} 格（每级 14 格，(1,4)/(4,1) 不写）；"
           f"视角池 {len(p.angles)} 个")
     print(f"篇幅：题面 {p.text_min}~{p.text_max} 字，收卷放宽到 {p.text_lo}~{p.text_hi}"
-          f"（容差 ±{p.text_slack:.0%}）")
+          f"（容差 ±{p.text_slack:.0%}）"
+          + (f"；{p.short_len} 字以内的碎句最多 {p.short_limit} 句"
+             if p.short_limit is not None else "；不规定句数与碎句"))
     sizes = "/".join(str(len(p.craft["parts"][lv])) for lv in range(1, 5))
     print(f"  场景卡·{p.craft['part_label']:<6} 每级 {sizes} 词")
     modes = "、".join(f"d{lv} {mode}" for lv, mode in sorted(p.craft["action_modes"].items()))
@@ -2228,7 +2394,10 @@ def cmd_prompt(args, p):
     for r in read_rows(args.csv):
         cell = cell_of_row(r)
         if cell:
-            avoid.setdefault(cell, []).append((r.get("text") or "").strip())
+            avoid.setdefault(cell, []).append({
+                "text": (r.get("text") or "").strip(),
+                "summary": (r.get("summary") or "").strip(),
+            })
     payload = []
     for batch in assign_parts(p, batch_of(briefs, args.batch), args.part):
         b0 = batch[0]
@@ -2282,7 +2451,7 @@ def _review(p, client, brief, cand, avoid, seen, temperature):
             print("  · 跳过")
             return None, False
         if choice == "r":
-            rejects = list(errors) or ["换一个写法"]
+            rejects = list(dict.fromkeys(errors))[:2] or ["换一个写法"]
             print("  生成中…（重写 1 条）")
             try:
                 cands = generate(p, client, [brief], avoid=avoid, rejects=rejects,
@@ -2314,7 +2483,7 @@ def _review(p, client, brief, cand, avoid, seen, temperature):
 
 def cmd_draft(args, p):
     """AI 写 + 人审：候选逐条过，接受/编辑/重写/跳过。"""
-    client, name = ai_client()
+    client, name = ai_client(getattr(args, "ai_profile", None))
     if not client:
         print("没有可用的 AI 后端。用 `prompt` 交出提示词，或先用 `write` 人写。")
         return 2
@@ -2329,7 +2498,10 @@ def cmd_draft(args, p):
     for r in read_rows(args.csv):
         cell = cell_of_row(r)
         if cell:
-            by_cell[cell].append((r.get("text") or "").strip())
+            by_cell[cell].append({
+                "text": (r.get("text") or "").strip(),
+                "summary": (r.get("summary") or "").strip(),
+            })
     seen = {(r.get("text") or "").strip() for r in read_rows(args.csv)}
     batches = assign_parts(p, batch_of(briefs, args.batch), args.part)
     print(f"后端 {name or '默认'}；{len(briefs)} 条待写（{len(batches)} 次调用）；"
@@ -2343,9 +2515,11 @@ def cmd_draft(args, p):
         if n > 1:
             print()
         print(render_cell_text(p, batch, n, len(batches)))
-        avoid = by_cell.get(cell, []) + [r["text"] for r in accepted
-                                         if (r["size_category"], int(r["intrusion"]),
-                                             int(r["destruction"])) == cell]
+        avoid = list(by_cell.get(cell, [])) + [
+            {"text": r["text"], "summary": r["summary"]}
+            for r in accepted
+            if (r["size_category"], int(r["intrusion"]), int(r["destruction"])) == cell
+        ]
         print(f"  生成中…（{p.title} / {cell[0]}，{len(batch)} 条）")
         try:
             cands = generate(p, client, batch, avoid=avoid,
@@ -2364,7 +2538,7 @@ def cmd_draft(args, p):
             if row:
                 accepted.append(row)
                 seen.add(row["text"])
-                avoid.append(row["text"])
+                avoid.append({"text": row["text"], "summary": row["summary"]})
             if quit_early:
                 break
         if quit_early:
@@ -2401,7 +2575,7 @@ def cmd_fill(args, p):
         _out(*a, **({**k, "file": sys.stderr} if args.json else k))
     # core.ai 初始化时会把失败原因直接打到 stdout，JSON 模式下先截住
     with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
-        client, name = ai_client()
+        client, name = ai_client(getattr(args, "ai_profile", None))
     if not client:
         if args.json:
             _out(json.dumps({"profile": p.name, "error": "no_ai_backend",
@@ -2421,7 +2595,10 @@ def cmd_fill(args, p):
     for r in read_rows(args.csv):
         cell = cell_of_row(r)
         if cell:
-            by_cell[cell].append((r.get("text") or "").strip())
+            by_cell[cell].append({
+                "text": (r.get("text") or "").strip(),
+                "summary": (r.get("summary") or "").strip(),
+            })
     seen = {(r.get("text") or "").strip() for r in read_rows(args.csv)}
 
     accepted, failed = [], []
@@ -2438,6 +2615,8 @@ def cmd_fill(args, p):
         for attempt in range(args.retries + 1):
             if not pending:
                 break
+            # 只把本轮新暴露的问题回灌；上一轮已经改掉的错不再跟着模型。
+            attempt_rejects = []
             try:
                 cands = generate(p, client, pending, avoid=avoid, rejects=rejects,
                                  temperature=args.temperature)
@@ -2455,20 +2634,22 @@ def cmd_fill(args, p):
                 errors, warns, rec = validate_draft(p, cell[0], cell[1], cell[2],
                                                     cand["text"], cand["summary"], seen)
                 if errors:
-                    rejects += errors
+                    attempt_rejects += errors
                     missed.append(b)
                     continue
                 row = draft_row(p, cell[0], cell[1], cell[2], cand["text"].strip(),
                                 cand["summary"])
                 accepted.append(row)
                 seen.add(cand["text"].strip())
-                avoid.append(cand["text"].strip())
+                avoid.append({"text": cand["text"].strip(),
+                              "summary": cand["summary"].strip()})
                 say(f"  ✓ {len(accepted)}/{len(briefs)} {b['id']} {describe_rec(p, rec)}")
                 if log is not None:
                     log.append({"cell": f"{cell[0]}:{cell[1]}:{cell[2]}", "id": b["id"],
                                 "text": row["text"], "summary": row["summary"],
                                 "attempt": attempt, "warnings": warns})
             pending = missed
+            rejects = list(dict.fromkeys(attempt_rejects))[:2]
         for b in pending:
             failed.append({"id": b["id"], "cell": f"{cell[0]}:{cell[1]}:{cell[2]}",
                            "reasons": rejects[:6]})
@@ -2712,6 +2893,7 @@ def build_parser():
     _add_batch_arg(sp)
     _add_part_arg(sp)
     sp.add_argument("--temperature", type=float, default=0.8)
+    sp.add_argument("--ai-profile", help="AI 配置 id；不填用 settings.json 的 ai_provider")
     sp.add_argument("--apply", action="store_true", help="收下的直接落盘")
 
     sp = sub.add_parser("fill", help="agent 全自动：生成→校验→重试→入队", parents=[common])
@@ -2720,6 +2902,7 @@ def build_parser():
     _add_part_arg(sp)
     sp.add_argument("--temperature", type=float, default=0.8)
     sp.add_argument("--retries", type=int, default=2, help="单条失败后的重试次数")
+    sp.add_argument("--ai-profile", help="AI 配置 id；不填用 settings.json 的 ai_provider")
     sp.add_argument("--apply", action="store_true", help="真正落盘")
     sp.add_argument("--json", action="store_true", help="机器可读结果")
 

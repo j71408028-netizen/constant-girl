@@ -220,7 +220,8 @@ def resolve_ai_config(settings: dict, provider: Optional[str] = None) -> dict:
     }
 
 
-def get_ai_client(settings: Optional[dict] = None):
+def get_ai_client(settings: Optional[dict] = None, provider: Optional[str] = None):
+    """取 AI 客户端；provider 可指定 data/user/api_keys.json 里的某一项配置。"""
     if settings is None:
         import json
         import os
@@ -244,7 +245,7 @@ def get_ai_client(settings: Optional[dict] = None):
                     netproxy.set_override(saved.get("net_proxy"))
         except Exception:
             pass
-    cfg = resolve_ai_config(settings or {})
+    cfg = resolve_ai_config(settings or {}, provider)
     if not cfg["api_key"]:
         return None, None
     try:

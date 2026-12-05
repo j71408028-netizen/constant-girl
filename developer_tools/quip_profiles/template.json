@@ -380,11 +380,7 @@
   "text": {
     "min": 50,
     "max": 120,
-    "summary_max": 8,
-    "sentences": [
-      1,
-      4
-    ]
+    "summary_max": 8
   },
   "notes": {
     "bands": "档位的名字与区间由主程序定：core/logic/sizing.py 的 SIZE_CATEGORIES / SIZE_DISPLAY。运行期按身高 get_size_category() 只会落到这 5 个 key，多写的档位永远取不到，改名的档位等于整档没有语料；doctor 会比对。写哪几档则随题材——没写的档位只是没有语料，doctor 只作提示。",
