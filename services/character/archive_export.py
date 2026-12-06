@@ -22,7 +22,7 @@ import string
 from dataclasses import dataclass
 
 from core.address_model import parse_full as _parse_addr, cell_width_m as _addr_cell_width, \
-    format_addr_verbose as _format_addr_verbose
+    format_addr as _format_addr, format_region_ids as _format_region_ids
 from core.logic import ALL_PART_NAMES, format_size
 from core.models import CharacterSnapshot
 from core.resource_ref import Ref
@@ -179,9 +179,9 @@ def _build_guide_block(state: CharacterSnapshot) -> str:
     pos = (state.position or "").strip()
     addr = _parse_addr(pos) if pos else None
     if addr is not None:
-        loc_text = " - ".join(p for p in (addr.world,) + addr.regions if p)
+        loc_text = _format_region_ids((addr.world,) + addr.regions)
         cell = _addr_cell_width(pos)
-        loc_html = (f"<span class='guide-addr' title=\"{_esc(_format_addr_verbose(pos))}\">"
+        loc_html = (f"<span class='guide-addr' title=\"{_esc(_format_addr(pos))}\">"
                     f"{_esc(loc_text)}</span>")
     else:
         loc_html = (f"<span class='guide-addr'>"
@@ -294,7 +294,7 @@ def _landmark_popup_info(lm_dur: dict, lm_addr: dict = None) -> dict:
         name = ref.name if ref is not None else key
         if key in lm_addr:
             lines_by_name.setdefault(name, []).append(
-                f"位于 {lm_addr[key]}\n{_durability_text(lm_dur[key])}")
+                f"位于 {_format_addr(lm_addr[key])}\n{_durability_text(lm_dur[key])}")
         else:
             lines_by_name.setdefault(name, []).append(_durability_text(lm_dur[key]))
     return {name: "\n".join(lines) for name, lines in lines_by_name.items()}

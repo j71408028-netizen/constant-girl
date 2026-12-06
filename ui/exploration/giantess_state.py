@@ -9,7 +9,7 @@ from services.exploration.context import ExplorationContext
 from core.models import CharacterSnapshot
 from persistence.character_repo import CharacterRepo
 from core.logic import format_size
-from core.address_model import format_addr_verbose
+from core.address_model import format_addr
 from ui.ctk.theme import (
     STATE_BG, STATE_BORDER, STATE_BORDER_STRONG, STATE_HOVER,
     STATE_MENU_HOVER, STATE_TEXT, STATE_TEXT_SOFT, STATE_TEXT_MUTED,
@@ -286,7 +286,7 @@ class GiantessStatePanel(ctk.CTkFrame):
         # 注册地址系统：显示角色当前位置（若有）
         position = data.get("position") or ""
         if position:
-            self.position_label.configure(text=f"📍 位置  {format_addr_verbose(position)}")
+            self.position_label.configure(text=f"📍 位置  {format_addr(position)}")
             self.position_label.pack(anchor='w', pady=(2, 0))
         else:
             self.position_label.pack_forget()

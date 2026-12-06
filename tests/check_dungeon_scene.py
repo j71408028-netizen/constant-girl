@@ -338,7 +338,9 @@ from dungeon.window.persistence import DungeonPersistence  # noqa: E402
 check("地点：place 优先于地址",
       scene.place_label({"place": "黑塔脚下", "address": _CITY}) == "黑塔脚下")
 _compact = scene.place_label({"address": _CITY})
-check("地点：没写 place 时退回紧凑地址", "CN1" in _compact and _compact != _CITY,
+check("地点：没写 place 时退回紧凑地址",
+      ("中国腹地" in _compact or "CN1" in _compact)
+      and _compact != _CITY and "@" not in _compact,
       _compact)
 check("地点：两处都空返回空串", scene.place_label({}) == "")
 check("地点：坏地址照原样展示（校验器负责报错，展示不做静默吞掉）",

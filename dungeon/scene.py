@@ -11,7 +11,7 @@
 本模块是纯逻辑，只依赖 ``core`` 与同层 ``dungeon.schema``，不碰 UI / services。
 """
 
-from core.address_model import format_addr_compact, parse_full
+from core.address_model import format_addr, parse_full
 from core.models import Landmark, is_valid_landmark_size
 
 from . import schema
@@ -79,7 +79,7 @@ def exit_address(chapter) -> str:
 
 
 def place_label(chapter) -> str:
-    """章节的展示地点：``place`` 优先，其次退回紧凑地址描述；都没有返回空串。
+    """章节的展示地点：``place`` 优先，其次退回可读地址描述；都没有返回空串。
 
     窗口与提示词读同一个值，所以"作者起的名字"总压过"地址原文"——写了
     ``place`` 的章节不会把带精度提示的地址串漏到界面上。
@@ -88,7 +88,7 @@ def place_label(chapter) -> str:
     if place:
         return place
     address = chapter_address(chapter)
-    return format_addr_compact(address) if address else ""
+    return format_addr(address) if address else ""
 
 
 def landing_position(text) -> str:

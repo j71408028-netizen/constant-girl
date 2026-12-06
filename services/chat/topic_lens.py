@@ -31,7 +31,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, List, Optional, Tuple
 
-from core.address_model import format_addr_compact
+from core.address_model import format_addr
 from core.behavior_runtime import (CONTRACT_STRATEGY, LAYER_MODULE,
                                    behavior_hook)
 from core.logic import format_size
@@ -186,7 +186,7 @@ def _position_text(ctx: LensContext) -> str:
     position = (ctx.state.position or "").strip()
     if not position:
         return ""
-    return f"- 你此刻在：{format_addr_compact(position)}"
+    return f"- 你此刻在：{format_addr(position)}"
 
 
 def _news_text(ctx: LensContext) -> str:

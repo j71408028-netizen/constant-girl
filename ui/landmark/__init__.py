@@ -18,7 +18,7 @@ from ui.ctk.dialogs import BaseDialog
 from ui.ctk.managers import CardManager
 from ui.ctk.widgets import CTkScrollableDropdownFrame
 from ui.ctk.address_dlg import AddressTextDialog
-from core.address_model import format_addr_verbose
+from core.address_model import format_addr
 from ui.ctk.theme import (
     LM_TEXT_SOFT, LM_TEXT_MUTED, LM_LINK,
     MGR_BORDER, MGR_BORDER_STRONG, MGR_ERR, MGR_ERR_HOVER, MGR_HOVER,
@@ -118,7 +118,7 @@ class LandmarkCardManager(CardManager):
             if dlg.result:
                 ui.ctk.dialogs.showinfo(
                     "已保存",
-                    f"已保存风格注册地址：{format_addr_verbose(dlg.result)}。")
+                    f"已保存风格注册地址：{format_addr(dlg.result)}。")
             else:
                 ui.ctk.dialogs.showinfo(
                     "已保存", "已清除风格注册地址（该风格地标不参与地址规则）。")

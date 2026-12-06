@@ -4,7 +4,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 import ui.ctk.dialogs
-from core.address_model import format_addr_compact, validate_address_text
+from core.address_model import format_addr, validate_address_text
 from dungeon.actions import VISUAL_FILTERS
 from dungeon.audio import buses
 from dungeon.audio.chapters import (
@@ -727,7 +727,7 @@ class ChapterEditDialog(BaseDialog):
             label.configure(text=f"⚠ 无法解析：{problem}（运行时会当作没有地址）",
                             text_color=CHAPTER_ERR)
         else:
-            label.configure(text=f"✅ {format_addr_compact(text)}",
+            label.configure(text=f"✅ {format_addr(text)}",
                             text_color=CHAPTER_ACCENT)
 
     def _refresh_exit_hint(self, *_a):
@@ -744,7 +744,7 @@ class ChapterEditDialog(BaseDialog):
             label.configure(text=f"⚠ 无法解析：{problem}（运行时会保持位置不变）",
                             text_color=CHAPTER_ERR)
         else:
-            label.configure(text=f"✅ 结局后写回主世界位置：{format_addr_compact(text)}",
+            label.configure(text=f"✅ 结局后写回主世界位置：{format_addr(text)}",
                             text_color=CHAPTER_ACCENT)
 
     def _place_status(self) -> str:

@@ -31,7 +31,7 @@ def check(name, ok, extra=""):
 from core.address_model import (  # noqa: E402
     REL_CONTAINS, REL_DIVERGENT, REL_INSIDE, REL_INVALID, REL_SAME,
     REL_WORLD_MISMATCH, canonical_key, compose_address_ex, covers,
-    distance_interval_m, distance_m, distance_uncertain, format_addr_compact,
+    distance_interval_m, distance_m, distance_uncertain, format_addr,
     parse_address, parse_address_ex, parse_full, relate,
     resolve_full_address, resolve_full_address_ex,
 )
@@ -180,19 +180,39 @@ check("relate 跨维度 world_mismatch 且不可达",
 check("relate 坏地址 invalid",
       relate("坏地址", "RW").kind == REL_INVALID)
 
-# ---------------- 6. 紧凑地址描述 ----------------
-_compact = format_addr_compact("1e4_1e3_1e2@RW-CN1")
-check("紧凑描述含级别标签与定位精度",
-      "维度 RW" in _compact and "一级地域 CN1" in _compact
-      and "二级地域" not in _compact and "定位精度" in _compact)
-_compact_full = format_addr_compact("1e4_1e3_1e2@RW-CN1-East-3")
-check("三级地址紧凑描述逐级列出",
-      all(s in _compact_full for s in ("维度 RW", "一级地域 CN1",
-                                       "二级地域 East", "三级地域 3")))
-_pure_world = format_addr_compact("RW")
-check("纯维度紧凑描述无精度段",
-      "维度 RW" in _pure_world and "定位精度" not in _pure_world)
-check("坏地址紧凑描述回退原文", format_addr_compact("坏地址") == "坏地址")
+# ---------------- 6. 地址可读描述 ----------------
+from core.address_model import format_region_ids  # noqa: E402
+
+_no_desc = {}   # 注入空描述表，令断言与本机注册表缓存解耦
+_addr_text = format_addr("1e4_1e3_1e2@RW-CN1", _no_desc)
+check("可读地址无构造标签、保留定位精度",
+      "一级地域" not in _addr_text and "维度" not in _addr_text
+      and "RW" in _addr_text and "CN1" in _addr_text and "定位精度" in _addr_text
+      and " · " in _addr_text)
+_addr_full = format_addr("1e4_1e3_1e2@RW-CN1-East-3", _no_desc)
+check("三级地址逐级列出、无级别标签",
+      all(s in _addr_full for s in ("RW", "CN1", "East", "3"))
+      and "一级地域" not in _addr_full and "二级地域" not in _addr_full)
+
+_desc = {("RW",): "一般现实世界", ("RW", "CN1"): "中国腹地"}
+_addr_desc = format_addr("1e4_1e3_1e2@RW-CN1", _desc)
+check("有描述时用描述替代地域 id、无构造标签",
+      "一般现实世界" in _addr_desc and "中国腹地" in _addr_desc
+      and "CN1" not in _addr_desc and "地域规模" not in _addr_desc)
+
+_pure_world = format_addr("RW", _no_desc)
+check("纯维度地址无精度段",
+      "RW" in _pure_world and "定位精度" not in _pure_world)
+check("坏地址回退原文", format_addr("坏地址") == "坏地址")
+check("可读地址不带私有名",
+      "私有名" not in format_addr("1e3_5e2_1e2@pd!RW-CN1", _desc))
+
+_ids_desc = {("RW",): "一般现实世界", ("RW", "CN1"): "中国腹地"}
+_path_desc = format_region_ids(("RW", "CN1", "Shanghai"), _ids_desc)
+check("地域 id 路径逐级用描述、无描述回退 id",
+      _path_desc == "一般现实世界 · 中国腹地 · Shanghai", _path_desc)
+check("地域 id 路径无描述时保留 id",
+      format_region_ids(("RW", "CN1"), _no_desc) == "RW · CN1")
 
 # ---------------- 结论 ----------------
 _log.flush()

@@ -25,7 +25,7 @@
 
 from typing import Optional
 
-from core.address_model import format_addr_verbose, parse_full, relate
+from core.address_model import format_addr, parse_full, relate
 from core.logic import format_size
 
 #: 方案配置里的准入字段（编辑器、持久化迁移与校验器共用同一份键名）
@@ -92,8 +92,8 @@ def check_entry_requirements(config, *, position: str = "",
         if parse_full(position) is not None:
             rel = relate(position, address)
             if rel.kind == "world_mismatch":
-                return (f"该副本的入口位于「{format_addr_verbose(address)}」，"
-                        f"但角色当前地址「{format_addr_verbose(position)}」"
+                return (f"该副本的入口位于「{format_addr(address)}」，"
+                        f"但角色当前地址「{format_addr(position)}」"
                         f"与入口地址不在同一维度，无法进入。")
             nearest, farthest = rel.interval
             if farthest > max_distance:
@@ -102,7 +102,7 @@ def check_entry_requirements(config, *, position: str = "",
                 else:
                     distance_text = (f"角色当前距离在 {format_size(nearest)} 到 "
                                      f"{format_size(farthest)} 之间（位置精度不足）")
-                return (f"该副本的入口位于「{format_addr_verbose(address)}」，"
+                return (f"该副本的入口位于「{format_addr(address)}」，"
                         f"要求距离不超过 {format_size(max_distance)}；"
                         f"{distance_text}，无法进入。")
 

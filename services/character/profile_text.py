@@ -18,6 +18,7 @@ spatial.py 的装配入口），供档案导出与聊天等消费方共用。
 import datetime
 from typing import Optional
 
+from core.address_model import format_region_ids
 from core.behavior_runtime import behavior_hook
 
 from services.character.rhythm import RhythmService
@@ -138,7 +139,7 @@ def describe_spatial(profile: SpatialProfile, position: str = "") -> str:
     if learned is not None and learned.has_data():
         tops = learned.top_regions(2)
         if tops:
-            names = "、".join("·".join(k) for k, _ in tops)
+            names = "、".join(format_region_ids(k) for k, _ in tops)
             lead = ("初步看来" if learned.total_weight() < _MATURE_SAMPLES
                     else "")
             label = f"常活动地带（{lead}）" if lead else "常活动地带"

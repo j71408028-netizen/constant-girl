@@ -26,7 +26,7 @@ from ui.ctk.theme import (
 from ui.ctk import fonts as ui_fonts
 from core.models import CharacterSnapshot
 from services.exploration.context import ExplorationContext
-from core.address_model import world_of, distance_interval_m, format_addr_verbose
+from core.address_model import world_of, distance_interval_m, format_addr
 
 
 class ExplorationPanel(ctk.CTkFrame):
@@ -797,7 +797,7 @@ class _StuckRelocateDialog(BaseDialog):
         """构造地址下拉项：地标名 + 位置 + 所需行动点数。"""
         addr = it["address"]
         name = it.get("name", "")
-        verbose = format_addr_verbose(addr)
+        verbose = format_addr(addr)
         base = f"{name}　{verbose}"
         if self.state.position:
             interval = distance_interval_m(self.state.position, addr)

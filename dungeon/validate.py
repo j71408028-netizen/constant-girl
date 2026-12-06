@@ -25,7 +25,7 @@ from dungeon import cast as cast_mod
 from dungeon.admission import (FIELD_ADDRESS, FIELD_HEIGHT_MAX,
                                FIELD_HEIGHT_MIN, FIELD_MAX_DISTANCE,
                                coerce_distance, coerce_height)
-from core.address_model import (REL_DIVERGENT, REL_WORLD_MISMATCH, format_addr_verbose,
+from core.address_model import (REL_DIVERGENT, REL_WORLD_MISMATCH, format_addr,
                                 relate, validate_address_text)
 from dungeon.actions import (VISUAL_FILTER_KEYS, WINDOW_FX_KEYS,
                              trigger_action_type)
@@ -446,7 +446,7 @@ def _validate_admission(config: dict, add) -> None:
                         f"进入地址无法解析：{error}（进入时按未配置地址处理）")
                 else:
                     add("info", FIELD_ADDRESS,
-                        f"进入地址：{format_addr_verbose(address)}")
+                        f"进入地址：{format_addr(address)}")
 
     raw_distance = config.get(FIELD_MAX_DISTANCE)
     max_distance = coerce_distance(raw_distance)

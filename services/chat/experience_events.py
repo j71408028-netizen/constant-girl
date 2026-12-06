@@ -14,6 +14,7 @@
 
 import hashlib
 
+from core.address_model import format_addr
 from core.models import CharacterSnapshot, ChatState
 
 # 演化表只回看最近这么多条记录（更早的变化视为已被消化）
@@ -48,7 +49,7 @@ def collect_experience_events(state: CharacterSnapshot,
         if event_id not in consumed:
             events.append({
                 "id": event_id, "type": "position",
-                "summary": f"你目前在：{state.position}",
+                "summary": f"你目前在：{format_addr(state.position)}",
             })
     records = (state.evolution or [])[-EVOLUTION_LOOKBACK:]
     for record in records:

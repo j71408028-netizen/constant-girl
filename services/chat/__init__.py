@@ -63,7 +63,7 @@ import uuid
 from contextlib import contextmanager
 from typing import Optional
 
-from core.address_model import format_addr_compact
+from core.address_model import format_addr
 from core.ai import get_ai_client, describe_ai_error
 from core.behavior_runtime import (CONTRACT_DATA, CONTRACT_STRATEGY,
                                    LAYER_INFRA, LAYER_MODULE, behavior_const,
@@ -1517,7 +1517,7 @@ class ChatService:
                         f"最近关于你的新闻：{state.last_news[:120]}")
                 if state.position:
                     context_lines.append(
-                        f"你目前在：{format_addr_compact(state.position)}")
+                        f"你目前在：{format_addr(state.position)}")
                 live_ctx = build_live_context(state)
                 if live_ctx:
                     context_lines.append(live_ctx)

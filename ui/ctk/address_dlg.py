@@ -23,7 +23,7 @@ from ui.ctk.theme import (
     ADDR_CLEAR_BORDER, ADDR_TEXT, ADDR_TEXT_SOFT, ADDR_TEXT_MUTED,
     ADDR_OK, ADDR_OK_HOVER, ADDR_ERR,
 )
-from core.address_model import validate_address_text, format_addr_verbose
+from core.address_model import validate_address_text, format_addr
 
 LEVEL_LABELS = ("维度", "一级地域", "二级地域", "三级地域")
 CLEAR_OPT = "（不选此级，止于上一级）"
@@ -142,7 +142,7 @@ class AddressTextDialog(BaseDialog):
         prev = self._initial
         prev_text = f"原先注册地址：{prev}" if prev else "原先注册地址：（未注册）"
         if prev:
-            prev_text += f"\n可读位置：{format_addr_verbose(prev)}"
+            prev_text += f"\n可读位置：{format_addr(prev)}"
         self.prev_label = ctk.CTkLabel(
             self, text=prev_text, font=self.UI_FONT, text_color=ADDR_TEXT,
             justify='left', wraplength=640, anchor='w')
@@ -303,7 +303,7 @@ class AddressTextDialog(BaseDialog):
             self.status_var.set("当前：未注册（到处可用，不参与地址规则）。")
             self.status_label.configure(text_color=ADDR_TEXT_MUTED)
         else:
-            self.status_var.set(f"当前：{text}\n可读位置：{format_addr_verbose(text)}")
+            self.status_var.set(f"当前：{text}\n可读位置：{format_addr(text)}")
             self.status_label.configure(text_color=ADDR_TEXT)
         # 地标风格：之前有注册地址而选定了不同新地址 → 提示地标地址将失效
         if self._landmark_style and self._initial and text != self._initial:

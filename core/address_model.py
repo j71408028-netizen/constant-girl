@@ -50,9 +50,13 @@
 规模），约束的优先级为"先声明的一方胜出"。
 """
 
+import json
+import os
 import re
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
+
+from paths import data_dir
 
 LEVEL_NAMES = ("world", "large", "medium", "small")
 LEVEL_LABELS = {"world": "维度", "large": "一级地域", "medium": "二级地域", "small": "三级地域"}
@@ -676,42 +680,108 @@ def _fmt_size_m(v: float) -> str:
     return f"{v:.3g} 米"
 
 
-def format_addr_verbose(text: str) -> str:
-    addr = parse_full(text)
-    if addr is None:
-        return (text or "").strip() or "（无地址）"
-    segs = []
-    if addr.scale_raw:
-        segs.append(f"（地域规模：{_fmt_size_m(addr.scale[0])} /"
-                    f" {_fmt_size_m(addr.scale[1])} / {_fmt_size_m(addr.scale[2])}）")
-    if addr.chunk not in ("", "*"):
-        segs.append(f"私有名 {addr.chunk}")
-    elif addr.chunk == "*":
-        segs.append("私有名 *")
-    labels = ("维度", "一级地域", "二级地域", "三级地域")
-    for label, seg in zip(labels, (addr.world,) + addr.regions):
+# ---- 地址可读性：用注册表的 description 把地域 id 还原成自然语言 ----
+
+_REGISTRY_CACHE_REL = os.path.join("user", "address_registry.json")
+_desc_cache: Dict[str, object] = {"mtime": None, "map": {}}
+
+
+def _collect_descriptions(node: dict, ids: Tuple[str, ...], out: dict) -> None:
+    """沿注册表树递归收集 ``id 路径 -> description``。"""
+    desc = str(node.get("description") or "").strip()
+    if desc:
+        out[ids] = desc
+    regions = node.get("regions")
+    if isinstance(regions, dict):
+        for rid, child in regions.items():
+            if isinstance(child, dict):
+                _collect_descriptions(child, ids + (str(rid),), out)
+
+
+def _load_region_descriptions() -> Dict[Tuple[str, ...], str]:
+    """从注册地址注册表缓存读 ``(维度, 一级, 二级, 三级)前缀 -> 描述``。
+
+    缓存缺失 / 损坏 / 旧扁平格式解析不出时返回空映射，调用方回退显示地域 id。
+    按文件 mtime 做进程内缓存：提示词每次决策都会格式化地址，不能每次读盘。
+    """
+    path = os.path.join(data_dir(), _REGISTRY_CACHE_REL)
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        return {}
+    cached = _desc_cache.get("map") or {}
+    if _desc_cache.get("mtime") == mtime:
+        return cached
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+    except (OSError, ValueError):
+        return cached
+    data = payload.get("data") if isinstance(payload, dict) else None
+    result: Dict[Tuple[str, ...], str] = {}
+    worlds = data.get("worlds") if isinstance(data, dict) else None
+    if isinstance(worlds, dict):
+        for world, node in worlds.items():
+            if isinstance(node, dict):
+                _collect_descriptions(node, (str(world),), result)
+    else:
+        # 兼容旧扁平格式：{"addresses": [{address, description}, ...]}
+        raw = data.get("addresses") if isinstance(data, dict) else None
+        if isinstance(raw, list):
+            for entry in raw:
+                if not isinstance(entry, dict):
+                    continue
+                desc = str(entry.get("description") or "").strip()
+                addr = parse_full(str(entry.get("address") or ""))
+                if desc and addr is not None:
+                    result[tuple(p for p in (addr.world,) + addr.regions if p)] = desc
+    _desc_cache["mtime"] = mtime
+    _desc_cache["map"] = result
+    return result
+
+
+def _described_parts(ids, descriptions=None) -> List[str]:
+    """地域 id 序列 → 描述片段列表：有描述用描述，没有就回退 id。"""
+    descs = _load_region_descriptions() if descriptions is None else descriptions
+    parts: List[str] = []
+    path: List[str] = []
+    for seg in ids:
         if not seg:
             break
-        segs.append(f"{label} {seg}")
-    return " / ".join(segs) if segs else "（无地址）"
+        path.append(str(seg))
+        parts.append(descs.get(tuple(path)) or str(seg))
+    return parts
 
 
-def format_addr_compact(text: str) -> str:
-    """单行紧凑地址描述（聊天提示词等 AI 语境用），带定位精度提示。
+def _describe_segments(addr: Addr, descriptions=None) -> List[str]:
+    return _described_parts((addr.world,) + addr.regions, descriptions)
 
-    例：``维度 RW ／ 一级地域 CN1（定位精度：约 10 千米范围内）``。
+
+def format_region_ids(ids, descriptions=None) -> str:
+    """地域 id 序列 → 可读路径：有描述用描述，没有就回退 id。
+
+    供只有 id 元组、拿不到完整地址串的场景使用（空间偏好的常活动
+    地带、档案的当前地址显示）。与 ``format_addr`` 共用注册表
+    描述源，但不带定位精度。
+    """
+    return " · ".join(_described_parts(ids, descriptions))
+
+
+def format_addr(text: str, descriptions=None) -> str:
+    """可读地址：地域路径用注册表描述（无则回退 id），附定位精度。
+
+    各级以 `` · `` 连接，精度以 ``（定位精度：约 X范围内）`` 附在末尾。
+    私有名是内部约束变量，不是地点信息，不进可读文本。
     纯维度地址无精度段；无法解析时原样返回文本。
     """
     addr = parse_full(text)
     if addr is None:
         return (text or "").strip()
-    labels = ("维度", "一级地域", "二级地域", "三级地域")
-    segs = [f"{label} {seg}"
-            for label, seg in zip(labels, (addr.world,) + addr.regions) if seg]
+    out = " · ".join(_describe_segments(addr, descriptions))
     width = cell_width_m(text)
     if width > 0:
-        segs.append(f"（定位精度：约 {_fmt_size_m(width)} 范围内）")
-    return " ／ ".join(segs)
+        out += f"（定位精度：约 {_fmt_size_m(width)}范围内）"
+    return out
 
 
 def describe_scale(full_addr_text: str) -> str:

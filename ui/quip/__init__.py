@@ -23,7 +23,7 @@ from ui.ctk.address_dlg import AddressTextDialog
 from ui.quip.dialogs import QuipDialog, _TargetSelectDialog
 from ui.quip.lint_dialog import QuipLintDialog
 from services.exploration.quip_lint import lint_style
-from core.address_model import format_addr_verbose
+from core.address_model import format_addr
 from ui.ctk.theme import (
     QUIP_BORDER_STRONG, QUIP_HOVER, QUIP_TEXT_SOFT,
     QUIP_PLACEHOLDER, QUIP_LINK, QUIP_ERR, QUIP_ERR_HOVER,
@@ -120,7 +120,7 @@ class QuipCardManager(CardManager):
             if dlg.result:
                 ui.ctk.dialogs.showinfo(
                     "已保存",
-                    f"已保存风格注册地址：{format_addr_verbose(dlg.result)}。")
+                    f"已保存风格注册地址：{format_addr(dlg.result)}。")
             else:
                 ui.ctk.dialogs.showinfo(
                     "已保存", "已清除风格注册地址（该风格可接任意地标后的描述）。")
