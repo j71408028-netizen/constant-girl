@@ -892,10 +892,16 @@ def build_chat_messages(state: CharacterSnapshot, chat_state: ChatState,
     if chat_state.memory:
         messages.append({"role": "system",
                          "content": f"更早的聊天留下的记忆摘要：\n{chat_state.memory}"})
-    for m in chat_state.messages[-CHAT_WINDOW_SIZE:]:
+    window = chat_state.messages[-CHAT_WINDOW_SIZE:]
+    for m in window:
         messages.append({"role": "user" if m.role == "user" else "assistant",
                          "content": m.text})
-    messages.append({"role": "user", "content": pending_text})
+    # send_message 先把用户消息入档再请求 AI，pending_text 已在窗口末尾；
+    # 此时不再单独追加，否则同一条消息在上下文里出现两次（存档里只有一条）。
+    # reconcile 传的是一次性指令，不会与窗口末条相同，仍照常追加。
+    if not (window and window[-1].role == "user"
+            and window[-1].text == pending_text):
+        messages.append({"role": "user", "content": pending_text})
     messages.append({"role": "system", "content": _OUTPUT_REMINDER})
     return messages
 

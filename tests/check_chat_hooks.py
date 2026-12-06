@@ -23,9 +23,9 @@ from core.behavior_runtime import (  # noqa: E402
 )
 from core.models import CharacterSnapshot, ChatMessage, ChatState  # noqa: E402
 from services.chat import (  # noqa: E402
-    WORLD_CONTEXT_LIMIT, _safe_schedule_batch, build_chat_system_prompt,
-    chat_coord, read_delay_seconds, should_proactive, should_reconcile,
-    typing_delay_seconds,
+    WORLD_CONTEXT_LIMIT, _safe_schedule_batch, build_chat_messages,
+    build_chat_system_prompt, chat_coord, read_delay_seconds,
+    should_proactive, should_reconcile, typing_delay_seconds,
 )
 from services.chat.coordinates import (  # noqa: E402
     ChatCoord, describe_affection, describe_size_state, describe_tension,
@@ -277,10 +277,34 @@ def check_schedule_and_model_constants() -> list:
     return problems
 
 
+def check_message_context_no_duplicate() -> list:
+    """send_message 已把用户消息入档，上下文里不应再重复注入同一条。"""
+    problems = []
+    text = "只说一次的信息"
+    chat = _chat()
+    chat.messages.append(ChatMessage(role="user", text=text))
+    messages = build_chat_messages(_state(), chat, text)
+    hits = [m for m in messages
+            if m["role"] == "user" and m["content"] == text]
+    _check(problems, "已入档用户消息在上下文里只应出现一次",
+           len(hits) == 1, f"实际 {len(hits)} 次")
+
+    # reconcile 的 pending_text 是一次性指令，不会与窗口末条相同，仍应追加
+    chat2 = _chat()
+    chat2.messages.append(ChatMessage(role="user", text="上一条"))
+    messages2 = build_chat_messages(_state(), chat2, "请回应这些未读消息")
+    contents = [m["content"] for m in messages2 if m["role"] == "user"]
+    _check(problems, "未入档的待发指令仍应正常追加",
+           "请回应这些未读消息" in contents and "上一条" in contents,
+           str(contents))
+    return problems
+
+
 def main() -> int:
     problems = (check_defaults() + check_framing_and_world()
                 + check_prompt_hooks() + check_coord_and_proactive()
-                + check_schedule_and_model_constants())
+                + check_schedule_and_model_constants()
+                + check_message_context_no_duplicate())
     if problems:
         print("[check_chat_hooks] FAILED")
         for item in problems:
