@@ -92,7 +92,7 @@ class CharactersScreen(Screen):
 
 # ==================== 设置 ====================
 class SettingsScreen(Screen):
-    """精简设置：置顶、头像、世界履历、AI 服务商——每项一行一个控件。"""
+    """精简设置：置顶、头像、世界履历、档案通讯、AI 服务商——每项一行一个控件。"""
 
     TITLE = "设置"
 
@@ -125,6 +125,14 @@ class SettingsScreen(Screen):
         history.set_value(
             "开" if settings.get("world_history_enabled", True) else "关")
         history.pack(fill='x', pady=3)
+
+        chats = px.CycleRow(
+            body, "档案收录通讯", ["开", "关"],
+            on_change=lambda v: self.app.set_archive_chats(v == "开"),
+            tone="ok", button_width=110)
+        chats.set_value(
+            "开" if settings.get("archive_include_chats", True) else "关")
+        chats.pack(fill='x', pady=3)
 
         # 身份：世界块的一部分（世界的人口，按维度认领）。当前名取当前角色
         # 所在维度的认领；没载入角色时取通用认领。管理进独立屏。

@@ -21,8 +21,7 @@
   --ln-quip-bg:rgba(106,27,182,.06); --ln-casualty-bg:rgba(183,28,28,.05);
   --ln-title:#5D4037; --ln-sep:#B8860B; --ln-intro:#4E342E; --ln-will:#2E7D32;
   --ln-measure:#00695C; --ln-compare:#795548; --ln-quip:#6A1B9A; --ln-casualty:#B71C1C;
-  --ln-body:#424242; --t-bg:#55705A; --t-branch:#795548; --t-dialog:#1976D2;
-  --t-inter:#C2410C; --t-action:#B71C1C; --t-unknown:#9E9E9E;
+  --ln-body:#424242;
   --grain:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='linear' slope='0.05' intercept='0'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
 }
 html[data-theme="dark"]{
@@ -42,11 +41,13 @@ html[data-theme="dark"]{
   --ln-quip-bg:rgba(206,147,216,.10); --ln-casualty-bg:rgba(255,82,82,.08);
   --ln-title:#FFD54F; --ln-sep:#8D6E63; --ln-intro:#BCAAA4; --ln-will:#A5D6A7;
   --ln-measure:#4DB6AC; --ln-compare:#8D6E63; --ln-quip:#CE93D8; --ln-casualty:#FF5252;
-  --ln-body:#E0E0E0; --t-bg:#9DB39E; --t-branch:#A1887F; --t-dialog:#64B5F6;
-  --t-inter:#FB923C; --t-action:#EF9A9A; --t-unknown:#757575;
+  --ln-body:#E0E0E0;
   --grain:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/><feComponentTransfer><feFuncA type='linear' slope='0.07' intercept='0'/></feComponentTransfer></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
 }
 *{box-sizing:border-box}
+
+/* 顶栏实际高度由脚本写入（导航折行时会变高），粘性侧栏与锚点偏移都跟着走 */
+:root{--topbar-h:60px}
 html{scroll-behavior:smooth}
 /* 概览/分析卡片的色组随身高对数分级（data-rank 由导出时按 log10(身高米) 计算）。
    浅色模式：渐变亮端压暗到中明度并配更明显的分级底色，
@@ -88,7 +89,7 @@ html.theme-anim *,html.theme-anim *::before,html.theme-anim *::after{
   backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
   box-shadow:0 2px 14px var(--shadow-deep)}
 .topbar-inner{width:80%;max-width:none;margin:0 auto;display:flex;align-items:center;gap:18px;
-  height:46px;padding:0 28px;flex-wrap:wrap}
+  min-height:46px;padding:6px 28px;flex-wrap:wrap}
 .logo{font-weight:700;font-size:17px;letter-spacing:1px;white-space:nowrap;
   text-shadow:0 1px 2px rgba(0,0,0,.25);display:flex;align-items:center}
 .logo-sep{opacity:.5;margin:0 8px;font-weight:100}
@@ -103,14 +104,15 @@ html.theme-anim *,html.theme-anim *::before,html.theme-anim *::after{
   -webkit-background-clip:text;background-clip:text}
 /* 浅色模式在分级专版色组之上再对角色名做一次提亮：仅作用于顶栏文字，保持各分级色相差异清晰 */
 html[data-theme="light"] .logo-name{filter:brightness(2.2) saturate(1.03)}
-.topnav{display:flex;gap:2px;flex-wrap:wrap;flex:1}
+/* 导航项可换行：栏目数随内容增减，窄窗口下顶栏随之增高而不是把后几项挤没 */
+.topnav{display:flex;gap:2px;flex-wrap:wrap;flex:1;row-gap:4px}
 .topnav a{color:var(--topbar-text);opacity:.78;font-size:13.5px;padding:5px 13px;
   border-radius:8px;position:relative;
   transition:background .15s,transform .15s}
 .topnav a:hover{opacity:1;background:rgba(255,255,255,.13);transform:translateY(-1px)}
 .topnav a.active{opacity:1;background:rgba(255,255,255,.18);
   box-shadow:inset 0 -2px 0 var(--gold-hi)}
-.search-box{display:flex;align-items:center;gap:4px;flex:0 1 300px;min-width:180px}
+.search-box{display:flex;align-items:center;gap:4px;flex:0 1 220px;min-width:150px}
 .search-box input[type="search"]{flex:1;min-width:0;height:30px;
   background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.32);
   color:var(--topbar-text);border-radius:8px;padding:0 11px;font-size:13px;
@@ -141,13 +143,13 @@ html[data-theme="light"] .logo-name{filter:brightness(2.2) saturate(1.03)}
   grid-template-columns:280px minmax(0,1fr);gap:26px;align-items:start}
 @media(max-width:980px){.layout{grid-template-columns:1fr}
   .sidebar{position:static;max-width:440px;width:100%;margin:0 auto 6px}}
-.sidebar{position:sticky;top:60px}
+.sidebar{position:sticky;top:calc(var(--topbar-h) + 12px)}
 main{min-width:0}
 
 /* ---------- 通用卡片 ---------- */
 .section,.infobox{background:var(--card);border:1px solid var(--border);
   border-radius:4px;box-shadow:0 1px 2px var(--shadow)}
-.section{position:relative;padding:16px 24px;margin-bottom:14px;scroll-margin-top:60px}
+.section{position:relative;padding:16px 24px;margin-bottom:14px;scroll-margin-top:calc(var(--topbar-h) + 8px)}
 /* 各章节统一底色；仅分析卡片以身高对应的色组着色 */
 #analysis{background:linear-gradient(0deg,var(--rank-tint),var(--rank-tint)),var(--card)}
 #analysis h2::before{background:linear-gradient(180deg,var(--hero-grad2),var(--hero-grad1))}
@@ -171,7 +173,7 @@ main{min-width:0}
 
 /* ---------- 合并卡片（简介 / 尺寸 / 报告 / 回放 同卡分节） ---------- */
 /* 锚点与滚动高亮作用在 .sub-section 上，章节标题沿用 .section h2 的风格线 */
-.sub-section{min-width:0;scroll-margin-top:60px}
+.sub-section{min-width:0;scroll-margin-top:calc(var(--topbar-h) + 8px)}
 .sub-section+.sub-section{margin-top:26px}
 
 /* 入场动画（仅当 JS 可用时启用，避免无脚本环境内容不可见） */
@@ -337,7 +339,7 @@ html[data-theme="dark"] .size-item{text-decoration-color:color-mix(in srgb,var(-
   width:10px;height:10px;transform:rotate(45deg);background:var(--card);
   border-left:1px solid var(--gold-line);border-top:1px solid var(--gold-line)}
 mark.search-hit{background:rgba(255,213,79,.55);color:inherit;border-radius:2px;
-  padding:0 1px;box-shadow:0 0 0 1px rgba(184,134,11,.35);scroll-margin-top:60px}
+  padding:0 1px;box-shadow:0 0 0 1px rgba(184,134,11,.35);scroll-margin-top:calc(var(--topbar-h) + 8px)}
 mark.search-hit.current{background:#FFD54F;color:#3A392B;box-shadow:0 0 0 2px #B8860B}
 
 /* ---------- 报告双栏阅读器 ---------- */
@@ -388,7 +390,7 @@ mark.search-hit.current{background:#FFD54F;color:#3A392B;box-shadow:0 0 0 2px #B
   border-radius:4px;padding:1px 8px;margin:2px 0}
 .ln-body{color:var(--ln-body);font-size:12.5px}
 
-/* ---------- 回放卡片 ---------- */
+/* ---------- 折叠卡（未经证实的说法） ---------- */
 .record-card{background:var(--card2);border:1px solid var(--border-soft);border-radius:5px;
   margin-bottom:10px;overflow:hidden;transition:box-shadow .18s,border-color .18s}
 .record-card:hover{box-shadow:0 2px 5px var(--shadow)}
@@ -406,52 +408,8 @@ mark.search-hit.current{background:#FFD54F;color:#3A392B;box-shadow:0 0 0 2px #B
 .file-icon{display:inline-flex;align-items:center;justify-content:center;width:26px;
   height:26px;border-radius:8px;background:var(--chip-bg);font-size:13.5px;
   border:1px solid var(--border-soft)}
-.file-date{margin-left:auto;font-size:11px;color:var(--muted);font-weight:400;
-  font-family:Consolas,monospace}
-.file-meta{font-size:11px;color:var(--muted);font-weight:400}
 .record-card.secret{border-style:dashed}
 .record-card.secret>summary{color:var(--soft)}
-
-/* ---------- 回放时间轴 ---------- */
-.replay-text{padding:20px 24px 20px 46px;position:relative}
-.replay-text::before{content:'';position:absolute;left:16px;top:26px;bottom:22px;
-  width:2px;border-radius:2px;
-  background:linear-gradient(180deg,var(--gold-line),var(--border-soft))}
-.rp-item{position:relative;margin-bottom:18px}
-.rp-item::before{content:'';position:absolute;left:-34px;top:5px;width:10px;height:10px;
-  border-radius:50%;background:var(--dotc,var(--card2));
-  border:2px solid var(--dotc,var(--gold-line));
-  box-shadow:0 0 0 3px var(--card)}
-.rp-item.t-bg{--dotc:var(--t-bg)}
-.rp-item.t-branch{--dotc:var(--t-branch)}
-.rp-item.t-dialog{--dotc:var(--t-dialog)}
-.rp-item.t-inter{--dotc:var(--t-inter)}
-.rp-item.t-action{--dotc:var(--t-action)}
-.rp-item.t-unknown{--dotc:var(--t-unknown)}
-.rp-trigger::before{border-radius:2px;transform:rotate(45deg);
-  background:var(--card2);border-color:var(--gold-line)}
-.rp-badge{display:inline-block;font-size:11.5px;font-weight:700;color:var(--card);
-  background:var(--t-unknown);border-radius:5px;padding:1px 7px;margin-right:6px;
-  vertical-align:2px;box-shadow:0 1px 2px var(--shadow)}
-.rp-badge.t-bg{background:var(--t-bg)}.rp-badge.t-branch{background:var(--t-branch)}
-.rp-badge.t-dialog{background:var(--t-dialog)}.rp-badge.t-inter{background:var(--t-inter)}
-.rp-badge.t-action{background:var(--t-action)}
-.rp-text{white-space:pre-wrap;font-size:14.5px;margin-top:5px}
-.rp-chips{margin-top:7px;display:flex;flex-wrap:wrap;gap:6px}
-.rp-chip{font-size:10.5px;color:var(--muted);background:var(--chip-bg);
-  border:1px solid var(--border-soft);border-radius:999px;padding:1px 9px;
-  font-family:Consolas,monospace;font-variant-numeric:tabular-nums}
-.rp-chip.chip-casualty{color:var(--casualty);border-color:var(--casualty)}
-.rp-trigger{border-left:3px solid var(--gold-line);background:var(--chip-bg);
-  border-radius:0 5px 5px 0;padding:10px 15px;box-shadow:0 1px 2px var(--shadow)}
-.rp-trigger-head{font-size:13px;font-weight:700;color:var(--gold)}
-.rp-trigger-tag{font-size:10.5px;font-weight:400;border:1px solid var(--gold-line);
-  border-radius:999px;padding:0 8px;margin-left:8px;color:var(--gold)}
-.rp-trigger-body{font-size:13.5px;white-space:pre-wrap;margin-top:5px}
-.rp-trigger-body.muted{color:var(--muted)}
-.rp-ending{color:var(--gold);font-weight:700}
-.rp-options{margin:5px 0 0;padding-left:20px;font-size:13.5px}
-.rp-options li.chosen{color:var(--gold);font-weight:700}
 
 /* ---------- 简介栏（wiki 式连贯叙事） ---------- */
 .bio-p{font-size:13px;line-height:1.65;margin:0 0 8px;max-width:72em}
@@ -463,6 +421,46 @@ mark.search-hit.current{background:#FFD54F;color:#3A392B;box-shadow:0 0 0 2px #B
 .bio-secret .bio-secret-text{padding:12px 16px}
 /* 简介栏内的形象图小标题 */
 .bio-gal-title{font-size:13px;color:var(--gold);margin:16px 0 10px;letter-spacing:.5px}
+
+/* ---------- 旅居履历 ---------- */
+.world-table{width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.6}
+.world-table tbody tr:nth-child(even){background:var(--row-alt)}
+.world-table th{color:var(--muted);font-weight:400;text-align:left;padding:3.5px 8px;
+  border-bottom:1px solid var(--border-soft)}
+.world-table td{padding:3.5px 8px;border-bottom:1px solid var(--border-soft)}
+.world-table tbody tr:last-child td{border-bottom:none}
+.world-table .wt-date{font-family:Consolas,monospace;color:var(--muted);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.wt-born{color:var(--gold);font-size:10.5px;border:1px solid var(--gold-line);
+  border-radius:999px;padding:0 6px;margin-left:6px;white-space:nowrap}
+.world-note{margin:9px 0 0;font-size:11.5px;color:var(--muted)}
+
+/* ---------- 通讯节选 ---------- */
+.chat-thread{border:1px solid var(--border-soft);background:var(--card2);
+  border-radius:5px;padding:12px 14px;margin-bottom:12px}
+.chat-thread:last-child{margin-bottom:0}
+.chat-head{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;font-size:12.5px;
+  color:var(--muted);padding-bottom:8px;border-bottom:1px solid var(--border-soft)}
+.chat-head .ch-alias{font-weight:700;font-size:13.5px;letter-spacing:.5px;
+  color:var(--gold);font-family:Consolas,monospace}
+.chat-meta{font-size:11px;color:var(--muted);font-family:Consolas,monospace;
+  font-variant-numeric:tabular-nums}
+.chat-lines{display:flex;flex-direction:column;gap:7px;margin-top:10px}
+.chat-line{display:flex;flex-direction:column;max-width:86%}
+.chat-line.user{align-self:flex-end;align-items:flex-end}
+.chat-line.char{align-self:flex-start;align-items:flex-start}
+.chat-who{font-size:10.5px;color:var(--muted);letter-spacing:.5px;margin-bottom:2px;
+  font-family:Consolas,monospace}
+.chat-text{border-radius:8px;padding:6px 11px;font-size:12.5px;line-height:1.7;
+  white-space:pre-wrap;word-break:break-word}
+.chat-line.user .chat-text{background:color-mix(in srgb,var(--wiki-blue) 12%,var(--card));
+  border:1px solid color-mix(in srgb,var(--wiki-blue) 28%,var(--border-soft))}
+.chat-line.char .chat-text{background:var(--card);border:1px solid var(--border-soft)}
+.chat-more{margin-top:10px;font-size:11px;color:var(--muted)}
+.chat-thread.has-hit{border-color:rgba(217,165,32,.55);
+  box-shadow:0 0 0 1px rgba(217,165,32,.55),0 2px 6px var(--shadow)}
+/* 隐藏简介里的来源提示行 */
+.bio-secret-note{display:block;font-size:11.5px;color:var(--muted);margin-bottom:6px}
 /* 灾害分析栏隐藏按钮：完全隐藏本栏，经顶部导航再次打开 */
 .sec-hide{appearance:none;margin-left:10px;width:20px;height:20px;padding:0;
   border:1px solid var(--border);border-radius:5px;background:var(--chip-bg);

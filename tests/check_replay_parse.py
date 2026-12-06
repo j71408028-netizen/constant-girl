@@ -13,9 +13,7 @@
 4. 结局记录：``_record_ending`` 只记一次，回放时复现正文 + 图标并终止；
 5. 同一事件的唯一写法：章节环境只由 ``kind:"chapter"`` 承载（旧格式的
    ``goto`` 平级键在解析层展开），反向 ``to_config_fragment`` 与解析成对；
-6. 回放身份：``kind:"meta"`` 的写读一轮、坏形状容错、素材路径同源、不占点击、
-   不进档案导出；
-7. 档案导出：账本快照不画、结局记录画成结局块、meta 计数只数真步进 / 真触发。
+6. 回放身份：``kind:"meta"`` 的写读一轮、坏形状容错、素材路径同源、不占点击。
 """
 
 import os
@@ -570,7 +568,7 @@ check("素材路径最多 8 条（与反查上限同一处定义）",
           {"kind": "chapter", "background": {"image_path": f"images/{i}.png"}}
           for i in range(20)]))) == replay.MATERIAL_PATH_LIMIT)
 
-# 身份记录不参与步进：不占点击、不进档案导出
+# 身份记录不参与步进：不占点击
 _host_meta = _play([
     _meta_raw,
     {"type": "dialog", "text": "第一段"},
@@ -584,25 +582,6 @@ _host_meta._replay_next_step()
 check("中间的身份记录同样跳过",
       [item.get("text") for item in _host_meta.story_history] == ["第一段", "第二段"],
       _host_meta.story_history)
-
-# ---------------- 7. 档案导出 ----------------
-from services.character.archive_export import (_render_replay_entries,  # noqa: E402
-                                               _replay_counts)
-
-_entries = [
-    {"kind": "meta", "version": 1, "scenario": {"id": "x"}},
-    {"kind": "characters", "snapshot": {"members": []}},
-    {"type": "dialog", "text": "第一段", "step": 1},
-    {"kind": "trigger", "name": "跳", "action_type": "goto", "action_data": {}},
-    {"kind": "chapter", "name": "A"},
-    {"kind": "ending", "name": "真结局", "text": "END"},
-]
-_html = _render_replay_entries(_entries)
-check("账本快照与身份记录不画成空块",
-      "text-unknown" not in _html and "【未知】" not in _html, _html)
-check("结局记录画成结局块", "真结局" in _html and "END" in _html)
-check("meta 计数只数真步进与真触发", _replay_counts(_entries) == (1, 1),
-      _replay_counts(_entries))
 
 # ---------------- 汇总 ----------------
 _log.flush()

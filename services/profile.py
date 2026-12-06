@@ -14,7 +14,8 @@ from core.address_model import valid_world_id, world_of
 from persistence.character_repo import CharacterRepo
 from persistence.player_identity_repo import PlayerIdentityRepo
 from persistence.world_pack import (WORLD_MANIFEST_NAME, installed_dir,
-                                    load_manifest_file, worlds_dir)
+                                    load_manifest_file, load_pack_identities,
+                                    worlds_dir)
 
 
 def _data_dir() -> str:
@@ -52,6 +53,32 @@ def world_of_character(snapshot, data_dir: str = None) -> str:
     pack_id = origin.get("pack_id", "") if isinstance(origin, dict) else ""
     worlds = _origin_pack_worlds(data_dir, str(pack_id).strip())
     return next(iter(worlds)) if len(worlds) == 1 else ""
+
+
+def identity_index(data_dir: str = None) -> dict:
+    """身份 id → :class:`~core.models.PlayerIdentity`，跨玩家自定义与已部署世界包。
+
+    汇总玩家自定义身份（含默认身份）与各已部署包声明的身份条目，供档案导出
+    只为拿两样东西：拼脱敏词表、给通讯块标维度。读不到的包与坏条目一律跳过
+    （档案宁可少标一个维度，也不该因为一个坏包而导出失败）。
+    """
+    if data_dir is None:
+        data_dir = _data_dir()
+    index = {identity.id: identity
+             for identity in PlayerIdentityRepo(data_dir).load()}
+    root = worlds_dir(data_dir)
+    if not os.path.isdir(root):
+        return index
+    for entry in os.listdir(root):
+        path = os.path.join(installed_dir(data_dir, entry),
+                            WORLD_MANIFEST_NAME)
+        try:
+            manifest = load_manifest_file(path)
+        except (ValueError, OSError):
+            continue
+        for identity in load_pack_identities(manifest, data_dir):
+            index.setdefault(identity.id, identity)
+    return index
 
 
 def known_dimensions(data_dir: str = None) -> list:

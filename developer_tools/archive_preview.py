@@ -83,7 +83,7 @@ def render_html(giantess_id: str, show_casualties: bool = True) -> bytes:
     os.close(fd)
     try:
         archive_export.export_character_mhtml(
-            state, tmp_path, show_casualties=show_casualties)
+            state, tmp_path, show_casualties=show_casualties, allow_residue=True)
         with open(tmp_path, "rb") as f:
             return f.read()
     finally:

@@ -41,6 +41,15 @@
   var navLinks=[].slice.call(document.querySelectorAll('.topnav a'));
   var prog=document.getElementById('scrollProgress');
   var backTop=document.getElementById('backTop');
+  var topbar=document.querySelector('.topbar');
+  var topbarH=0;
+  /* 导航折行时顶栏变高，把实测高度写进 --topbar-h 供侧栏与锚点偏移使用 */
+  function syncTopbar(){
+    var h=topbar?topbar.offsetHeight:60;
+    if(h!==topbarH){topbarH=h;root.style.setProperty('--topbar-h',h+'px');}
+    return h;
+  }
+  syncTopbar();
   var ticking=false;
   function onScroll(){
     if(ticking) return; ticking=true;
@@ -50,10 +59,11 @@
       var dh=document.documentElement.scrollHeight-window.innerHeight;
       if(prog) prog.style.width=(dh>0?(st/dh*100):0)+'%';
       if(backTop) backTop.classList.toggle('show',st>560);
+      var curb=syncTopbar()+20;
       var cur='';
       for(var i=0;i<sections.length;i++){
         if(!sections[i].offsetParent) continue; /* 被隐藏的栏不参与高亮 */
-        if(sections[i].getBoundingClientRect().top<=80) cur=sections[i].id;
+        if(sections[i].getBoundingClientRect().top<=curb) cur=sections[i].id;
       }
       navLinks.forEach(function(a){
         a.classList.toggle('active',a.getAttribute('href')==='#'+cur);
@@ -186,7 +196,7 @@
   var nextBtn=document.getElementById('searchNext');
   if(!input) return;
   var hits=[],idx=-1,lastQ='',composing=false,timer=null;
-  var SCOPE='#sizes .size-item, #reports .report-text span, #replays .rp-item';
+  var SCOPE='#sizes .size-item, #reports .report-text span, #worlds .world-table td, #chats .chat-text';
 
   function clearHits(){
     document.querySelectorAll('mark.search-hit').forEach(function(m){
@@ -263,7 +273,7 @@
     document.querySelectorAll(SCOPE).forEach(function(el){
       if(el.textContent.toLowerCase().indexOf(qLow)===-1) return;
       wrapMatches(el,q);
-      var card=el.closest('.size-item,.record-card,.report-pane');
+      var card=el.closest('.size-item,.record-card,.report-pane,.chat-thread');
       if(card) card.classList.add('has-hit');
     });
     /* 解锁情报文本存于 data-note，不在正文中：命中时以圆点提示部位名 */

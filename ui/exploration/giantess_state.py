@@ -419,14 +419,25 @@ class GiantessStatePanel(ctk.CTkFrame):
             file_path = file_path.rsplit(".", 1)[0] + ".html"
             lower = file_path.lower()
         if lower.endswith(".html"):
-            from services.character.archive_export import export_character_mhtml
+            from services.character.archive_export import (
+                ArchiveResidueError, export_character_mhtml, residue_prompt)
             try:
-                export_character_mhtml(state, file_path,
-                                       show_casualties=self._show_casualties())
+                result = export_character_mhtml(
+                    state, file_path, show_casualties=self._show_casualties())
+            except ArchiveResidueError as residue:
+                if not ui.ctk.dialogs.askyesno("导出前确认", residue_prompt(residue.hits)):
+                    return
+                try:
+                    result = export_character_mhtml(
+                        state, file_path, show_casualties=self._show_casualties(),
+                        allow_residue=True)
+                except Exception as e:
+                    ui.ctk.dialogs.showerror("错误", f"导出角色档案失败：{e}")
+                    return
             except Exception as e:
                 ui.ctk.dialogs.showerror("错误", f"导出角色档案失败：{e}")
                 return
-            ui.ctk.dialogs.showinfo("成功", f"角色档案已导出到：{file_path}")
+            ui.ctk.dialogs.showinfo("成功", f"{result.summary()}\n\n{file_path}")
             return
         if lower.endswith(".chara.json"):
             card_path = file_path

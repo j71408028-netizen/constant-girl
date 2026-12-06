@@ -631,15 +631,7 @@ class MiniApp:
             file_path = file_path.rsplit(".", 1)[0] + ".html"
             lower = file_path.lower()
         if lower.endswith(".html"):
-            from services.character.archive_export import export_character_mhtml
-            try:
-                export_character_mhtml(
-                    state, file_path,
-                    show_casualties=bool(self.settings.get("show_casualties", True)))
-            except Exception as e:
-                self.notify(f"导出档案失败：\n{e}", tone="danger", title="出错了")
-                return
-            self._set_status(f"档案已导出　{os.path.basename(file_path)}")
+            self._export_archive(state, file_path)
             return
         if lower.endswith(".chara.json"):
             card_path = file_path
@@ -648,6 +640,23 @@ class MiniApp:
         else:
             card_path = file_path + ".chara.json"
         self._export_card(state, card_path)
+
+    def _export_archive(self, state, file_path: str, allow_residue: bool = False):
+        from services.character.archive_export import (
+            ArchiveResidueError, export_character_mhtml, residue_prompt)
+        try:
+            result = export_character_mhtml(
+                state, file_path, allow_residue=allow_residue,
+                show_casualties=bool(self.settings.get("show_casualties", True)))
+        except ArchiveResidueError as residue:
+            self.ask(residue_prompt(residue.hits),
+                     lambda: self._export_archive(state, file_path, True),
+                     tone="danger", title="导出前确认")
+            return
+        except Exception as e:
+            self.notify(f"导出档案失败：\n{e}", tone="danger", title="出错了")
+            return
+        self._set_status(f"{result.summary()}　{os.path.basename(file_path)}")
 
     def _export_card(self, state, card_path: str):
         try:
@@ -1058,6 +1067,10 @@ class MiniApp:
 
     def set_world_history(self, enabled: bool):
         self.settings["world_history_enabled"] = bool(enabled)
+        self._save_settings()
+
+    def set_archive_chats(self, enabled: bool):
+        self.settings["archive_include_chats"] = bool(enabled)
         self._save_settings()
 
     # ---------- AI 配置 ----------

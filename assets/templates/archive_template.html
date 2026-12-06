@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>$page_title - 角色档案</title>
+<title>$page_title - GtsWiki</title>
 <style>$css</style>
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
   <span class="logo">巨大娘档案<span class="logo-sep">/</span><span class="logo-name">$hero_name</span></span>
   <nav class="topnav">$nav</nav>
-  <div class="search-box" title="搜索身体尺寸、报告与副本回放（按 / 聚焦）">
+  <div class="search-box" title="搜索身体尺寸、报告与通讯节选（按 / 聚焦）">
     <input id="archiveSearch" type="search" placeholder="搜索内容" autocomplete="off" spellcheck="false">
     <span id="searchCount" class="search-count"></span>
     <button type="button" id="searchPrev" title="上一个（Shift+Enter）" disabled>▲</button>
@@ -40,15 +40,19 @@
       <h2>测量报告</h2>
       $reports
     </div>
-    <div class="sub-section" id="replays">
-      <h2>事件记录</h2>
-      $replays
+    <div class="sub-section$worlds_hidden" id="worlds">
+      <h2>旅居履历</h2>
+      $worlds
     </div>
+  </section>
+  <section class="section$chats_hidden" id="chats">
+    <h2>通讯节选</h2>
+    $chats
   </section>
 </main>
 </div>
 <button type="button" id="backTop" title="回到顶部">↑</button>
-<footer class="footer">由 GiantessWiki 导出于 $exported_at。可能含有未公开信息。</footer>
+<footer class="footer">由 GtsWiki 导出于 $exported_at。可能含有未公开信息。</footer>
 <script>$js</script>
 </body>
 </html>

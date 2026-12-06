@@ -898,6 +898,16 @@ class SettingsDialog(ModalDialog):
             command=lambda: self._autosave(
                 world_history_enabled=self.world_history_var.get()))
 
+        # 通讯节选是档案里唯一会带上"你说过的话"的栏目：不想公开私聊就关掉
+        _, ctrl = self._make_row(body, row, "档案收录通讯节选")
+        row += 1
+        self.archive_chats_var = tk.BooleanVar(
+            value=self.settings.get("archive_include_chats", True))
+        self.archive_chats_switch = self._make_switch(
+            ctrl, self.archive_chats_var,
+            command=lambda: self._autosave(
+                archive_include_chats=self.archive_chats_var.get()))
+
         _, ctrl = self._make_row(body, row, "展示伤亡统计")
         self.show_casualties_var = tk.BooleanVar(value=self.settings.get("show_casualties", True))
         self.show_casualties_switch = self._make_switch(

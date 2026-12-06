@@ -1,37 +1,47 @@
 """角色档案导出：把角色文件夹内容打包成单文件 HTML 维基式档案。
 
 图片以内嵌 data URI 封装，脚本与样式均写在同一文件内，可被任意浏览器
-直接打开；亮/暗双主题可平滑切换，并支持在尺寸 / 报告 / 回放中搜索定位。
+直接打开；亮/暗双主题可平滑切换，并支持在尺寸 / 报告 / 通讯中搜索定位。
 视觉要点：固定高度顶栏（滚动进度条 + 滚动高亮 + 按身高分级变色的角色名）、
 磨砂质感背景、低对比卡片、wiki 式紧凑尺寸表（解锁情报以悬浮弹窗展示）、
 按身高对数分级的分析色组、wiki 式连贯简介栏、按修改时间排序的形象图墙与
-灯箱、双栏报告阅读器（左侧时间索引、右侧正文）、按类型着色的回放时间轴。
+灯箱、双栏报告阅读器（左侧时间索引、右侧正文）、旅居履历表、以化名呈现的
+通讯节选。
+
+档案的设定内作者是 GtsWiki：只写它确实记下来的东西。副本正文与副本报告不进
+档案，副本期间主世界的连带变化也一概不提——进不去的地方，档案里干脆没有那段。
 """
 
 import base64
 import datetime
+import hashlib
 import html
-import json
 import math
 import os
 import string
+from dataclasses import dataclass
 
 from core.address_model import parse_full as _parse_addr, cell_width_m as _addr_cell_width, \
     format_addr_verbose as _format_addr_verbose
 from core.logic import ALL_PART_NAMES, format_size
 from core.models import CharacterSnapshot
 from core.resource_ref import Ref
-from paths import data_dir, template_dir
+from paths import data_dir as _default_data_dir, template_dir
+from persistence.account_repo import AccountRepo
+from persistence.chat_repo import ChatRepo
+from persistence.json_store import BACKUP_SUFFIX, load_json_with_backup
+from persistence.settings_repo import SettingsRepo
 from services.character.profile_text import describe_rhythm, describe_spatial
 from services.character.spatial import build_spatial_profile
+from services.profile import identity_index
 
 
 # -----------------------------------------------------------------
 # 数据收集
 # -----------------------------------------------------------------
 
-def _char_dir(state: CharacterSnapshot) -> str:
-    return os.path.join(data_dir(), "archives", state.giantess_id)
+def _char_dir(state: CharacterSnapshot, root: str) -> str:
+    return os.path.join(root, "archives", state.giantess_id)
 
 
 def _list_dir(path: str, exts) -> list:
@@ -203,7 +213,7 @@ def _build_guide_block(state: CharacterSnapshot) -> str:
         "<span class='guide-v'>"
         f"疏散范围 <strong class='guide-num'>{_esc(format_size(evac))}</strong>"
         f"（无秩序范围 <strong class='guide-num'>{_esc(format_size(lawless))}</strong>内建议自行逃生）</span></div>"
-        "<div class='guide-warn'>⚠ 本栏数据均由 GiantessWiki 内部模型推算，"
+        "<div class='guide-warn'>⚠ 本栏数据均由 GtsWiki 内部模型推算，"
         "不代表真实应对建议，请以官方防灾指导为准。</div>"
         "</div>"
     )
@@ -212,7 +222,11 @@ def _build_guide_block(state: CharacterSnapshot) -> str:
 def _build_profile_para(state: CharacterSnapshot) -> str:
     """简介栏的作息与活动范围段：档案派生层的可读结论，wiki 式连贯
     文本（无样本不渲染）。文本来自 profile_text 的行为包钩子，默认
-    实现每行以句号收尾，逐行转义后连缀成一段。"""
+    实现每行以句号收尾，逐行转义后连缀成一段。
+
+    作息取自离线恢复记录，对读者同样是观测结果，因此不加"模型推测"之类的
+    出处说明——档案只呈现记录本身。
+    """
     rhythm_text = describe_rhythm(state.evolution)
     spatial_text = describe_spatial(build_spatial_profile(state),
                                     state.position)
@@ -220,8 +234,7 @@ def _build_profile_para(state: CharacterSnapshot) -> str:
     if not lines:
         return ""
     body = "".join(_esc(line) for line in "\n".join(lines).splitlines())
-    return ("<p class='bio-p'>" + body
-            + "以上观察由内部模型从活动记录推得，仅供角色扮演参考。</p>")
+    return "<p class='bio-p'>" + body + "</p>"
 
 
 # -----------------------------------------------------------------
@@ -336,195 +349,6 @@ def _render_report_text(text: str, lm_info: dict = None) -> str:
     if lm_info:
         html_str = _link_landmarks(html_str, lm_info)
     return html_str
-
-
-# -----------------------------------------------------------------
-# 回放渲染
-# -----------------------------------------------------------------
-
-_TYPE_BADGE = {
-    "background": ("环境", "t-bg"),
-    "branch": ("分支", "t-branch"),
-    "dialog": ("对话", "t-dialog"),
-    "interaction": ("互动", "t-inter"),
-    "action": ("行动", "t-action"),
-}
-
-_ACTION_LABEL = {
-    "option": "选项",
-    "insert": "插入段落",
-    "background": "场景切换",
-    "ending": "结局",
-    "sensitivity": "演化修正",
-    "goto": "章节跳转",
-    "effect": "效果覆盖",
-    "fx": "窗口视效",
-    "mini_game": "小游戏",
-    "none": "条件标记",
-}
-
-
-def _render_trigger_record(entry: dict) -> str:
-    name = html.escape(str(entry.get("name", "")))
-    action_type = entry.get("action_type") or ""
-    label = _ACTION_LABEL.get(action_type, action_type or "未知")
-    head = f"<div class='rp-trigger-head'>⚡ 触发器「{name}」<span class='rp-trigger-tag'>{html.escape(label)}</span></div>"
-    body_parts = []
-    data = entry.get("action_data") or {}
-    if action_type == "option":
-        prompt = str(data.get("prompt", "")).strip()
-        if prompt:
-            body_parts.append(f"<div class='rp-trigger-body'>{html.escape(prompt)}</div>")
-        chosen = entry.get("choice_text")
-        if chosen is None:
-            chosen = entry.get("choice", "")
-        options = data.get("options") or []
-        if options:
-            items = []
-            for i, opt in enumerate(options):
-                text = str(opt.get("text", "") or opt.get("prompt", ""))
-                mark = ""
-                try:
-                    if entry.get("choice_index") is not None and int(entry["choice_index"]) == i:
-                        mark = " ✔"
-                except (TypeError, ValueError):
-                    pass
-                items.append(f"<li{' class=chosen' if mark else ''}>{html.escape(text)}{mark}</li>")
-            body_parts.append("<ul class='rp-options'>" + "".join(items) + "</ul>")
-        if chosen and not options:
-            body_parts.append(f"<div class='rp-trigger-body chosen'>玩家选择：{html.escape(str(chosen))}</div>")
-    elif action_type == "insert":
-        text = str(data.get("text", "")).strip()
-        if text:
-            body_parts.append(f"<div class='rp-trigger-body'>{html.escape(text)}</div>")
-    elif action_type == "ending":
-        end_name = str(data.get("name", "") or data.get("ending_text", "")).strip()
-        if end_name:
-            body_parts.append(f"<div class='rp-trigger-body rp-ending'>🏁 结局：{html.escape(end_name)}</div>")
-    elif action_type == "background":
-        img = entry.get("image_path_resolved") or data.get("image_path", "")
-        if img:
-            body_parts.append(f"<div class='rp-trigger-body'>🖼 背景切换为 {html.escape(os.path.basename(str(img)))}</div>")
-    elif action_type == "sensitivity":
-        attr = data.get("attr", "")
-        strength = data.get("strength", "")
-        if attr or strength != "":
-            body_parts.append(
-                f"<div class='rp-trigger-body'>属性 {html.escape(str(attr))} × 强度 {html.escape(str(strength))}</div>")
-    elif action_type == "goto":
-        target = str(data.get("chapter") or "").strip()
-        body_parts.append(
-            f"<div class='rp-trigger-body'>🚪 进入章节：{html.escape(target or '离开章节')}</div>")
-    elif action_type == "effect":
-        parts = []
-        if "filter" in data:
-            key = str(data.get("filter") or "").strip()
-            parts.append(f"滤镜 {key or '清除'}")
-        for _key, _label in (("bgm_level", "音乐档位"), ("bgm_volume", "音乐音量")):
-            if _key in data:
-                parts.append(f"{_label} {data.get(_key)}")
-                break
-        if "voice_fx" in data:
-            parts.append("语音效果" if data.get("voice_fx") else "语音效果（清除）")
-        if "sensitivity" in data:
-            parts.append("演化修正" if data.get("sensitivity") else "演化修正（清除）")
-        if parts:
-            body_parts.append(
-                f"<div class='rp-trigger-body'>✨ 章节效果覆盖："
-                f"{html.escape('、'.join(parts))}"
-                f"（{html.escape(str(data.get('duration', '')))} 步）</div>")
-    elif action_type == "fx":
-        fx_key = str(data.get("fx") or "").strip()
-        if fx_key:
-            body_parts.append(
-                f"<div class='rp-trigger-body'>✨ 窗口视效 {html.escape(fx_key)}"
-                f"（{html.escape(str(data.get('duration', '')))} 秒）</div>")
-    if not body_parts and action_type in ("none", "", None):
-        body_parts.append("<div class='rp-trigger-body muted'>（仅标记条件成立，无动作）</div>")
-    return head + "".join(body_parts)
-
-
-def _render_chapter_record(entry: dict) -> str:
-    """章节进入记录：章节自身没有条件，进入由触发器的跳转动作执行。"""
-    name = html.escape(str(entry.get("name", "")) or "无章节")
-    background = entry.get("background") or {}
-    image_path = str(background.get("image_path") or "")
-    tag = ""
-    if image_path:
-        tag = f"<span class='rp-trigger-tag'>🖼 {html.escape(os.path.basename(image_path))}</span>"
-    return f"<div class='rp-trigger-head'>📖 章节「{name}」{tag}</div>"
-
-
-def _render_ending_record(entry: dict) -> str:
-    """结局记录：回放/报告的最后一屏（图标名 + 结局正文）。"""
-    name = str(entry.get("name", "") or "").strip()
-    tag = f"<span class='rp-trigger-tag'>{html.escape(name)}</span>" if name else ""
-    text = str(entry.get("text", "") or "")
-    body = f"<div class='rp-trigger-body rp-ending'>{html.escape(text)}</div>" if text else ""
-    return f"<div class='rp-trigger-head'>🏁 结局{tag}</div>{body}"
-
-
-def _replay_counts(entries: list) -> tuple:
-    """回放文件的（步进段数, 触发器次数）。
-
-    章节进入、人物账本快照、回放身份、结局记录都不是「段」也不是「次触发」——
-    早前用 ``len(entries) - steps`` 顶替，快照（文件头部那条）会被多算一次。
-    """
-    steps = sum(1 for e in entries
-                if isinstance(e, dict) and not e.get("kind"))
-    triggers = sum(1 for e in entries
-                   if isinstance(e, dict) and e.get("kind") == "trigger")
-    return steps, triggers
-
-
-def _render_replay_entries(entries: list) -> str:
-    blocks = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        kind = entry.get("kind")
-        if kind in ("characters", "meta"):
-            # 人物账本快照与回放身份都不是剧情，导出不画（它们也不是一次"触发"）
-            continue
-        if kind == "trigger":
-            blocks.append(f"<div class='rp-item rp-trigger'>{_render_trigger_record(entry)}</div>")
-            continue
-        if kind == "chapter":
-            blocks.append(f"<div class='rp-item rp-trigger'>{_render_chapter_record(entry)}</div>")
-            continue
-        if kind == "ending":
-            blocks.append(f"<div class='rp-item rp-trigger'>{_render_ending_record(entry)}</div>")
-            continue
-        t = str(entry.get("type", ""))
-        label, cls = _TYPE_BADGE.get(t, ("未知", "t-unknown"))
-        text = str(entry.get("text", "") or "")
-        chips = []
-        step = entry.get("step")
-        if step is not None:
-            chips.append(f"<span class='rp-chip'>第 {html.escape(str(step))} 步</span>")
-        for key, name in (("intrusion_after", "介入度"), ("destruction_after", "破坏性")):
-            if key in entry:
-                before = entry.get(key.replace("_after", "_before"))
-                chips.append(
-                    f"<span class='rp-chip'>{name} {_fmt_num(before)} → {_fmt_num(entry[key])}</span>")
-        for k, v in dict(entry.get("custom_after") or {}).items():
-            b = dict(entry.get("custom_before") or {}).get(k)
-            chips.append(f"<span class='rp-chip'>{html.escape(str(k))} {_fmt_num(b)} → {_fmt_num(v)}</span>")
-        if entry.get("casualty_increase"):
-            chips.append(f"<span class='rp-chip chip-casualty'>☠ +{_fmt_num(entry['casualty_increase'])}</span>")
-        if "total_casualties_after" in entry:
-            chips.append(
-                f"<span class='rp-chip'>累计伤亡 {_fmt_num(entry['total_casualties_after'])}</span>")
-        chips_html = ""
-        if chips:
-            chips_html = "<div class='rp-chips'>" + "".join(chips) + "</div>"
-        blocks.append(
-            f"<div class='rp-item rp-step {cls}'>"
-            f"<span class='rp-badge {cls}'>【{label}】</span>"
-            f"<div class='rp-text'>{html.escape(text)}</div>"
-            f"{chips_html}</div>"
-        )
-    return "\n".join(blocks)
 
 
 # -----------------------------------------------------------------
@@ -1118,31 +942,191 @@ def _build_reports_section(report_files: list, show_casualties: bool,
     )
 
 
-def _build_replays_section(replay_files: list) -> str:
-    if not replay_files:
-        return "<p class='empty-hint'>暂无副本回放记录。</p>"
-    out = []
-    for path in replay_files:
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                entries = json.load(f)
-        except Exception as e:
-            print(f"[ArchiveExport] 回放读取失败 {path}: {e}")
+# -----------------------------------------------------------------
+# 旅居履历
+# -----------------------------------------------------------------
+
+
+def _build_world_history_section(state: CharacterSnapshot) -> str:
+    """旅居履历：她到过哪些世界（表格 + 尾注）；无记录返回空串。
+
+    这栏是"她到过多个维度"的唯一可见证据——有它，副本不必被提及也能被读者
+    感知；没有它，档案就是一张静态卡片。
+    """
+    entries = []
+    for row in (state.world_history or []):
+        if not isinstance(row, dict):
             continue
-        if not isinstance(entries, list):
+        name = str(row.get("name") or row.get("pack_id") or "").strip()
+        if not name:
             continue
-        title, date_part = _file_caption(path.replace(".replay.json", ".json"))
-        date_html = f"<span class='file-date'>{_esc(date_part)}</span>" if date_part else ""
-        steps, triggers = _replay_counts(entries)
-        meta = (f"<span class='file-meta'>{steps} 段" +
-                (f" · {triggers} 次触发" if triggers else "") + "</span>")
-        body = _render_replay_entries(entries)
-        out.append(
-            f"<details class='record-card replay-card'>"
-            f"<summary><span class='file-icon'>🏰</span>{_esc(title)}{meta}{date_html}</summary>"
-            f"<div class='replay-text'>{body}</div></details>"
-        )
-    return "\n".join(out)
+        entries.append({
+            "name": name,
+            "version": str(row.get("version") or "").strip(),
+            "first": str(row.get("first_at") or "")[:10],
+            "last": str(row.get("last_at") or "")[:10],
+            "born": bool(row.get("born")),
+        })
+    if not entries:
+        return ""
+    entries.sort(key=lambda e: e["first"])
+    rows = []
+    for item in entries:
+        born = "<span class='wt-born'>出身</span>" if item["born"] else ""
+        version = f" title='版本 {_esc(item['version'])}'" if item["version"] else ""
+        rows.append(
+            f"<tr><td>{_esc(item['name'])}{born}</td>"
+            f"<td class='wt-date'{version}>{_esc(item['first'] or '—')}</td>"
+            f"<td class='wt-date'>{_esc(item['last'] or '—')}</td></tr>")
+    return (
+        "<table class='world-table'>"
+        "<thead><tr><th>世界</th><th>首次记录</th><th>最近记录</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
+        "<p class='world-note'>同一世界可能被多次记录。</p>"
+    )
+
+
+# -----------------------------------------------------------------
+# 通讯节选与化名
+# -----------------------------------------------------------------
+
+#: 每条线程收录的消息条数（多了像卷宗，少了没内容）
+CHAT_EXCERPT_LIMIT = 24
+#: 化名的固定前缀：读者在不同条目里能认出同一个编号，但不该认成同一个人
+ALIAS_PREFIX = "K-"
+#: 单字词条不参与替换：会把正文撕碎，这类失守由起名侧负责
+_TERM_MIN_LENGTH = 2
+
+
+def _publish_alias(account_id: str, identity_id: str) -> str:
+    """化名 = ``K-`` + blake2b(账号盐 + 身份 id) 的前 2 字节，形如 ``K-3f7a``。
+
+    确定性、不落盘、不可逆；加了本地私有盐后，拿到世界包也枚举不出档案里的
+    编号对应哪个人口条目，两个玩家认领同一条目也不会撞号。
+    """
+    digest = hashlib.blake2b(f"{account_id}:{identity_id}".encode("utf-8"),
+                             digest_size=2).hexdigest()
+    return ALIAS_PREFIX + digest
+
+
+def _redact_terms(index: dict, user_name: str, nicks) -> list:
+    """脱敏词表（最长优先）：用户名、身份名含改名历史、身份标签、她对玩家的称呼。"""
+    terms = {str(user_name or "")}
+    for identity in index.values():
+        terms.add(identity.label)
+        terms.update(identity.former_labels or [])
+        terms.update(identity.tags or [])
+    terms.update(str(nick or "") for nick in (nicks or []))
+    clean = {term.strip() for term in terms
+             if isinstance(term, str) and len(term.strip()) >= _TERM_MIN_LENGTH}
+    return sorted(clean, key=len, reverse=True)
+
+
+def _redact_text(text: str, terms: list, alias: str) -> str:
+    """把词表里的每个词换成当前线程的化名（名字常长在句子里，不能只换标签）。"""
+    for term in terms:
+        text = text.replace(term, alias)
+    return text
+
+
+def _scan_terms(text: str, terms: list) -> dict:
+    """统计残留：返回 词 -> 次数。只用于提示，不回显上下文。"""
+    return {term: text.count(term) for term in terms if term and term in text}
+
+
+def _identity_file_readable(root: str) -> bool:
+    """身份文件读不出来时整栏跳过：连"要替换什么"都不知道，宁缺勿漏。
+
+    文件压根不存在不算故障——那只是还没有自定义身份，词表照样成立。
+    """
+    path = os.path.join(root, "user", "identities.json")
+    if not os.path.exists(path) and not os.path.exists(path + BACKUP_SUFFIX):
+        return True
+    return load_json_with_backup(path) is not None
+
+
+def _load_chat_threads(state: CharacterSnapshot, root: str) -> list:
+    """该角色已落盘的通讯线程（按最近一条消息倒序），已送达的消息才收录。"""
+    repo = ChatRepo(root)
+    threads = []
+    for identity_id in repo.thread_ids(state.giantess_id):
+        chat = repo.load(state.giantess_id, identity_id)
+        messages = [m for m in chat.messages
+                    if (m.text or "").strip() and m.status != "queued"]
+        if not messages:
+            continue
+        messages.sort(key=lambda m: (m.created_at or "", m.id or ""))
+        threads.append({"identity_id": identity_id, "chat": chat,
+                        "messages": messages})
+    threads.sort(key=lambda t: t["messages"][-1].created_at or "", reverse=True)
+    return threads
+
+
+def _build_chats_section(threads: list, terms: list, index: dict,
+                         aliases: tuple) -> tuple:
+    """通讯节选：一条线程一块，块内以化名代替玩家，返回 (HTML, 消息数, 块数)。"""
+    blocks = []
+    shown_total = 0
+    for thread, alias in zip(threads, aliases):
+        messages = thread["messages"]
+        shown = messages[-CHAT_EXCERPT_LIMIT:]
+        identity = index.get(thread["identity_id"])
+        world = (getattr(identity, "world", "") or "").strip()
+        lines = []
+        for message in shown:
+            text = _redact_text(message.text or "", terms, alias)
+            # 只有玩家一侧需要署名：另一边恒是她，逐条重复她的名字只是噪声
+            who = (f"<span class='chat-who'>{_esc(alias)}</span>"
+                   if message.role == "user" else "")
+            lines.append(
+                f"<div class='chat-line {_esc(message.role)}'>{who}"
+                f"<span class='chat-text'>{_esc(text)}</span></div>")
+        hidden = len(messages) - len(shown)
+        more = (f"<div class='chat-more'>已节选 {hidden} 条，完整记录不公开。</div>"
+                if hidden else "")
+        first = str(shown[0].created_at or "")[:10]
+        last = str(shown[-1].created_at or "")[:10]
+        meta = ([f"记录于 {_esc(world)}"] if world else []) + [
+            f"{_esc(first)} — {_esc(last)}", f"共 {len(shown)} 条"]
+        blocks.append(
+            "<div class='chat-thread'>"
+            f"<div class='chat-head'>通讯对象<span class='ch-alias'>{_esc(alias)}</span>"
+            f"<span class='chat-meta'>{' · '.join(meta)}</span></div>"
+            f"<div class='chat-lines'>{''.join(lines)}</div>{more}</div>")
+        shown_total += len(shown)
+    return "".join(blocks), shown_total, len(blocks)
+
+
+class ArchiveResidueError(Exception):
+    """替换后仍能在成品里查到原始词条：导出前需要玩家确认。
+
+    ``hits`` 为 ``[{"section", "term", "count"}]``：只报栏目与次数，不回显上下文。
+    """
+
+    def __init__(self, hits: list):
+        self.hits = hits
+        super().__init__(f"仍有 {sum(h['count'] for h in hits)} 处未脱敏的名字")
+
+
+def _residue_hits(doc: str, fragments: dict, terms: list) -> list:
+    """成品全文扫一遍词表；命中的按栏目归因（模板里的零散命中记为「页面其他」）。"""
+    total = _scan_terms(doc, terms)
+    if not total:
+        return []
+    hits = []
+    accounted = {}
+    for label, fragment in fragments.items():
+        for term, count in _scan_terms(fragment, terms).items():
+            hits.append({"section": label, "term": term, "count": count})
+            accounted[term] = accounted.get(term, 0) + count
+    leftover = {term: count - accounted.get(term, 0)
+                for term, count in total.items()
+                if count - accounted.get(term, 0) > 0}
+    if leftover:
+        hits.append({"section": "页面其他",
+                     "term": "、".join(sorted(leftover)),
+                     "count": sum(leftover.values())})
+    return hits
 
 
 def _build_bio_section(state: CharacterSnapshot,
@@ -1150,7 +1134,7 @@ def _build_bio_section(state: CharacterSnapshot,
     """wiki 式人物简介栏：以连贯文本讲述个人简介、生成信息、作息与
     活动范围观察及达成的重要事件。
 
-    末尾附“内部设定”折叠卡（隐藏简介）与人物形象图，仅当有内容时渲染。
+    末尾附「未经证实的说法」折叠卡（隐藏简介）与人物形象图，仅当有内容时渲染。
     """
     name_part = _esc(state.name)
     if state.nick:
@@ -1182,18 +1166,15 @@ def _build_bio_section(state: CharacterSnapshot,
     if profile_para:
         paras.append(profile_para)
 
+    # 结局只留名称与时间：结局正文是副本内部的产物，外部记录者拿不到
     endings = state.achieved_endings or []
     if endings:
         parts = [f"在已记录的探索历程中，{name_part}共达成 {len(endings)} 起重要事件："]
         for e in endings:
             ename = _esc(e.get("name", "未命名事件"))
-            etext = _esc(e.get("ending_text", "")).rstrip("。")
             at = _esc(str(e.get("achieved_at", ""))[:19].replace("T", " "))
-            sentence = (f"<span class='bio-date'>{at}</span>，"
-                        f"达成<strong class='bio-event'>「{ename}」</strong>")
-            if etext:
-                sentence += f"——{etext}"
-            parts.append(sentence + "。")
+            parts.append(f"<span class='bio-date'>{at}</span>，"
+                         f"达成<strong class='bio-event'>「{ename}」</strong>。")
         paras.append("<p class='bio-p'>" + "".join(parts) + "</p>")
     else:
         paras.append(
@@ -1202,8 +1183,10 @@ def _build_bio_section(state: CharacterSnapshot,
     if state.intro_hidden:
         paras.append(
             "<details class='record-card secret bio-secret'><summary>"
-            "<span class='file-icon'>🔒</span>内部设定（隐藏简介）</summary>"
-            f"<div class='intro-text bio-secret-text'>{_esc(state.intro_hidden)}</div></details>"
+            "<span class='file-icon'>🔒</span>未经证实的说法</summary>"
+            "<div class='intro-text bio-secret-text'>"
+            "<span class='bio-secret-note'>以下内容来源不明，GtsWiki 未能核实。</span>"
+            f"{_esc(state.intro_hidden)}</div></details>"
         )
 
     gallery_html = (gallery_html or "").strip()
@@ -1277,21 +1260,69 @@ def _rank_tier(height) -> int:
     return min(5, max(0, int(math.log10(h))))
 
 
+@dataclass
+class ArchiveExportResult:
+    """档案导出结果：写入路径与档案实际收录了什么（供界面提示）。
+
+    ``aliases`` 只收本次真正发布了通讯的化名，顺序与档案里的块序一致。
+    """
+
+    path: str
+    chat_messages: int = 0
+    chat_threads: int = 0
+    aliases: tuple = ()
+
+    def summary(self) -> str:
+        """成功提示的一行摘要（不含路径，路径由调用方拼）。"""
+        bits = []
+        if self.chat_messages:
+            if len(self.aliases) <= 3:
+                who = "化名 " + "、".join(self.aliases)
+            else:
+                who = f"{len(self.aliases)} 位通讯对象，均以化名出现"
+            bits.append(f"{self.chat_messages} 条通讯节选（{who}）")
+        if not bits:
+            return "档案已导出。"
+        return "档案已导出：含 " + "、".join(bits) + "。"
+
+
+def _archive_settings(root: str) -> dict:
+    """档案侧的共享设置（收录通讯、展示履历）；读不到就按默认值走。"""
+    try:
+        return SettingsRepo(root).load() or {}
+    except Exception as e:
+        print(f"[ArchiveExport] 设置读取失败，按默认值导出: {e}")
+        return {}
+
+
+def residue_prompt(hits: list) -> str:
+    """残留命中时的确认文案：只报栏目、次数与词，不回显上下文。"""
+    lines = [f"「{hit['section']}」{hit['count']} 处：{hit['term']}" for hit in hits[:8]]
+    if len(hits) > 8:
+        lines.append(f"……另有 {len(hits) - 8} 项")
+    return ("档案里仍有你或你的身份名没有被化名替换：\n" + "\n".join(lines)
+            + "\n\n仍要导出吗？")
+
+
 def export_character_mhtml(state: CharacterSnapshot, file_path: str,
                            show_casualties: bool = True,
-                           _base_uri: str = None) -> str:
-    """把角色导出为单文件 HTML 档案（图片以 data URI 内嵌），返回写入路径。
+                           allow_residue: bool = False,
+                           data_dir: str = None,
+                           _base_uri: str = None) -> ArchiveExportResult:
+    """把角色导出为单文件 HTML 档案（图片以 data URI 内嵌）。
 
-    `_base_uri` 保留以兼容旧调用，当前不再使用。
+    ``data_dir`` 为空时用产品数据目录（测试与预览工具可传临时目录）。
+    收录通讯时会对成品全文扫一遍脱敏词表，命中残留且 ``allow_residue`` 为假
+    就抛 :class:`ArchiveResidueError`——先问玩家，再决定导出还是取消。
+    ``_base_uri`` 保留以兼容旧调用，当前不再使用。
     """
-    char_dir = _char_dir(state)
+    root = data_dir or _default_data_dir()
+    char_dir = _char_dir(state, root)
     avatar_dir = os.path.join(char_dir, "avatar")
     report_dir = os.path.join(char_dir, "报告")
-    replay_dir = os.path.join(char_dir, "回放")
 
     avatar_files = _list_images(avatar_dir)
     report_files = _list_dir(report_dir, (".txt",))
-    replay_files = _list_dir(replay_dir, (".replay.json",))
 
     gallery_items = []
     img_entries = []  # (src, 修改时间文本)
@@ -1311,15 +1342,39 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
     gallery_html = ("".join(gallery_items) if gallery_items
                     else "<p class='empty-hint'>暂无形象图。</p>")
 
+    settings = _archive_settings(root)
     bio_html = _build_bio_section(state, gallery_html, len(avatar_files))
+    sizes_html = _build_sizes_section(state)
+    reports_html = _build_reports_section(
+        report_files, show_casualties,
+        # 兼容旧构造路径：快照对象可能没有地标字段（AttributeError）
+        _landmark_popup_info(getattr(state, "landmark_durability", None) or {},
+                             getattr(state, "landmark_addresses", None) or {}))
+    worlds_html = (_build_world_history_section(state)
+                   if settings.get("world_history_enabled", True) else "")
+
+    chats_html, chat_messages, chat_blocks, aliases, terms = "", 0, 0, (), []
+    if (settings.get("archive_include_chats", True)
+            and _identity_file_readable(root)):
+        index = identity_index(root)
+        threads = _load_chat_threads(state, root)
+        terms = _redact_terms(index, settings.get("user_name", ""),
+                              [t["chat"].user_nick for t in threads])
+        account_id = AccountRepo(root).account_id()
+        aliases = tuple(_publish_alias(account_id, t["identity_id"])
+                        for t in threads)
+        chats_html, chat_messages, chat_blocks = _build_chats_section(
+            threads, terms, index, aliases)
 
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     nav_items = [("analysis", "灾害分析"), ("bio", "人物简介"),
                  ("sizes", "物理信息")]
     if report_files:
         nav_items.append(("reports", f"测量报告（{len(report_files)}）"))
-    if replay_files:
-        nav_items.append(("replays", f"事件记录（{len(replay_files)}）"))
+    if worlds_html:
+        nav_items.append(("worlds", "旅居履历"))
+    if chats_html:
+        nav_items.append(("chats", f"通讯节选（{chat_blocks}）"))
     nav_html = "".join(f"<a href='#{anchor}'>{label}</a>" for anchor, label in nav_items)
 
     doc = _render_template(
@@ -1335,17 +1390,26 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
         analysis_hidden="" if show_casualties else " sec-hidden",
         bio=bio_html,
         base_height=_esc(format_size(state.height)),
-        sizes=_build_sizes_section(state),
-        reports=_build_reports_section(
-            report_files, show_casualties,
-            # 兼容旧构造路径：快照对象可能没有地标字段（AttributeError）
-            _landmark_popup_info(getattr(state, "landmark_durability", None) or {},
-                                 getattr(state, "landmark_addresses", None) or {})),
-        replays=_build_replays_section(replay_files),
+        sizes=sizes_html,
+        reports=reports_html,
+        worlds=worlds_html,
+        worlds_hidden="" if worlds_html else " sec-hidden",
+        chats=chats_html,
+        chats_hidden="" if chats_html else " sec-hidden",
         exported_at=now_str,
     )
+
+    if chats_html:
+        hits = _residue_hits(doc, {"人物简介": bio_html, "物理信息": sizes_html,
+                                   "测量报告": reports_html, "旅居履历": worlds_html,
+                                   "通讯节选": chats_html},
+                             terms)
+        if hits and not allow_residue:
+            raise ArchiveResidueError(hits)
 
     os.makedirs(os.path.dirname(os.path.abspath(file_path)) or ".", exist_ok=True)
     with open(file_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(doc)
-    return file_path
+    return ArchiveExportResult(path=file_path, chat_messages=chat_messages,
+                               chat_threads=chat_blocks, aliases=aliases)
+
