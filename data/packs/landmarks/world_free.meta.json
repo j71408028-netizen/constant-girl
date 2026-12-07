@@ -1,0 +1,17 @@
+{
+  "schema": "gg.landmarks/1",
+  "id": "world_free",
+  "title": "全球地标",
+  "author": "XiaoCui",
+  "namespace": "",
+  "version": "2.0.0 beta",
+  "content_hash": "sha256:6a811ad144f17ed77596b019ca2c249a545d6685d05215316897a171ae735777",
+  "updated_at": "2026-12-07T17:41:32",
+  "source": {
+    "kind": "local"
+  },
+  "status": "stable",
+  "tags": [],
+  "traits": [],
+  "language": "zh-CN"
+}
