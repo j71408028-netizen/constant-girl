@@ -26,9 +26,10 @@
 | 你是 | 先读 | 再读 |
 |---|---|---|
 | 玩家 | [`../README.md`](../README.md)「快速开始」 | [`designs/README.md`](designs/README.md) |
-| 想理解程序整体为什么这样设计 | [`design_philosophy.md`](design_philosophy.md)（常驻的她 / 观测面 / 不做什么） | [`tone.md`](tone.md)（名字与取材表的定调）、[`designs/README.md`](designs/README.md)（机制全景） |
+| 想理解程序整体为什么这样设计 | [`design_philosophy.md`](design_philosophy.md)（常驻的她 / 观测面 / 不做什么） | [`tone.md`](tone.md)（官方资源的调性基准，这一篇的姊妹篇）、[`designs/README.md`](designs/README.md)（机制全景） |
 | 写界面文案 / 提示词 | [`terminology.md`](terminology.md) | [`designs/README.md`](designs/README.md) |
-| 写名字 / 昵称 / 称呼 / 描述风格 | [`tone.md`](tone.md)（定调：调性 × 用心度） | [`designs/resources.md`](designs/resources.md)（落到 `names.csv` / `nicks.csv` 的写法与现状） |
+| 写名字 / 昵称 / 称呼 / 描述风格 | [`tone.md`](tone.md)（定调：官方资源的调性基准） | [`resources/README.md`](resources/README.md)（具体资源的写法与现状：`mat_default.md` / `quips_events.md`） |
+| 查某份官方文本资源现在是什么状况 | [`resources/README.md`](resources/README.md) | [`designs/resources.md`](designs/resources.md)（字段、回落与校验） |
 | 在 Linux / macOS 上跑 | [`platforms.md`](platforms.md) | 根 [`../README.md`](../README.md)「平台支持」 |
 | 做资源包 / 世界包 / 小游戏 | [`designs/README.md`](designs/README.md) | [`designs/behaviors/dev-guide.md`](designs/behaviors/dev-guide.md) |
 | 写副本方案 / 改副本引擎 | [`designs/dungeon/script.md`](designs/dungeon/script.md)（方案作者）；[`dungeon_engine.md`](dungeon_engine.md)（改引擎） | [`dungeon_window.md`](dungeon_window.md)（改窗口） |
@@ -37,9 +38,11 @@
 
 ## 约定
 
-1. 文档平铺在本目录，机制类收在 `designs/`；`designs/` 的 README 是它的组内入口。
+1. 文档平铺在本目录，机制类收在 `designs/`、文本资源的写法与现状收在 `resources/`；
+   两组的 README 分别是组内入口。
 2. 现状文档只写「现在是什么」；历史不进仓库（蒸馏后留在 git 历史），现状文档里
-   只留结论，不展开叙述。
+   只留结论，不展开叙述。`resources/` 各页末尾的「沿革」不算历史：只记改过判法的
+   事与原因，一行一条，不写日期与轮次。
 3. `designs/` 按**机制目录式**组织：机制目录的 `README.md` 是全景页，细节页从那里
    进入；未拆分的机制仍是单篇，前半全景、后半开发事项（详见该组 README）。
 4. 新增文档前先过上面四条判据；跨组引用用相对链接，别复制正文。

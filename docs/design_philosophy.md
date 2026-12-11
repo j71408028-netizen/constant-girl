@@ -5,7 +5,8 @@
 > 不同观测面**；并且明确哪些方向不做。
 >
 > 这一篇不教某个按钮在哪，也不替代机制文档。名字、昵称、称呼与描述风格的定调看
-> [tone.md](tone.md)；具体机制从 [designs/README.md](designs/README.md) 进。
+> [tone.md](tone.md)，某一组具体资源写成了什么样看
+> [resources/README.md](resources/README.md)；具体机制从 [designs/README.md](designs/README.md) 进。
 
 一句话：**不是生成一个巨大娘，而是维持一个巨大娘在世界中的长期存在；不是做一款游戏，
 而是做一台能观察她、书写她、进入她的创作工具。**
@@ -194,6 +195,7 @@
 ## 9. 相关文档
 
 - 名字、昵称、称呼、描述风格的定调：[tone.md](tone.md)
+- 具体官方文本资源的写法与现状：[resources/README.md](resources/README.md)
 - 角色演化与长期行为：[designs/character/README.md](designs/character/README.md)、
   [evolution.md](designs/character/evolution.md)、[time.md](designs/character/time.md)
 - 副本机制与引擎：[designs/dungeon/README.md](designs/dungeon/README.md)、
