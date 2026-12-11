@@ -1,15 +1,17 @@
 {
   "schema": "gg.materials/1",
   "id": "default",
-  "title": "",
-  "author": "",
+  "title": "默认取材表",
+  "author": "XiaoCui",
   "namespace": "",
-  "version": "0.0.0",
-  "content_hash": "sha256:22d0bf2bae620f8af0d0a0686ebb1e9aee16132ca4eb64e8b7d068715b5be90f",
-  "updated_at": "2026-12-01T01:39:14+08:00",
-  "source": {},
-  "status": "draft",
+  "version": "2.0.0",
+  "content_hash": "sha256:782e85969312933dc05eecaa2d95c77cafd2c342462f1c2634a10a5338af6f3d",
+  "updated_at": "2026-12-11T23:49:20",
+  "source": {
+    "kind": "local"
+  },
+  "status": "stable",
   "tags": [],
   "traits": [],
-  "language": ""
+  "language": "zh-CN"
 }

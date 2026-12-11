@@ -1,12 +1,17 @@
 {
   "schema": "gg.quips/1",
   "id": "events",
-  "author": "",
+  "title": "事件式叙述",
+  "author": "XiaoCui",
   "namespace": "",
-  "version": "0.0.0",
+  "version": "2.0.0",
   "content_hash": "sha256:95ce614fefa42e82009b4be04b0e9d08e49b7099334d6a71d5a5df41e550a480",
-  "updated_at": "2026-12-11T19:21:03",
-  "source": {},
-  "status": "draft",
-  "tags": []
+  "updated_at": "2026-12-11T23:49:20",
+  "source": {
+    "kind": "local"
+  },
+  "status": "stable",
+  "tags": [],
+  "traits": [],
+  "language": "zh-CN"
 }
