@@ -620,7 +620,7 @@ def platform_names() -> tuple[str, str]:
 def tag_annotation(tag: str) -> str:
     r = subprocess.run(
         ["git", "for-each-ref", "--format=%(contents)", f"refs/tags/{tag}"],
-        cwd=ROOT, capture_output=True, text=True)
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     return r.stdout.strip()
 
 
