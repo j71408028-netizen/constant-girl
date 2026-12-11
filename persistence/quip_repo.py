@@ -235,7 +235,8 @@ class QuipRepo:
                 "描述风格仍是旧版单文件布局: "
                 + "、".join(legacy)
                 + "；请运行「迁移旧版数据」入口完成迁移"
-                + "（源码运行：python scripts/migrate_v1_to_v2.py --apply）")
+                + "（打包版：双击「迁移旧版数据」启动器或运行主程序 migrate；"
+                + "源码：python scripts/migrate_v1_to_v2.py --apply）")
         styles = _merged_styles(self._world_state, _TYPE, self._free_dir)
         if not styles and not self._owns_pack():
             self._create_defaults()
@@ -264,7 +265,8 @@ class QuipRepo:
             raise ValueError(
                 f"描述风格 {style_name!r} 仍是旧版单文件布局: {legacy}；"
                 "请运行「迁移旧版数据」入口完成迁移"
-                "（源码运行：python scripts/migrate_v1_to_v2.py --apply）")
+                "（打包版：双击「迁移旧版数据」启动器或运行主程序 migrate；"
+                "源码：python scripts/migrate_v1_to_v2.py --apply）")
         return read_quips_csv(self._csv_path(style_name), style_name)
 
     def load_merged(self, style_names: List[str]) -> Dict:
@@ -356,7 +358,8 @@ class QuipRepo:
             raise ValueError(
                 f"描述风格 {old_name!r} 仍是旧版单文件布局；"
                 "请运行「迁移旧版数据」入口完成迁移"
-                "（源码运行：python scripts/migrate_v1_to_v2.py --apply）")
+                "（打包版：双击「迁移旧版数据」启动器或运行主程序 migrate；"
+                "源码：python scripts/migrate_v1_to_v2.py --apply）")
         else:
             raise ValueError(f"风格 '{old_name}' 不存在")
         _rename_addr(self._free_dir, old_name, new_name)
