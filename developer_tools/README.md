@@ -32,7 +32,7 @@
 | `archive_preview.py` | 角色档案导出 | ⏸ **HTML 档案模板暂不开放**——当前只服务核心开发者调模板，尚不作为资源开发者的扩写点 |
 | `evolution_dump.py` | 演化模型 | ✅ 可加载行为包（`--pack` / `--world`）——不用建世界包、不用开局，直接看行为包对演化的覆盖效果；不指定包时只反映核心演化模型自身的改动 |
 | `behavior_hooks_report.py` | 行为包钩子 | ✅ 写行为包前先看一眼：按 scope 列出全部可覆盖目标（细度 / 层级 / 签名 / 常量默认值），`--json` 给机器可读目录；`evolution_dump.py --list-hooks` 同一入口 |
-| `nickname_report.py` | 昵称表抽取碰撞 | ✅ 改完昵称表的权重 / 槽位后，看反复抽取会不会撞名：行级与文本级有效池、生日曲线（理论 + 蒙特卡洛）、归一化与序列相似度口径的近似重复，`--json` 机器可读。口径与 `NameRepo` / `CreationService` 一致，`--group` 换表 |
+| `nickname_report.py` | 昵称表（配比 / 手感 / 碰撞） | ✅ 三个昵称工具已合一。改完昵称表的权重 / 槽位后，用子命令看三件事：`buckets` 按调性 / 用心度 / 族看配比，`preview` 连抽看真实昵称，`collision` 看反复抽取的重复与近似重复。共用 `NameRepo` 口径，`--json` 机器可读；旧命令名 `nickname_buckets.py` 保留为兼容入口 |
 
 ## 命名：`<领域>_<输出>.py`
 
@@ -56,7 +56,7 @@
 | `lens_preview.py` | 聊天话题视角 | 简略报告 | 改完 `services/chat/topic_kinds.py`（类型定义）或 `topic_lens.py`（字段目录）后，对真实存档逐类型打印"此刻给 AI 的信息"，附取用/挡掉账本；`--kind X --full` 可看整份系统提示词，`--out` 另存到 `_out/lens_preview/` |
 | `chat_session_preview.py` | 聊天会话 | 打开预览（控制台） | 在控制台里跟角色**实际聊天**，每轮打印视角账本（取用/挡掉/预算）、话题变化、属性与原始 JSON；`/topic` 锁定类型、`/attitude` 验证隐藏介绍门槛、`/reroll` 同前提重掷。默认在 `_out/` 沙盒里聊，**不写 `data/`** |
 | `evolution_dump.py` | 演化模型 | 详细产物 | 演化模型二阶退化模拟（**角点 + 默认性格表**，可 `--pack` / `--world` 加载行为包），出 PNG 与 `report.md`；需要 matplotlib |
-| `nickname_report.py` | 昵称表抽取碰撞 | 简略报告 | 用与 `NameRepo` / `CreationService` 相同的口径（按 `nick_weight` 加权有放回抽行 + `substitute_N` 填槽），测算反复抽取时重复 / 近似重复的统计学情况：行级 / 文本级 / 归一化有效池、抽 k 次至少一次重复的生日曲线（泊松近似 + 蒙特卡洛，种子可复现）、去符号归一化与序列相似度 ≥ 阈值的近似对。缺省只打 stdout，不落盘；`--group` 换取材表、`--min-sim` 调近似阈值、`--json` 机器可读。衡量的是"改权重能否降低撞名率"，不是判定门禁 |
+| `nickname_report.py` | 昵称表 | 简略报告 | 三个昵称工具合一，共用 `NameRepo` / `CreationService` 口径（按 `nick_weight` 加权有放回抽行 + 填槽）。不带子命令时按旧行为跑 `collision`：行级 / 文本级 / 归一化有效池、生日曲线（理论 + 蒙特卡洛）、归一化与序列相似度近似对，`--json` 机器可读。`buckets` 按调性 / 用心度 / 族统计权重配比与供水比，`--appellation` 附称呼池报告；`preview` 连抽看真实昵称与重复标记（`-c` 只抽一次出统计）。缺省只打 stdout，不落盘。`nickname_buckets.py` 是 `buckets` 的兼容入口，命令名被 `tone.md` 等正式文档引用 |
 
 ## 产物统一写 `_out/`（整目录不入库）
 
@@ -120,7 +120,7 @@ stdout，都不产生需要排除的文件。例外是 `chat_session_preview.py`
 
 ## 附录：现有文件的 module docstring 覆盖
 
-规范第 1 条是硬要求，本目录 8 个 `.py` 目前 **全部有模块 docstring**，新增文件请保持。
+规范第 1 条是硬要求，本目录 10 个 `.py` 目前 **全部有模块 docstring**，新增文件请保持。
 核对方法：
 
 ```bash
@@ -150,3 +150,10 @@ PY
 已在根 `.gitignore` 里排除。档位的名字与区间（`small`…`colossal`）由主程序
 `core/logic/sizing.py` 定，profile 只填每档的 `can` / `anchor` / `limits`，`doctor` 会与主程序比对；
 写哪几档随题材，缺档位不报错，只提示。
+
+`nickname_preview.py`（手感预览）与 `nickname_report.py` / `nickname_buckets.py`（碰撞 / 配比）
+2026-12 合并为 `nickname_report.py` 的三个子命令 `preview` / `collision` / `buckets`，统一注释头
+解析与 `NameRepo` 口径。`nickname_buckets.py` 保留为薄封装——命令名被 `docs/tone.md` §6、
+`docs/designs/resources.md`、`docs/resources/README.md` 引用，参数不变，实现全在主文件。
+`quip_pool_report.py`（槽位池交叉填充）曾短暂加入又撤回：当前语料虽有槽位标记，但槽位体系正在
+随描述重构调整，先不单列工具；需要时按 `quip_report.py` 的 lint 结论直接读 `quips.csv`。
