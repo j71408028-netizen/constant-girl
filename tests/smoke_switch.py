@@ -334,7 +334,11 @@ def main():
         panel_state = {}
 
         def _drive_settings_dialog():
-            dialog = manager.settings_dialog
+            # SettingsDialog 在构造里就进入 wait_window()，manager.settings_dialog
+            # 要等对话框关掉后才赋值；这里直接从根窗口的子级找当前对话框。
+            from ui.settings import SettingsDialog
+            dialog = next((child for child in root.winfo_children()
+                           if isinstance(child, SettingsDialog)), None)
             panel_state["built"] = dialog is not None
             if dialog is None:
                 return

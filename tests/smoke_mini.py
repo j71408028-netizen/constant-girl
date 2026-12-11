@@ -113,6 +113,10 @@ def main():
         settings["always_on_top"] = False
         settings["use_preview_image_as_avatar"] = True
         settings["show_all_details"] = False
+        # 规模档位按 10^x 直接出身高；rel_giant 会再乘 1.6 倍参照身高，
+        # 下面的「100~1000 米」断言只对 appear 成立。固定世界设定，避免
+        # 本机设置改变断言口径。
+        settings["world_setting"] = "appear"
         settings.pop("window_geometry", None)
 
         world_manager = WorldManager(data_dir="data")
@@ -152,23 +156,26 @@ def main():
               px.block_bar(50, 100, 10))
 
         # ---------- 调查 ----------
-        styles_before = list(context.selected_styles)
-        quips_before = list(context.selected_quip_styles)
+        initial_styles = list(context.selected_styles)
+        initial_quips = list(context.selected_quip_styles)
         app.investigate()
         root.update_idletasks()
         inv = app.investigation
         check("调查掷出剧本", inv.has_scenario, inv.scenario_id)
         check("调查掷出取材表", inv.has_material, inv.material_table)
         check("调查不改写风格选择",
-              context.selected_styles == styles_before
-              and context.selected_quip_styles == quips_before,
+              context.selected_styles == initial_styles
+              and context.selected_quip_styles == initial_quips,
               f"{context.selected_styles} / {context.selected_quip_styles}")
         check("地标数据非空", len(context.merged_landmarks) > 0,
               f"{len(context.merged_landmarks)} 个地标")
         check("重复调查不报错", _repeat_investigate(app))
 
         # ---------- 创建角色 ----------
-        app.params_panel.name_var.set("冒烟少女")
+        # 姓名与称呼共用一个翻面输入框：真正被提交的是当前面的输入，
+        # 直接写 name_var 会被 get_params() 的 _sync_face() 覆盖回默认值。
+        app.params_panel.update_name_face("name")
+        app.params_panel._face_var.set("冒烟少女")
         app.params_panel.scale_row.set_value((2, 3))
         app.create_character()
         root.update_idletasks()
@@ -276,7 +283,7 @@ def main():
         metas = app.challenge_service.get_all_metas()
         check("挑战包已被识别", any(m.get("pack_base") == challenge_name for m in metas))
 
-        styles_before = list(context.selected_styles)
+        challenge_styles_before = list(context.selected_styles)
 
         # 顶栏入口：列表 → 详情 → 「进入挑战」才装配副本。
         _LAST_CALL["kwargs"] = None
@@ -302,12 +309,16 @@ def main():
         check("挑战包性格已还原为对象",
               call["personality"].name == app.current_state.personality.name,
               call["personality"].name)
-        check("挑战包风格已还原", context.selected_styles == styles_before,
+        check("挑战包风格已还原",
+              context.selected_styles == challenge_styles_before,
               str(context.selected_styles))
         app.pop_screen()          # 退出挑战列表，回到主界面
 
         # ---------- 整窗换屏 ----------
         _check_screens(app, settings)
+        # 前面为了稳定出对比，临时把风格收窄到地标最多的那一份；换屏检查
+        # 恢复玩家原本的选择，避免角色位置演化后无路可走被误判成界面故障。
+        context.update_styles(initial_styles, initial_quips)
         check("换屏之后主界面仍可用", _still_reports(app))
 
         # ---------- 副本链路实测（真实窗口） ----------
@@ -335,8 +346,11 @@ def main():
         check("副本结束后挂件恢复显示", outcome["restored"] == "normal",
               str(outcome["restored"]))
         check("副本结束后活动窗口已注销", outcome["unregistered"] is True)
+        # 限帧钩子等价于用户点关闭：还没走到结局时收尾弹框是「放弃本次副本」
+        # 的确认，不一定是结局后的 info。这里只验弹框确实经宿主端口发出。
         check("收尾提示经宿主弹框端口发出",
-              any(kind == "info" for kind, _t, _m in outcome["dialog_calls"]),
+              any(kind in ("info", "ask")
+                  for kind, _t, _m in outcome["dialog_calls"]),
               str(outcome["dialog_calls"])[:80])
         if ap_before is not None:
             ap_after = app.current_state.action_points
@@ -503,6 +517,12 @@ def _check_screens(app, settings):
 
 
 def _still_reports(app):
+    state = app.current_state
+    if state is not None:
+        # 报告会把位置演化成具体地址；随机走到无路可走的地址是合法业务状态，
+        # 这一步只验换屏后报告链路仍可用，所以先清空位置让它重新锚定。
+        state.position = ""
+        state.action_points = 100
     app.generate_report()
     return app.report_view.last_report is not None
 
@@ -526,8 +546,9 @@ def _install_dungeon_stub():
 
     real_params = set(inspect.signature(
         dungeon_window.DungeonSessionWindow.__init__).parameters) - {"self"}
-    # spawner 自己消费、不会传进窗口构造的参数：视口基准覆盖 client_size
-    real_params |= {"client_size"}
+    # spawner / 子进程宿主消费、不会传进窗口构造的参数：视口基准覆盖
+    # client_size；挑战包素材根由 dungeon_child_host 取出后交给方案仓库。
+    real_params |= {"client_size", "asset_root"}
     _SIGNATURE_PARAMS["names"] = real_params
     _REAL_WINDOW["cls"] = dungeon_window.DungeonSessionWindow
 
