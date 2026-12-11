@@ -1,15 +1,15 @@
-# v2.0.0 变更记录（v1.0.0 → 2026-11-09，alpha 全程 + beta 起点）
+# v2.0.0 变更记录（v1.0.0 → 2026-12-11，alpha / beta 全程）
 
-本文记录 `v1.0.0`（2026-10-09）之后到 `HEAD`（2026-11-09）之间的全部变更。
+本文记录 `v1.0.0`（2026-10-09）之后到 `HEAD`（2026-12-11）之间的全部变更。
 
 **本文不是一次发布的说明。** 这段区间**没有任何标签**（`git tag -l` 只有 `v1.0.0` 与
 `v1.0.0-preview`），但**版本号是真实的**：`paths.APP_VERSION` 在 `a35fc89`（2026-10-05）
 从 `1.0.0 preview` 改成 `2.0.0 alpha`，并在整段区间内一直保持 alpha，直到
-2026-11-09 改成 `2.0.0 beta`（该次改动**尚未提交**）。
+`5ea03dd`（2026-11-09）改成 `2.0.0 beta`，2026-12-11 版本定稿为 `2.0.0`。
 
 > **版本号与分界的一致性原则**：分界提交的选择必须与版本号改动**同向且不早于它**——
 > alpha 只能标在改号之后的提交上，beta 同理。本文严格按此执行：
-> 所有 alpha 段起点都 ≥ `a35fc89`，且 beta 目前只有一个起点，没有任何历史改动被算作 beta。
+> 所有 alpha 段起点都 ≥ `a35fc89`，beta 段起点 ≥ `5ea03dd`。
 
 > **关于 1.x**：区间前段（`db559a6`~`a35fc89` 之前）一度按功能世代规划过 `v1.1.0`~`v1.4.0`，
 > 那套划分已作废——alpha 后期把那些设计推翻重做。当前口径：`v1.0.0` 之后**直接进 2.0 线**，
@@ -18,20 +18,19 @@
 | 项目 | 基线 | 当前 |
 |---|---|---|
 | 标签 | `v1.0.0`（附注标签） | 无（`v2.0.0` 未发布） |
-| 定型提交 | `9785356` | `54cba4d` |
-| 日期 | 2026-10-09 | 2026-11-09 |
-| 版本号（`paths.APP_VERSION`） | `1.0.0` | `2.0.0 beta` |
-| 提交差距 | — | 领先 **284 个提交**（无分叉） |
-| 变更规模 | — | **425 个文件、+106331 / −13317 行**（含 `v1.0.0` 代码在同日内被改名 / 移动造成的重复计入，见附注） |
+| 定型提交 | `9785356` | `HEAD`（v2.0.0 定稿；统计至 `f609e41`） |
+| 日期 | 2026-10-09 | 2026-12-11 |
+| 版本号（`paths.APP_VERSION`） | `1.0.0` | `2.0.0` |
+| 提交差距 | — | 领先 **426 个提交**（无分叉） |
+| 变更规模 | — | **488 个文件、+135464 / −17086 行**（含 `v1.0.0` 代码在同日内被改名 / 移动造成的重复计入，见附注） |
 
 ---
 
 ## 一、分段（提交为主，版本号为辅）
 
-分两类段：**P 段**（版本号仍是 `1.0.0 preview`，事后曾规划过 1.x，现已作废）与
-**A 段**（`APP_VERSION` 已是 `2.0.0 alpha`）。**分界提交是主标识，版本号是辅助标识**，
-两者一致——alpha 段一律不早于 `a35fc89`。**区间内没有任何 beta 段**：beta 从本次未提交的
-改号起才成立，其下尚无提交。
+分三类段：**P 段**（版本号仍是 `1.0.0 preview`，事后曾规划过 1.x，现已作废）、
+**A 段**（`APP_VERSION` 已是 `2.0.0 alpha`）与 **B 段**（`2.0.0 beta`）。**分界提交是主标识，
+版本号是辅助标识**，两者一致——alpha 段一律不早于 `a35fc89`，beta 段一律不早于 `5ea03dd`。
 
 | 段 | 起点提交 | 版本号（该提交上） | 日期 | 主题 |
 |---|---|---|---|---|
@@ -47,16 +46,20 @@
 | **A6** | `5e8a59b`（merge） | `2.0.0 alpha` | 10-17 | imgui-bundle 迁移（P0–P8）+ 方案关系图 |
 | **A7** | `233f6e8` | `2.0.0 alpha` | 10-30 | 资源信封 / `Ref` / 取材表合并 / 地址伴随 |
 | **A8** | `3460656` | `2.0.0 alpha` | 11-09 | 角色深水区 + 术语统一 + 更名 ConstantGirl |
-| **B1** | `HEAD`（本次改号，**未提交**） | **`2.0.0 beta`** | 11-09 | **beta 起点——尚无任何提交** |
+| **B1** | `5ea03dd` | **`2.0.0 beta`**（本提交改号） | 11-09 | beta 起点：版本号与挂件页脚 |
+| **B2** | `5ea03dd`..`6505490` | `2.0.0 beta` | 11-09 → 12-11 | 称呼 / 昵称重做、资源入口收口、`static` 并入 `packs` |
+| **B3** | `a62e71f` | **`2.0.0`**（本提交改号） | 12-11 | 版本定稿：`APP_VERSION` 与官方资源信封同步 |
 
 > A6 是 merge 提交，其父链上的开发提交（`5cb1024` P0 → `6c0b706` P8）分布在
 > 10-15 ~ 10-17，**晚于** A4 / A5 的日期。按提交拓扑，A6 的开发确实在 A4 / A5 之后，
 > 只是合并时点被记成 10-17。A6 之后的一小段（`69dbd61`~`1beb661`，10-16 ~ 10-18，
 > autopilot 适配与章节对话框改版）归入 A6。
 >
-> **B1 没有代码改动。** `paths.APP_VERSION` 改成 `2.0.0 beta` 是 2026-11-09 的工作区改动
-> （尚未提交），它标记阶段而不是标记一次变更。因此**本文件的任何历史改动都不属于 beta 段**，
-> beta 的内容要从下一个提交开始记。
+> **B1 只有改号。** `5ea03dd` 把 `paths.APP_VERSION` 改成 `2.0.0 beta`，只动版本号与页脚
+> 相关文件；它标记阶段而不是一次功能变更。B2 的 139 个提交才是 beta 的实际内容。
+>
+> **版本定稿**：B3 把 `APP_VERSION` 与全部官方资源信封从 `2.0.0 beta` 收敛为 `2.0.0`；
+> `v2.0.0` 打在包含版本定稿的最终发布提交上，不另打中间标签。
 
 **分代统计**（`git diff --shortstat`）：
 
@@ -71,7 +74,9 @@ a35fc89..7015a4a =>  77 files,  +1865 -1263   |  26 commits   # A1 目录分层
 b5a1eab..7409330 =>  66 files,  +6790 -1231   |  20 commits   # A4 音频总线 + 触发器视效
 7409330..5e8a59b =>  93 files,  +8436 -3912   |  19 commits   # A5 上屏游标 + 纯文稿章节（含分支提交）
 5e8a59b..233f6e8 => 221 files, +29269 -4937   |  84 commits   # A6+A7 imgui 之后 → 资源层重排
-233f6e8..HEAD    => 221 files, +15554 -8675   |  61 commits   # A8 角色深水区 + 术语
+233f6e8..5ea03dd => 221 files, +15555 -8676   |  62 commits   # A8 角色深水区 + 术语（含 beta 改号）
+5ea03dd..6505490 => 339 files, +37796 -12454  | 139 commits   # B2 beta：称呼 / 昵称、资源入口、static 并入 packs
+6505490..f609e41 =>  10 files,    +71   -49  |   2 commits   # B3 版本定稿与资源信封同步
 ```
 
 > 每段都能对上表。A1 的 26 个提交含目录分层的全部中间检查点（`3c0737f` 等），
@@ -85,8 +90,9 @@ b5a1eab..7409330 =>  66 files,  +6790 -1231   |  20 commits   # A4 音频总线 
 
 ```
 9785356..a35fc89  => P1–P4，版本号仍是 1.0.0 preview（1.x 规划已作废）
-a35fc89..HEAD     => alpha 全程（10-05 → 11-09）
-HEAD              => beta 起点，尚无提交
+a35fc89..5ea03dd  => alpha 全程（10-05 → 11-09）
+5ea03dd..6505490 => beta 全程（11-09 → 12-11）
+6505490..f609e41 => 版本定稿与资源信封同步
 ```
 
 ---
@@ -106,8 +112,8 @@ HEAD              => beta 起点，尚无提交
 | `packs/dungeons/<名>/` | `packs/scenarios/<id>/`（`scenario` 取代 `dungeon` 作资源类型名） |
 | `packs/landmarks/<名>.json`（JSON 数组） | `packs/landmarks/<id>.csv` + `<id>.addr.json` + `<id>.meta.json` |
 | `packs/quips/<名>.json` | `packs/quips/<id>/quips.csv` + `config.json` + `<id>.meta.json` |
-| `static/{names,news,presets,personalities}/<组>.csv` | `static/materials/<组>/{names,presets,personalities,news}.csv`（四表整组） |
-| `static/behaviors/<名>/` | `static/behaviors/<id>/` + `<id>.meta.json`（新增：话题表、小游戏两类资源） |
+| `static/{names,news,presets,personalities}/<组>.csv` | `packs/materials/<组>/{names,nicks,presets,personalities,news}.csv`（五表整组；`static` 存储根已并入 `packs`） |
+| `static/behaviors/<名>/` | `packs/behaviors/<id>/` + `<id>.meta.json`（新增：话题表、小游戏两类资源） |
 | 根目录 `logic.py` / `models.py` / `ai.py` / `context.py` / `behavior_runtime.py` | `core/` 包（`core/logic/` 四子模块再导出全部公开名） |
 | `ui/common/` | `ui/ctk/`（专业组件）与 `ui/hosting/`（进程与宿主），`ui/common` 名号退役 |
 
@@ -250,7 +256,7 @@ scenarios:  _default → default           巨影临城 → juying_lincheng
   `persistence/resources/registry.py`。
 - **`Ref`**（`core/resource_ref.py`）：资源地址索引与耐久键统一为引用对象，取代拼接字符串。
 - **取材表合并**（`persistence/material_tables.py`）：四张独立表 → 一个 `csv_bundle` 容器，
-  整组切换；成员可缺席，缺谁落到内置 `default` 组同名文件。
+  整组切换；beta 期再拆出昵称表成为五成员（§3.13）。成员可缺席，缺谁落到内置 `default` 组同名文件。
 - **资源中心**改为**在线 / 社区 / 本地三区**导航，世界包与挑战包为带图标方形卡片，
   自设置面板独立成页。
 - 单文件 JSON 容器主文件去掉扩展名；地标 / 描述风格主文件改为 CSV（含容器目录）。
@@ -297,6 +303,20 @@ scenarios:  _default → default           巨影临城 → juying_lincheng
   `chat_session_preview` / `evolution_dump` / `lens_preview` / `minigame_preview` / `quip_report`。
 - `scripts/`：`dungeon_autopilot`（真窗口 15 场景回归，进 CI）、`escape_sim`（无头小游戏回归，进 CI）、
   `scenario_validate`、`migrate_v1_to_v2`（内核在 `services/migration_v1_to_v2.py`）；`dpg_probe/` 原生崩溃探针留档（DPG 专属 5 支已删）。
+
+### 3.13 beta 期增补（B2）
+
+- **姓名与昵称拆分**：姓名表三段独立加权；新增 `nicks.csv` 分类采集昵称；称呼池与行内绑定
+  解耦，默认称呼面 `name_face` 进世界设定。
+- **取材表调性与配额**：昵称按调性与用心度配额抽取；`docs/tone.md` 成为官方文本资源的统一
+  定调口径，描述与取材表各自保留写法页。
+- **存储根收口**：`static` 并入 `packs`，迁移链新增「静态根合并」步骤。
+- **地标**：新增 `world_free` 全球常见地标风格；`chinese_mix` 按密度重排申领地址并新增
+  可破坏性字段。
+- **描述**：`events` 并入重标后的 159 条语料；`pixel_game` 不再随包，旧数据迁移后仍可在
+  本地使用。
+- **界面**：主窗口导航与文本管理页重做，设置页改模态对话框并自动保存，资源入口只显示名称。
+- **发布工程**：新增 `migrate` / `check-update` 维护子命令与 macOS arm64 CI。
 
 ---
 
@@ -369,12 +389,13 @@ v1.0.0 上确实存在一个脆弱点，v2 把承载它的模块整段换掉，�
 
 ## 六、数据与内容
 
-- **内置地标风格**：`chinese_mix`（中式混合）、`extension`。
-- **内置描述风格**：`events`、`pixel_game`（各 `quips.csv` + `config.json`；原单文件 JSON 的
-  五档结构改为 CSV 长表 + `[summary:…]` 拆列）。
+- **内置地标风格**：`chinese_mix`（中式混合）、`world_free`（全球常见地标）、
+  `extension`（极大尺度参照）。
+- **内置描述风格**：`events`（`quips.csv` + `config.json`；原单文件 JSON 的五档结构改为
+  CSV 长表 + `[summary:…]` 拆列）。随包只带这一份；旧版升级迁出的 `pixel_game` 仍可在本地使用。
 - **内置小游戏**：`escape_giantess`、`reaction`。
 - **内置行为包**：`imperial_units`（显示单位改英尺 / 英里，内部仍以米计）。
-- **取材表**：`static/materials/default/` 四成员（`names` / `presets` / `personalities` / `news`）；
+- **取材表**：`packs/materials/default/` 五成员（`names` / `nicks` / `presets` / `personalities` / `news`）；
   性格表 `step_*` → `depth_*` 并补 `gravity`。
 - **默认副本方案**：`default`（原 `_default`）；背景图路径改正斜杠。
 - **头像与图标**：`assets/icons/{world_pack,challenge_pack}.png`、`assets/templates/`
@@ -384,17 +405,18 @@ v1.0.0 上确实存在一个脆弱点，v2 把承载它的模块整段换掉，�
 
 ## 七、已知缺口
 
-- **区间内无任何版本号锚点**：alpha / beta 只是开发阶段的自称，从未打标，本文用提交哈希分界。
+- **区间内只有版本号台阶，没有发布标签**：alpha 起点 `a35fc89`、beta 起点 `5ea03dd`
+  都不是 tag；本文用提交哈希分界。
 - **旧回放不可续播**：`.replay.json` 不做改写（迁移脚本明确跳过）。
 - **中文资源名无法自动迁移**：需在资源中心改名为小写英文 / 数字 / `.` / `_` / `-`。
-- **资源尚未齐备**：`APP_VERSION = 2.0.0 beta` 是为了让界面与挂件页脚显示当前阶段，
-  不代表可以发版；`v2.0.0` 定稿前需把版本号收敛为纯 `2.0.0` 并补齐资源。
+- **发布标签待打**：版本号与官方资源信封已收敛为 `2.0.0`，`v2.0.0` 标签打在包含版本定稿的
+  最终发布提交上（见 [release.md](release.md) §2、§9）。
 
 ---
 
 ## 附：文件清单口径
 
-完整的 425 个文件逐条列出没有溯源价值——大部分是分层重构的纯位移。
+完整的 488 个文件逐条列出没有溯源价值——大部分是分层重构的纯位移。
 按用途查更可靠：
 
 | 想知道 | 命令 |
@@ -405,6 +427,6 @@ v1.0.0 上确实存在一个脆弱点，v2 把承载它的模块整段换掉，�
 | 某文件何时长成现在这样 | `git log --follow --oneline -- <path>` |
 | 旧数据怎么迁 | `python scripts/migrate_v1_to_v2.py --report plan.md` |
 
-删除清单只有 27 条（含根目录 `logic.py` / `models.py` / `ai.py` / `context.py` /
+删除清单只有 37 条（含根目录 `logic.py` / `models.py` / `ai.py` / `context.py` /
 `behavior_runtime.py`、`ui/common/`、`ui/scenario/{dependency_dlg,trigger_mgr}.py`、
 `persistence/dungeon_repo.py`、`world_pack_behaviors.md`），是新旧结构差异最浓缩的一份索引。

@@ -123,7 +123,7 @@ $env:LOCALAPPDATA = "$env:TEMP\gg-smoke"; .\constant-girl\constant-girl.exe
 XDG_DATA_HOME=/tmp/gg-smoke ./constant-girl/constant-girl
 ```
 
-起来的标志是临时目录下出现 `<name>/data/{packs,static,user}`。若进程一闪即逝，用
+起来的标志是临时目录下出现 `<name>/data/{packs,user,archives}`。若进程一闪即逝，用
 `--console` 重打一版看 traceback。注意 PyInstaller 6.x 的 onedir 把资源放在
 `_internal/` 下（`sys._MEIPASS` 指向那里），所以 `assets`、`data` 不在 exe 同级目录——
 这是正常的，别按旧布局误判成"资源没打进去"。
