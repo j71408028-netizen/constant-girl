@@ -4,7 +4,7 @@
 用法：``python tests/check_archive_privacy.py``
 只跑纯逻辑，不建窗口、不联网；数据目录走系统临时目录，不碰 data/。
 
-覆盖设计（dungeon-archive-layering §5/§6，user-profile §3.5）：
+覆盖设计（identity-and-archive §3.2/§6）：
 - 通讯节选里玩家一律以化名出现：用户名、身份名（含 former_labels）、身份标签、
   她对玩家的称呼都不进成品；
 - 化名确定性（同一身份任何时间都是同一个编号）与跨身份不关联，并带本地私有盐；

@@ -4,7 +4,7 @@
 用法：``python tests/check_archive_sections.py``
 只跑纯逻辑，不建窗口、不联网；数据目录走系统临时目录，不碰 data/。
 
-覆盖设计（dungeon-archive-layering §5/§7）：
+覆盖设计（identity-and-archive §5）：
 - 旅居履历只读 world_history 且尊重 world_history_enabled，出身条目带标记；
 - 副本结算造成的记录中断与主世界连带变化一律不进档案，也不另设栏目；
 - 结局只留名称与时间，不内联结局正文；
