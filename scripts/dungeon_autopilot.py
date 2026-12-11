@@ -637,7 +637,8 @@ def scene_session_close():
     check("会话：结果为 session-ended", result.reason == "session-ended", result)
     check("会话：结果 succeeded", result.succeeded and not result.failed
           and not result.cancelled, result)
-    check("会话：结果带回访/报告路径", bool(result.replay_path and result.report_path),
+    check("会话：结果不带回访/报告路径",
+          not result.replay_path and not result.report_path,
           (result.replay_path, result.report_path))
     check("会话：结果带了渲染帧数", result.frames_rendered > 0, result.frames_rendered)
     # ---- L3：帧时钟随会话收摊 ----
@@ -1065,7 +1066,7 @@ def scene_entry_cancel():
 
 
 def scene_entry_start():
-    """入口页点「开始副本」→ 步进 → 关闭：应进入会话并落盘。"""
+    """入口页点「开始副本」→ 步进 → 关闭：进入会话；未完成局不落盘。"""
     win, result = _make_window([("enter", None), ("click", 3), ("close", None)],
                                explore=True)
     check("入口进入：无启动错误", not result.launch_error, result.launch_error)
@@ -1074,7 +1075,7 @@ def scene_entry_start():
     check("入口进入：窗口已关闭", win._closing is True)
     files = _written_files()
     replays = [f for f in files if f.startswith(os.path.join("user", "replays"))]
-    check("入口进入：落盘了回放", bool(replays), files)
+    check("入口进入：未完成局不落盘", not replays, files)
     check("入口进入：结果 scenario_id 正确", result.scenario_id == "default",
           result.scenario_id)
     check("入口进入：结果为 session-ended", result.succeeded, result)

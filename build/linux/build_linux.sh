@@ -156,7 +156,7 @@ DATA_ROOT="$WORK/xdg/$NAME/data"
 # 60 秒还没齐全说明进程卡住或已经死了（死掉会在下一轮立刻 break）。
 BOOTSTRAPPED=0
 for _ in $(seq 1 120); do
-    if [ -d "$DATA_ROOT/user" ] && [ -d "$DATA_ROOT/packs" ] \
+    if [ -d "$DATA_ROOT/user" ] && [ -d "$DATA_ROOT/packs" ]; then
         BOOTSTRAPPED=1
         break
     fi
@@ -210,12 +210,10 @@ if [ "$START_OK" != 1 ]; then
 fi
 
 # 2) 副本窗口场景：打包态里真开副本窗口（imgui/GLFW）
-# 场景都验证过能在打包态跑通。不含 text-components：它在 Linux/X11 上曾踩
-# DPG/GLFW「反复拆建上下文」段错误（迁移前的已知问题，源码态同样复现，见
-# linux_compat_plan.md §5），imgui 迁移后尚未在 Linux 复测，放进打包自检只会
-# 把第三方风险记成打包问题。
+# 场景都验证过能在打包态跑通；text-components 在 imgui 迁移后已不再复现
+# DPG 时代的「反复拆建上下文」段错误，因此也纳入自检。
 SELF_CHECK_BIN="$ROOT/dist/$SELF_CHECK_NAME/$SELF_CHECK_NAME"
-SCENES=(entry-start session-close entry-replay chapter-bgm mini-game-py mini-game-repeat)
+SCENES=(entry-start session-close entry-replay chapter-bgm mini-game-py mini-game-repeat text-components)
 FAILED=0
 for scene in "${SCENES[@]}"; do
     echo

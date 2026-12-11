@@ -164,14 +164,12 @@ PYTHON_BIN=python3.12 bash build/linux/build_linux.sh   # 指定解释器
 - **打包自检**（`--self-check`）：同一套依赖把 `scripts/dungeon_autopilot.py` 也打成一个包，
   然后
   1. 用临时 `XDG_DATA_HOME` 启动发布包（不碰真实用户数据），确认进程存活且
-     `data/{packs,static,user,archives}` 引导成功（有 `xwininfo` 时顺带核对主窗口标题）；
+     `data/{packs,user,archives}` 引导成功（有 `xwininfo` 时顺带核对主窗口标题）；
      失败时区分「进程已退出 / 数据目录未就绪」并打印退出码与**完整**的 `app.log`；
-  2. 在**打包态**里逐场景真开副本窗口（6 个）：`entry-start`（探索入口 → 进副本）、
-     `session-close`（中途快照 + 收尾落盘）、`entry-replay`（入口回放）、
+  2. 在**打包态**里逐场景真开副本窗口（7 个）：`entry-start`（探索入口 → 进副本）、
+     `session-close`（中途快照 + 收尾不落盘）、`entry-replay`（入口回放）、
      `chapter-bgm`（章节背景音乐）、`mini-game-py`（小游戏覆盖层舞台）、
-     `mini-game-repeat`（可再次触发的小游戏）。`text-components` 不在其中：
-     它在 Linux/X11 上曾触发 GL 栈段错误，组件覆盖由 `smoke_switch` /
-     `smoke_mini` 与离线 `check_component_pack` 兜底。
+     `mini-game-repeat`（可再次触发的小游戏）、`text-components`（文本组件家族）。
 
   退出码 0 才算通过——这是「打包后仍然能进副本、小游戏触发器还能跑」的可复现证据。
   现场日志统一落在 `dist/selfcheck-logs/`（`start.log` + 每场景一份），每晚 CI 作为
