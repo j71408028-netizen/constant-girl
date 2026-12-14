@@ -4,8 +4,10 @@
 选择框在左侧堆叠，各下拉弹层统一弹出在右侧并与级联区域同高（无框线）。
 下半部分为序列化地址输入框（可输入搜索，下拉弹层直接置于输入框正下方），
 与级联选择双向联动。对话框顶部显示原先注册地址；地标风格在改选新地址时
-会提示已注册地标地址将失效。仅保留简要操作说明；地址格式、申领流程与
-注册表 schema 属地址注册表体系，不在本对话框展开。
+会提示已注册地标地址将失效。地址下方的声明小字给出注册表对该地址的横向
+关系（同一处 / 邻近 / 未声明）与未生效原因，作者据此判断两块地怎么算距离。
+仅保留简要操作说明；地址格式、申领流程与注册表 schema 属地址注册表体系，
+不在本对话框展开。
 """
 
 import threading
@@ -23,7 +25,9 @@ from ui.ctk.theme import (
     ADDR_CLEAR_BORDER, ADDR_TEXT, ADDR_TEXT_SOFT, ADDR_TEXT_MUTED,
     ADDR_OK, ADDR_OK_HOVER, ADDR_ERR,
 )
-from core.address_model import validate_address_text, format_addr
+from core.address_model import (
+    declaration_hints, format_addr, parse_full, validate_address_text,
+)
 
 LEVEL_LABELS = ("维度", "一级地域", "二级地域", "三级地域")
 CLEAR_OPT = "（不选此级，止于上一级）"
@@ -55,11 +59,12 @@ class AddressTextDialog(BaseDialog):
         self._level_index = [dict(), dict(), dict(), dict()]
         # 序列化地址下拉：显示文本 → 地址
         self._addr_display_map = {}
+        self._declarations = None
         self._initial = (initial or "").strip()
         self._initial_applied = False
 
         self._create_widgets(initial)
-        self.geometry("600x500")
+        self.geometry("600x580")
         self._center_dialog(parent)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._refresh_registry()
@@ -97,6 +102,13 @@ class AddressTextDialog(BaseDialog):
                      font=ui_fonts.ui_font(10),
                      text_color=ADDR_TEXT_MUTED, justify='left', wraplength=640,
                      anchor='w').pack(fill='x', padx=20, pady=(2, 0))
+
+        self.decl_var = tk.StringVar(value="")
+        self.decl_label = ctk.CTkLabel(self, textvariable=self.decl_var,
+                                       font=ui_fonts.ui_font(10),
+                                       text_color=ADDR_TEXT_MUTED, justify='left',
+                                       wraplength=640, anchor='w')
+        self.decl_label.pack(fill='x', padx=20, pady=(2, 0))
 
         self.addr_dropdown = CTkScrollableDropdownFrame(
             attach=self.addr_entry, values=[], height=220, width=460,
@@ -305,6 +317,7 @@ class AddressTextDialog(BaseDialog):
         else:
             self.status_var.set(f"当前：{text}\n可读位置：{format_addr(text)}")
             self.status_label.configure(text_color=ADDR_TEXT)
+        self._refresh_declarations(text)
         # 地标风格：之前有注册地址而选定了不同新地址 → 提示地标地址将失效
         if self._landmark_style and self._initial and text != self._initial:
             self.warn_var.set(
@@ -312,6 +325,22 @@ class AddressTextDialog(BaseDialog):
                 "请在保存后检查各地标的地址。")
         else:
             self.warn_var.set("")
+
+    def _refresh_declarations(self, text: str):
+        """地址下方的小字：注册表声明的横向关系与不生效原因。"""
+        if not text or self._declarations is None:
+            self.decl_var.set("")
+            return
+        lines = declaration_hints(text, self._declarations)
+        addr = parse_full(text)
+        if addr is not None:
+            ids = [p for p in (addr.world,) + addr.regions if p]
+            prefixes = {"-".join(ids[:i]) for i in range(1, len(ids) + 1)}
+            related = [issue for issue in self._declarations.issues
+                       if issue.split("：")[0] in prefixes]
+            for issue in related[:2]:
+                lines.append(f"⚠ {issue}")
+        self.decl_var.set("\n".join(lines))
 
     def _clear(self):
         self._level_selections = ["", "", "", ""]
@@ -401,11 +430,11 @@ class AddressTextDialog(BaseDialog):
             data, updated = address_registry.download_registry()
             address_registry.save_cache(data, updated)
             entries, issues = address_registry.parse_entries_ex(data)
-            self._pending_download = (entries, issues, False, updated)
+            self._pending_download = (entries, issues, False, updated, data)
         except address_registry.RegistryOfflineError:
             data = address_registry.load_cache().get("data") or {}
             entries, issues = address_registry.parse_entries_ex(data)
-            self._pending_download = (entries, issues, True, "")
+            self._pending_download = (entries, issues, True, "", data)
 
     def _poll_download(self):
         try:
@@ -416,12 +445,13 @@ class AddressTextDialog(BaseDialog):
         if self._pending_download is None:
             self.after(80, self._poll_download)
             return
-        entries, issues, offline, updated = self._pending_download
+        entries, issues, offline, updated, data = self._pending_download
         self._pending_download = None
-        self._download_done(entries, issues, offline, updated)
+        self._download_done(entries, issues, offline, updated, data)
 
-    def _download_done(self, entries, issues, offline, updated):
+    def _download_done(self, entries, issues, offline, updated, data=None):
         self._entries = entries
+        self._declarations = address_registry.load_declarations(data)
         self._index_entries()
         if self._initial and not self._initial_applied:
             self._initial_applied = True
