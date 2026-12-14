@@ -218,8 +218,9 @@ def _pref_state(rows, tags):
 
 _A = "1e5_1e3_1e2@W-A-C"    # C / D 为同父兄弟：区域权重对称，只剩偏好分辨
 _D = "1e5_1e3_1e2@W-A-D"
+# D 侧证据故意少一些：偏好密度在两侧都很集中时会一起顶到夹取上限，分不出高低
 _prof_pref = build_spatial_profile(
-    _pref_state(_vote_rows(0.15, 10, addr=_A) + _vote_rows(1.4, 10, addr=_D),
+    _pref_state(_vote_rows(0.15, 10, addr=_A) + _vote_rows(1.4, 2, addr=_D),
                 ["旅行"]), now=_NOW)
 check("档案装配第三轴", _prof_pref.env_preference is not None
       and _prof_pref.env_preference_factor(_A) > _prof_pref.env_preference_factor(_D))

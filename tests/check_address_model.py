@@ -33,8 +33,11 @@ from core.address_model import (  # noqa: E402
     REL_WORLD_MISMATCH, canonical_key, compose_address_ex, covers,
     distance_interval_m, distance_m, distance_uncertain, format_addr,
     parse_address, parse_address_ex, parse_full, relate,
-    resolve_full_address, resolve_full_address_ex,
+    resolve_full_address, resolve_full_address_ex, set_adjacency_declarations,
 )
+
+# 横向声明默认清空：断言与本机注册表缓存解耦
+set_adjacency_declarations({})
 
 # ---------------- 1. 解析 ----------------
 _ABS = "1e4_1e3_1e2@RW-CN1-East-3"
@@ -125,9 +128,9 @@ check("纯维度位置用目标分歧级边长兜底",
 check("位置比目标细时目标区域按 0 计",
       distance_interval_m("1e5_1e3_1e2@RW-A-B",
                           "1e5_1e3_1e2@RW-A") == (0.0, 0.0))
-check("分歧级距离取平均边长",
+check("同父兄弟未声明时按上一级边长的一半估远",
       distance_interval_m("1e4_1e3_1e2@RW-A-B-1",
-                          "1e4_1e3_1e2@RW-A-B-2") == (100.0, 100.0))
+                          "1e4_1e3_1e2@RW-A-B-2") == (500.0, 500.0))
 check("跨维度距离未知",
       distance_interval_m("1e4_1e3_1e2@RW-A",
                           "1e4_1e3_1e2@TH-A") is None)
@@ -165,9 +168,9 @@ check("relate 查询方更细为 inside 且目标区域按 0 计",
 check("relate 同址为 same",
       relate("1e4_1e3_1e2@RW-A-B", "1e4_1e3_1e2@RW-A-B").kind == REL_SAME)
 _rel_div = relate("1e4_1e3_1e2@RW-A-B-1", "1e4_1e3_1e2@RW-A-B-2")
-check("relate 分歧级给出层级与平均边长",
+check("relate 分歧级给出层级与未声明估计",
       _rel_div.kind == REL_DIVERGENT and _rel_div.diverge_level == 2
-      and _rel_div.interval == (100.0, 100.0) and _rel_div.lcp_depth == 3)
+      and _rel_div.interval == (500.0, 500.0) and _rel_div.lcp_depth == 3)
 check("relate 私有名冲突 chunk_ok 为 False",
       not relate("1e4_1e3_1e2@A!RW-A", "1e4_1e3_1e2@B!RW-A").chunk_ok)
 check("relate 带私有名对未声明方不兼容",
@@ -246,6 +249,119 @@ check("末级不是三级地域时不抖动",
       jitter_address_cell("2e6_3e5_1e5@RW-CN1-Hubei",
                           ["2e6_3e5_1e5@RW-CN1-Zhejiang"]) == "2e6_3e5_1e5@RW-CN1-Hubei")
 check("非法地址原样返回", jitter_address_cell("坏地址", _claimed) == "坏地址")
+
+# ---------------- 8. 邻接 / 同址声明 ----------------
+from core.address_model import declaration_hints, parse_declarations  # noqa: E402
+
+_DECL_TREE = {
+    "version": 2,
+    "worlds": {
+        "RW": {"description": "一般现实世界", "regions": {
+            "CN1": {
+                "scale": ["2e6", "3e5", "5e4"],
+                "links": [{"kind": "adjacent", "to": "CN2"}],
+                "regions": {
+                    "A": {
+                        "scale": ["3e5", "1e5"],
+                        "links": [{"kind": "adjacent", "to": "CN2-C"}],
+                        "regions": {
+                            "1": {"links": [{"kind": "same", "to": "CN2-C-7"}]},
+                            "2": {"links": [{"kind": "same", "to": "CN2-C-8"}]},
+                        },
+                    },
+                    "B": {"scale": ["3e5", "1e5"], "regions": {"1": {}}},
+                },
+            },
+            "CN2": {
+                "scale": ["2e6", "3e5", "5e4"],
+                "links": [{"kind": "adjacent", "to": "CN1"},
+                          {"kind": "adjacent", "to": "CN3"}],
+                "regions": {
+                    "C": {
+                        "scale": ["3e5", "1e5"],
+                        "links": [{"kind": "adjacent", "to": "CN1-A"}],
+                        "regions": {
+                            "7": {"links": [{"kind": "same", "to": "CN1-A-1"}]},
+                            "8": {},
+                        },
+                    },
+                    "D": {
+                        "scale": ["3e5", "2e5"],
+                        "regions": {"9": {"links": [{"kind": "same",
+                                                     "to": "CN1-A-1"}]}},
+                    },
+                },
+            },
+            "CN3": {
+                "scale": ["2e6", "3e5", "5e4"],
+                "links": [{"kind": "adjacent", "to": "CN2"}],
+                "regions": {
+                    "E": {"scale": ["3e5", "1e5"],
+                          "regions": {"3": {"links": [{"kind": "same",
+                                                       "to": "CN1-A-1"}]}}},
+                },
+            },
+        }},
+        "TH": {"description": "东方Project", "regions": {
+            "X": {"scale": ["1e5", "1e4", "1e3"]},
+            "Y": {"scale": ["1e5", "1e4", "1e3"]},
+        }},
+    },
+}
+
+_decls = parse_declarations(_DECL_TREE)
+set_adjacency_declarations(_decls)
+_S = "2e6_3e5_5e4@"
+
+check("接壤声明两头都算通",
+      distance_interval_m(_S + "RW-CN1", _S + "RW-CN2") == (2e6, 2e6)
+      and distance_interval_m(_S + "RW-CN2", _S + "RW-CN1") == (2e6, 2e6))
+check("两跳声明链按每步边长均值求和",
+      distance_interval_m(_S + "RW-CN1", _S + "RW-CN3") == (4e6, 4e6))
+check("未连通的同层声明不传递",
+      distance_interval_m(_S + "RW-CN1-B", _S + "RW-CN3-E") != (0.0, 0.0))
+
+check("双方都声明的同址判为 same 且距离 0",
+      relate(_S + "RW-CN1-A-1", _S + "RW-CN2-C-7").kind == REL_SAME
+      and distance_interval_m(_S + "RW-CN1-A-1", _S + "RW-CN2-C-7") == (0.0, 0.0))
+check("同址可配对、覆盖双向成立",
+      covers(_S + "RW-CN1-A-1", _S + "RW-CN2-C-7")
+      and covers(_S + "RW-CN2-C-7", _S + "RW-CN1-A-1"))
+check("同址合并进规范化键",
+      canonical_key(_S + "RW-CN1-A-1") == canonical_key(_S + "RW-CN2-C-7")
+      and canonical_key(_S + "RW-CN1-A-1") != canonical_key(_S + "RW-CN1-A-2"))
+check("单方面同址只算待确认",
+      relate(_S + "RW-CN1-A-2", _S + "RW-CN2-C-8").kind != REL_SAME
+      and any("待确认" in issue for issue in _decls.issues))
+check("只有父级相邻时细查询给区间上界",
+      distance_interval_m(_S + "RW-CN1-A-2", _S + "RW-CN2-C-8") == (0.0, 3e5))
+check("同址要求同级同边长，不等则忽略",
+      any("同边长" in issue and "CN2-D-9" in issue for issue in _decls.issues)
+      and relate(_S + "RW-CN1-A-1", _S + "RW-CN2-D-9").kind != REL_SAME)
+check("父级未声明相邻的同址悬空不生效",
+      any("父级未声明" in issue and "CN3-E-3" in issue for issue in _decls.issues)
+      and relate(_S + "RW-CN1-A-1", _S + "RW-CN3-E-3").kind != REL_SAME)
+check("声明只改距离不改配对资格",
+      not relate(_S + "RW-CN1", _S + "RW-CN2").pairable())
+check("完全未声明的维度沿用双方该级边长均值",
+      distance_interval_m("1e5_1e4_1e3@TH-X", "1e5_1e4_1e3@TH-Y") == (1e5, 1e5))
+check("旧扁平格式没有声明也不报错",
+      parse_declarations({"version": 1, "addresses": [
+          {"address": "1e4_1e3_1e2@RW-A"}]}).issues == [])
+
+_hints_same = declaration_hints(_S + "RW-CN1-A-1")
+check("界面提示区分同一处与来源",
+      any("同一处：RW-CN2-C-7" in line for line in _hints_same))
+check("界面提示去重双方各写一条的相邻声明",
+      declaration_hints(_S + "RW-CN1") == ["邻近：RW-CN2（注册表声明）"],
+      declaration_hints(_S + "RW-CN1"))
+check("界面提示粗层声明只到该层",
+      any("只到该层" in line for line in declaration_hints(_S + "RW-CN1-B-1")))
+check("无声明时提示未声明",
+      declaration_hints("1e5_1e4_1e3@TH-X") == [
+          "未声明：与同一上级下的其他地域不视为相邻（距离按上一级的一半估远）"])
+
+set_adjacency_declarations({})   # 收尾：不让后续断言继承本段声明
 
 # ---------------- 结论 ----------------
 _log.flush()

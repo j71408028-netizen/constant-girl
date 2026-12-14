@@ -59,12 +59,12 @@ _config = {
 }
 check("地址相同距离 0，可进入",
       admission.check_entry_requirements(_config, position=_ADDR_1) == "")
-check("同维度、分歧级距离 100m > 上限 50m，拒绝",
+check("同维度、未声明分叉距离 500m > 上限 50m，拒绝",
       "不超过" in admission.check_entry_requirements(_config, position=_ADDR_2))
-check("上限 100m 时距离 100m 可进入",
+check("上限 500m 时距离 500m 可进入",
       admission.check_entry_requirements(
           {admission.FIELD_ADDRESS: _ADDR_1,
-           admission.FIELD_MAX_DISTANCE: 100},
+           admission.FIELD_MAX_DISTANCE: 500},
           position=_ADDR_2) == "")
 check("不同维度拒绝",
       "同一维度" in admission.check_entry_requirements(

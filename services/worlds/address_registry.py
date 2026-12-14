@@ -19,6 +19,16 @@
 私有名（``chunk``）只取路径上**最先声明**的值，子地址的覆写无效；想在
 其他私有名的语境下扩展，应申领平行地址。
 
+横向关系（接壤 / 同一处）不进地址文本，写在节点上::
+
+    {"regions": {"CN1": {"scale": ["2e6", "3e5", "5e4"],
+                         "links": [{"kind": "adjacent", "to": "CN2"},
+                                   {"kind": "same", "to": "CN2-Chongqing-yz"}]}}}
+
+``adjacent`` 是一层一步的接壤声明，``same`` 是同级同边长的"同一处"，且要求
+父级已声明相邻 / 同址；``same`` 双方都声明才生效。解析与校验见
+``core.address_model.parse_declarations``，本模块只负责把注册表数据交给它。
+
 客户端把树扁平化为"派生条目"（沿路径逐级覆写后的完整地址文本），供搜索、
 逐字匹配与子地址下拉使用；每个节点（含维度本身）都是可注册的申领记录。
 
@@ -36,7 +46,10 @@ import urllib.error
 import urllib.request
 from datetime import datetime
 
-from core.address_model import _REGION_RE, _WORLD_RE, cell_width_m, parse_full, split_address
+from core.address_model import (
+    _REGION_RE, _WORLD_RE, cell_width_m, parse_declarations, parse_full,
+    split_address,
+)
 from paths import APP_SLUG, data_dir
 
 GIST_ID = "da0b6204e57a411462f2d72e3e0f1997"
@@ -122,7 +135,8 @@ def _node_meta(node: dict) -> dict:
             "claimed_at": str(node.get("claimed_at") or "")}
 
 
-_NODE_KEYS = {"description", "owner", "claimed_at", "scale", "chunk", "regions"}
+_NODE_KEYS = {"description", "owner", "claimed_at", "scale", "chunk", "regions",
+              "links"}
 
 
 def _check_unknown_keys(node: dict, path: str, issues: list):
@@ -291,6 +305,17 @@ def parse_entries_ex(data) -> tuple:
 
 def parse_entries(data) -> list:
     return parse_entries_ex(data)[0]
+
+
+def load_declarations(data: dict = None):
+    """解析注册表里的横向声明（``links``）；``data`` 缺省读本地缓存。
+
+    返回 ``core.address_model.DeclarationSet``：生效的声明图、同址组、逐节点
+    明细与不生效原因。旧扁平格式没有树结构，也就没有声明。
+    """
+    if data is None:
+        data = load_cache().get("data") or {}
+    return parse_declarations(data)
 
 
 # ==================== 查询与搜索 ====================

@@ -142,7 +142,7 @@ def _scene(order_mode="size_desc"):
 _catalog, _starved, _covered = _scene()
 _plan = _arbiter(_catalog).arbitrate(
     [_cand(_starved, 1.0, 200), _cand(_covered, 1.25, 100)],
-    "1e5_1e3_1e2@W-A-B", height=1000.0, durability={},
+    "1e5_1e3_1e2@W-A-B", height=10000.0, durability={},
     skip_base_prob=0.0, coords=_COORDS, size_cat=_SIZE_CAT)
 check("星槽在容差带内让位给有覆盖的近匹配",
       [c["landmark"].name for c in _plan["comparisons"]][0] == "覆盖地标",
@@ -163,7 +163,7 @@ _catalog2, _s2, _c2 = _scene()
 _far = _cand(_c2, 3.0, 100)   # |log 3| ≈ 1.1 > τ
 _plan2 = _arbiter(_catalog2).arbitrate(
     [_cand(_s2, 1.0, 200), _far],
-    "1e5_1e3_1e2@W-A-B", height=1000.0, durability={},
+    "1e5_1e3_1e2@W-A-B", height=10000.0, durability={},
     skip_base_prob=0.0, coords=_COORDS, size_cat=_SIZE_CAT)
 check("容差带外的匹配差不被提拔",
       _plan2["promotions"] == []
@@ -183,7 +183,7 @@ _catalog3 = FakeCatalog(_s3 + _cov2, {"S": "1e5_1e3_1e2@W-A"},
                         comparison_order="size_desc")
 _plan3 = _arbiter(_catalog3).arbitrate(
     [_cand(lm, 1.0, 200) for lm in _s3] + [_cand(lm, 1.2, 100) for lm in _cov2],
-    "1e5_1e3_1e2@W-A-B", height=1000.0, durability={},
+    "1e5_1e3_1e2@W-A-B", height=10000.0, durability={},
     skip_base_prob=0.0, coords=_COORDS, size_cat=_SIZE_CAT)
 check("提拔数受上限约束", len(_plan3["promotions"]) == 2,
       str(_plan3["promotions"]))
@@ -247,7 +247,7 @@ check("无起点时退化为尺寸/原序兜底、不崩溃",
 _catalog_nar, _sn, _cn = _scene("narrative")
 _plan_nar = _arbiter(_catalog_nar).arbitrate(
     [_cand(_sn, 1.0, 200), _cand(_cn, 1.25, 100)],
-    "1e5_1e3_1e2@W-A-B", height=1000.0, durability={},
+    "1e5_1e3_1e2@W-A-B", height=10000.0, durability={},
     skip_base_prob=0.0, coords=_COORDS, size_cat=_SIZE_CAT)
 check("narrative 模式仲裁不报错且产出槽位",
       len(_plan_nar["chosen"]) == 2 and bool(_plan_nar["order"]),
@@ -269,7 +269,7 @@ try:
     _catalog5, _s5, _c5 = _scene()
     _plan5 = _arbiter(_catalog5).arbitrate(
         [_cand(_s5, 1.0, 200), _cand(_c5, 1.25, 100)],
-        "1e5_1e3_1e2@W-A-B", height=1000.0, durability={},
+        "1e5_1e3_1e2@W-A-B", height=10000.0, durability={},
         skip_base_prob=0.0, coords=_COORDS, size_cat=_SIZE_CAT)
     check("车道窗口覆盖生效（全部风格 FREE）",
           dict(_plan5["chosen"][0].lanes) == {"RICH": 0.5, "IDLE": 0.5},
@@ -285,7 +285,7 @@ try:
     _catalog6, _s6, _c6 = _scene()
     _plan6 = _arbiter(_catalog6).arbitrate(
         [_cand(_s6, 1.0, 200), _cand(_c6, 1.25, 100)],
-        "1e5_1e3_1e2@W-A-B", height=1000.0, durability={},
+        "1e5_1e3_1e2@W-A-B", height=10000.0, durability={},
         skip_base_prob=0.0, coords=_COORDS, size_cat=_SIZE_CAT)
     check("容差常量覆盖生效（τ=0 不提拔）", _plan6["promotions"] == [])
 finally:
@@ -306,7 +306,7 @@ try:
     _catalog7, _s7, _c7 = _scene("match")
     _plan7 = _arbiter(_catalog7).arbitrate(
         [_cand(_s7, 1.0, 200), _cand(_c7, 1.25, 100)],
-        "1e5_1e3_1e2@W-A-B", height=1000.0, durability={},
+        "1e5_1e3_1e2@W-A-B", height=10000.0, durability={},
         skip_base_prob=0.0, coords=_COORDS, size_cat=_SIZE_CAT)
     check("联合分覆盖生效（等分保持候选原序）",
           [c["landmark"].name for c in _plan7["comparisons"]]

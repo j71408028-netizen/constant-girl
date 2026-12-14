@@ -250,7 +250,7 @@ _catalog = FakeCatalog([_damaged, _shuttle, _other_chunk],
                        styles=["S", "T"])
 _plan = _arbiter(_catalog).arbitrate(
     [_cand(_damaged), _cand(_shuttle), _cand(_other_chunk)],
-    "1e4_1e3_6e1@A!W-A-B-1", height=10.0,
+    "1e4_1e3_6e1@A!W-A-B-1", height=100.0,
     durability={"landmarks:S/NearDmg": 0.3}, skip_base_prob=0.1)
 check("私有名冲突的地标不阻断 all_damaged",
       _plan["comparisons"] and _plan["stuck"]["reason"] == "all_damaged")
@@ -264,18 +264,18 @@ _catalog = FakeCatalog([_lm_east, _lm_west], {"S": "1e5_1e3_1e2@W-A"}, styles=["
 _arb = _arbiter(_catalog)
 _pos_west_hub = "1e5_1e3_1e2@W-A-M"
 _plan = _arb.arbitrate(
-    [_cand(_lm_east), _cand(_lm_west)], _pos_west_hub, height=1000.0,
+    [_cand(_lm_east), _cand(_lm_west)], _pos_west_hub, height=100000.0,
     durability={}, skip_base_prob=0.0)
 check("无活动区域时保持原顺序",
       [c["landmark"].name for c in _plan["comparisons"]] == ["East1", "West1"])
 _plan = _arb.arbitrate(
-    [_cand(_lm_east), _cand(_lm_west)], _pos_west_hub, height=1000.0,
+    [_cand(_lm_east), _cand(_lm_west)], _pos_west_hub, height=100000.0,
     durability={}, skip_base_prob=0.0,
     profile=SpatialProfile(activity_regions=["1e5_1e3_1e2@W-A-C"]))
 check("活动区域内地标前移（联合分增益）",
       [c["landmark"].name for c in _plan["comparisons"]] == ["West1", "East1"])
 _plan = _arb.arbitrate(
-    [_cand(_lm_east), _cand(_lm_west)], _pos_west_hub, height=1000.0,
+    [_cand(_lm_east), _cand(_lm_west)], _pos_west_hub, height=100000.0,
     durability={}, skip_base_prob=0.0,
     profile=SpatialProfile(activity_regions=["坏地址", ""]))
 check("活动区域全部无法解析时不影响顺序",

@@ -23,8 +23,12 @@
   ``distance_m`` 返回区间下界（兼容旧调用），``distance_interval_m``
   返回完整区间，供需要“定位精度”判断的调用方使用。
 - 其余情况（同一维度）：以"共同前缀之后编号首次不同"的那一级作为分歧级，
-  距离 = 双方在该级边长的**平均值**（允许不同分支申领不同规模；同一分支内
-  的规模一致性由注册表的地址树保证）。
+  距离查注册表的横向声明（``links``：``adjacent`` 一层一步、``same`` 零权，
+  见「邻接 / 同址声明」一节）：
+  - 双方精度正好停在分歧级、该级有声明链 → 链和；
+  - 只有更粗一级的声明 → 区间 ``(0, 该级单元边长)``：知道"通"，不知道"多远"；
+  - 没有任何声明可依 → ``½ × 上一级单元边长``（一级分歧的上一级是维度、
+    尚无规模，沿用双方该级边长均值）。
 - 维度不同 → 距离未知（不可达）。
 
 相对地址
@@ -34,6 +38,13 @@
 在给出 ``base`` 时把无 ``@``、含 ``-`` 的文本解析为相对后缀。组合时
 ``compose_address_ex`` 会拒绝跨维度、分支分叉、层级超过三级和私有名冲突，
 不再“尽量拼接”。
+
+邻接 / 同址声明
+--------------
+地址只描述纵向包含；同级两块地是接壤还是隔了半个世界，由注册表在节点上
+用 ``links`` 声明（不进地址文本，见「邻接 / 同址声明」一节）：上级
+``adjacent`` 回答"能不能过去"，下级 ``same`` 回答"从哪个口过去"。声明
+只改距离档与同址判定，不改地址文本本身。
 
 配对规则
 --------
@@ -50,10 +61,11 @@
 规模），约束的优先级为"先声明的一方胜出"。
 """
 
+import heapq
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from paths import data_dir
@@ -314,6 +326,409 @@ def _chunk_requirement_ok(this: Addr, other: Addr) -> bool:
     return True
 
 
+# ==================== 邻接 / 同址声明（横向关系） ====================
+
+#: 两块地接壤：一步的代价按声明所在层的单元边长算
+LINK_ADJACENT = "adjacent"
+#: 两格是同一处：零权；要求同级同边长，且父级已声明相邻 / 同址
+LINK_SAME = "same"
+
+#: 生效
+LINK_OK = "ok"
+#: 单方面声明：对方没有反向声明，暂不生效
+LINK_PENDING = "pending"
+#: 悬空：父级没有相邻 / 同址声明，暂不生效
+LINK_DANGLING = "dangling"
+
+# 本地注册表缓存（注册表客户端 decode 后的 {data, fetched_at, gist_updated_at}）
+_REGISTRY_CACHE_REL = os.path.join("user", "address_registry.json")
+
+
+@dataclass(frozen=True)
+class Link:
+    """一条横向声明：``src`` 与 ``dst`` 同址或接壤。
+
+    路径是完整 id 序列（维度 + 各级地域），``level`` 是声明所在层
+    （0=一级、1=二级、2=三级）；``cost`` 是走这一步的代价（米），``same``
+    恒为 0，``adjacent`` 取该层双方边长均值。
+    """
+
+    kind: str
+    src: Tuple[str, ...]
+    dst: Tuple[str, ...]
+    level: int
+    cost: float = 0.0
+    status: str = LINK_OK
+
+    @property
+    def active(self) -> bool:
+        return self.status == LINK_OK
+
+    def label(self) -> str:
+        arrow = "≡" if self.kind == LINK_SAME else "~"
+        return f"{path_text(self.src)} {arrow} {path_text(self.dst)}"
+
+
+@dataclass
+class DeclarationSet:
+    """注册表里的横向声明，解析后即按层建好图。
+
+    - ``graph[(world, level)][path]``：``[(邻居路径, 代价)]``，双向；
+    - ``groups[(world, level)]``：``path -> 同址组代表路径``（组代表取字典序最小）；
+    - ``by_node[path]``：该节点自己写的声明（含未生效项），供界面显示三态；
+    - ``issues``：被忽略或待确认的声明，给作者看的一句话说明。
+    """
+
+    links: List[Link] = field(default_factory=list)
+    issues: List[str] = field(default_factory=list)
+    graph: Dict[Tuple[str, int], Dict[Tuple[str, ...], List[tuple]]] = field(
+        default_factory=dict)
+    groups: Dict[Tuple[str, int], Dict[Tuple[str, ...], Tuple[str, ...]]] = field(
+        default_factory=dict)
+    by_node: Dict[Tuple[str, ...], List[Link]] = field(default_factory=dict)
+
+    def has_data(self) -> bool:
+        return bool(self.graph)
+
+
+def path_text(path) -> str:
+    """id 路径 → 地址文本（不含规模 / 私有名）。"""
+    return "-".join(p for p in path if p)
+
+
+def _declared_path(text, world: str) -> Optional[Tuple[str, ...]]:
+    """``links[].to`` → 完整 id 路径；允许相对维度书写（``CN1-Shanghai``）。"""
+    s = (text or "").strip()
+    if not s:
+        return None
+    parts = [p.strip() for p in s.split("-") if p.strip()]
+    if not parts:
+        return None
+    ids = parts if parts[0] == world else [world] + parts
+    if len(ids) > MAX_PARTS or not _WORLD_RE.match(ids[0]):
+        return None
+    for seg in ids[1:]:
+        if not _REGION_RE.match(seg):
+            return None
+    return tuple(ids)
+
+
+def _walk_claims(data) -> tuple:
+    """读注册表树 → ``(已申领路径, (维度, 层, 路径) → 边长, [(路径, 层, 原始声明)], 问题)``。
+
+    边长沿路径继承（一级带 3 个、二级可选 2 个、三级可选 1 个），与注册表
+    客户端的扁平化同口径。旧扁平格式没有树，也就没有横向声明。
+    """
+    paths: Dict[str, set] = {}
+    widths: Dict[tuple, float] = {}
+    raw: List[tuple] = []
+    issues: List[str] = []
+    worlds = data.get("worlds") if isinstance(data, dict) else None
+    if not isinstance(worlds, dict):
+        return paths, widths, raw, issues
+
+    def walk(node, ids, inherited, level: int, world: str) -> None:
+        node = node if isinstance(node, dict) else {}
+        scale = list(inherited)
+        raw_scale = node.get("scale")
+        if isinstance(raw_scale, list):
+            for offset, value in enumerate(raw_scale):
+                if level + offset >= 3:
+                    break
+                try:
+                    width = float(value)
+                except (TypeError, ValueError):
+                    continue
+                if width > 0:
+                    scale[level + offset] = width
+        path = tuple(ids)
+        paths.setdefault(world, set()).add(path)
+        if 0 <= level < 3 and scale[level] > 0:
+            widths[(world, level, path)] = scale[level]
+        links = node.get("links")
+        if isinstance(links, list):
+            raw.append((path, level, links))
+        regions = node.get("regions")
+        if not isinstance(regions, dict):
+            return
+        for rid, child in regions.items():
+            rid = str(rid).strip()
+            if not _REGION_RE.match(rid):
+                continue
+            walk(child, ids + [rid], scale, level + 1, world)
+
+    for world, wnode in worlds.items():
+        world = str(world).strip()
+        if not _WORLD_RE.match(world):
+            continue
+        paths.setdefault(world, set()).add((world,))
+        wnode = wnode if isinstance(wnode, dict) else {}
+        if isinstance(wnode.get("links"), list):
+            issues.append(f"{world}：维度节点没有同级，不能写 links，已忽略")
+        regions = wnode.get("regions")
+        if not isinstance(regions, dict):
+            continue
+        for rid, child in regions.items():
+            rid = str(rid).strip()
+            if not _REGION_RE.match(rid):
+                continue
+            walk(child, [world, rid], (0.0, 0.0, 0.0), 0, world)
+    return paths, widths, raw, issues
+
+
+def parse_declarations(data) -> DeclarationSet:
+    """解析注册表里的 ``links``：校验同级、同边长、父级前提、悬空与单方面。
+
+    不合格项只留一句话问题、不进图：一条坏声明不该让整张注册表失效，也不该
+    悄悄改动距离。
+    """
+    result = DeclarationSet()
+    paths, widths, raw, issues = _walk_claims(data)
+    result.issues.extend(issues)
+    if not raw:
+        return result
+
+    def width_of(world: str, level: int, path) -> float:
+        return widths.get((world, level, path), 0.0)
+
+    declared = set()      # (kind, src, dst) 通过语法/数据校验的声明
+    candidates: List[Link] = []
+    for path, level, items in raw:
+        world = path[0]
+        for item in items:
+            if not isinstance(item, dict):
+                result.issues.append(f"{path_text(path)}：声明应为 {{kind, to}} 对象，已忽略")
+                continue
+            kind = str(item.get("kind") or "").strip().lower()
+            if kind not in (LINK_ADJACENT, LINK_SAME):
+                result.issues.append(f"{path_text(path)}：未知声明类型「{kind}」，已忽略")
+                continue
+            dst = _declared_path(item.get("to"), world)
+            if dst is None:
+                result.issues.append(
+                    f"{path_text(path)}：声明目标「{item.get('to')}」不是合法路径，已忽略")
+                continue
+            if dst not in paths.get(world, set()):
+                result.issues.append(
+                    f"{path_text(path)}：声明目标 {path_text(dst)} 未申领，已忽略")
+                continue
+            if len(dst) != len(path):
+                result.issues.append(
+                    f"{path_text(path)}：声明目标 {path_text(dst)} 与自身不同级，已忽略")
+                continue
+            own = width_of(world, level, path)
+            other = width_of(world, level, dst)
+            if kind == LINK_SAME and not (
+                    own > 0 and other > 0 and abs(own - other) <= 1e-9 * max(own, other)):
+                result.issues.append(
+                    f"{path_text(path)}：同址声明要求同级同边长（对方 {other:g} 米），已忽略")
+                continue
+            declared.add((kind, path, dst))
+            cost = 0.0 if kind == LINK_SAME else (own + other) / 2.0
+            candidates.append(Link(kind, path, dst, level, cost))
+
+    # 逐层升序判定：同址的父级前提用的是更粗一级的结论，先算粗层
+    active = set()
+    reported = set()    # 同一对的两个方向只报一次
+    for level in range(3):
+        for link in [item for item in candidates if item.level == level]:
+            status, note = LINK_OK, ""
+            if link.kind == LINK_SAME:
+                parent_ok = link.src[:-1] == link.dst[:-1] or any(
+                    (kind, left, right) in active
+                    for kind in (LINK_ADJACENT, LINK_SAME)
+                    for left, right in ((link.src[:-1], link.dst[:-1]),
+                                        (link.dst[:-1], link.src[:-1])))
+                if not parent_ok:
+                    status, note = LINK_DANGLING, "父级未声明相邻 / 同址"
+                elif (LINK_SAME, link.dst, link.src) not in declared:
+                    status, note = LINK_PENDING, "对方未反向声明"
+            resolved = Link(link.kind, link.src, link.dst, link.level,
+                            link.cost, status)
+            result.links.append(resolved)
+            result.by_node.setdefault(link.src, []).append(resolved)
+            if status == LINK_OK:
+                active.add((link.kind, link.src, link.dst))
+                continue
+            pair = (link.kind, frozenset((link.src, link.dst)))
+            if pair in reported:
+                continue
+            reported.add(pair)
+            suffix = "，暂不生效" if status == LINK_DANGLING else "，待确认"
+            result.issues.append(f"{resolved.label()}：{note}{suffix}")
+
+    for link in result.links:
+        if not link.active:
+            continue
+        bucket = result.graph.setdefault((link.src[0], link.level), {})
+        bucket.setdefault(link.src, []).append((link.dst, link.cost))
+        bucket.setdefault(link.dst, []).append((link.src, link.cost))
+
+    # 同址组：并查集，组代表取字典序最小的成员路径（书写顺序不影响归并）
+    parent: Dict[Tuple[str, ...], Tuple[str, ...]] = {}
+
+    def find(node):
+        parent.setdefault(node, node)
+        root = node
+        while parent[root] != root:
+            root = parent[root]
+        while parent[node] != root:
+            parent[node], node = root, parent[node]
+        return root
+
+    for link in result.links:
+        if link.kind != LINK_SAME or not link.active:
+            continue
+        left, right = find(link.src), find(link.dst)
+        if left != right:
+            if left > right:
+                left, right = right, left
+            parent[right] = left
+    for node in list(parent):
+        result.groups.setdefault((node[0], len(node) - 2), {})[node] = find(node)
+    return result
+
+
+# 注入源（测试 / 注册表客户端）；None = 读本地注册表缓存
+_decl_override = None
+_decl_cache: Dict[str, object] = {"mtime": None, "set": None, "override": None}
+
+
+def set_adjacency_declarations(source=None) -> None:
+    """注入横向声明来源：注册表 dict 或 ``DeclarationSet``；传 None 恢复读缓存。
+
+    判定只需要"哪些地域接壤、哪些格子同一处"，不需要联网。
+    """
+    global _decl_override
+    _decl_override = source
+    _decl_cache["override"] = None
+
+
+def get_declarations() -> DeclarationSet:
+    """当前生效的横向声明（注入优先，否则按 mtime 缓存读本地注册表）。"""
+    if _decl_override is not None:
+        if isinstance(_decl_override, DeclarationSet):
+            return _decl_override
+        cached = _decl_cache.get("override")
+        if cached is not None and cached[0] is _decl_override:
+            return cached[1]
+        parsed = parse_declarations(_decl_override)
+        _decl_cache["override"] = (_decl_override, parsed)
+        return parsed
+    path = os.path.join(data_dir(), _REGISTRY_CACHE_REL)
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        return DeclarationSet()
+    if _decl_cache.get("mtime") == mtime and _decl_cache.get("set") is not None:
+        return _decl_cache["set"]
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+    except (OSError, ValueError):
+        return _decl_cache.get("set") or DeclarationSet()
+    data = payload.get("data") if isinstance(payload, dict) else None
+    parsed = parse_declarations(data if isinstance(data, dict) else {})
+    _decl_cache["mtime"] = mtime
+    _decl_cache["set"] = parsed
+    return parsed
+
+
+def _chain_cost(world: str, level: int, start, goal,
+                declarations: Optional[DeclarationSet] = None) -> Optional[float]:
+    """同一层声明图上两点间的最短代价；不连通返回 None。
+
+    只沿该层的声明走（``same`` 零权、``adjacent`` 一层一步），不跨层、
+    不跨父级做传递闭包。
+    """
+    if start == goal:
+        return 0.0
+    decls = declarations or get_declarations()
+    graph = decls.graph.get((world, level))
+    if not graph or start not in graph:
+        return None
+    best = {start: 0.0}
+    heap = [(0.0, start)]
+    while heap:
+        cost, node = heapq.heappop(heap)
+        if node == goal:
+            return cost
+        if cost > best.get(node, float("inf")):
+            continue
+        for neighbor, step in graph.get(node, ()):
+            total = cost + step
+            if total < best.get(neighbor, float("inf")):
+                best[neighbor] = total
+                heapq.heappush(heap, (total, neighbor))
+    return None
+
+
+def _same_rep(world: str, level: int, path,
+              declarations: Optional[DeclarationSet] = None):
+    """同址组代表路径；该路径未参与生效的同址声明返回 None。"""
+    decls = declarations or get_declarations()
+    return (decls.groups.get((world, level)) or {}).get(tuple(path))
+
+
+def _same_joined(declarations: DeclarationSet, world: str, level: int,
+                 left, right) -> bool:
+    """两个同级路径是否已声明为同一处。"""
+    group = declarations.groups.get((world, level))
+    if not group:
+        return False
+    rep_left = group.get(tuple(left))
+    return rep_left is not None and rep_left == group.get(tuple(right))
+
+
+def declaration_hints(text: str,
+                      declarations: Optional[DeclarationSet] = None) -> List[str]:
+    """某地址在注册表里被声明的横向关系（界面小字用；不进提示词）。
+
+    三态并区分来源：``同一处`` 是本条 ``same`` 声明、``邻近`` 是本条或对方
+    的 ``adjacent`` 声明；粗层声明只到该层，更细的格子按未声明算，所以单独
+    起一行说明。一条声明都没有时给「未声明」，免得作者以为写进地址就通了。
+    """
+    addr = parse_full(text)
+    if addr is None or not addr.world:
+        return []
+    path = tuple(p for p in (addr.world,) + addr.regions if p)
+    level = len(path) - 2
+    if level < 0:
+        return []
+    decls = declarations if declarations is not None else get_declarations()
+    lines: List[str] = []
+    seen = set()
+    for link in decls.by_node.get(path, ()):
+        seen.add((link.kind, frozenset((path, link.dst))))
+        if link.kind == LINK_SAME:
+            if link.active:
+                lines.append(f"同一处：{path_text(link.dst)}（注册表声明）")
+            elif link.status == LINK_PENDING:
+                lines.append(f"同址待确认：{path_text(link.dst)}（对方未反向声明）")
+            else:
+                lines.append(f"同址未生效：{path_text(link.dst)}（父级未声明相邻）")
+        elif link.active:
+            lines.append(f"邻近：{path_text(link.dst)}（注册表声明）")
+    for link in decls.links:
+        if link.dst != path or link.src == path or not link.active:
+            continue
+        if (link.kind, frozenset((path, link.src))) in seen:   # 双方都写了的同一对
+            continue
+        kind_text = "同一处" if link.kind == LINK_SAME else "邻近"
+        lines.append(f"{kind_text}：{path_text(link.src)}（对方声明）")
+    for upper in range(level - 1, -1, -1):
+        ancestor = path[:upper + 2]
+        for link in decls.by_node.get(ancestor, ()):
+            if link.kind != LINK_ADJACENT or not link.active:
+                continue
+            lines.append(f"邻近（经 {path_text(ancestor)} ~ {path_text(link.dst)}）："
+                         "只到该层，更细的格子仍按未声明算")
+    if not lines:
+        lines.append("未声明：与同一上级下的其他地域不视为相邻"
+                     "（距离按上一级的一半估远）")
+    return lines
+
+
 # ==================== 关系代数：配对 / 距离的单一事实来源 ====================
 
 #: 任一地址无法解析
@@ -353,6 +768,65 @@ class AddressRelation:
         return self.same_branch() and self.chunk_ok
 
 
+def _deepest_level(addr: Addr) -> int:
+    """地址最深一级地域的层序（0=一级…2=三级）；纯维度返回 -1。"""
+    return sum(1 for region in addr.regions if region) - 1
+
+
+def _width_at(addr: Addr, level: int) -> float:
+    if addr.scale is None or not (0 <= level < 3):
+        return 0.0
+    return addr.scale[level]
+
+
+def _undeclared_estimate(a: Addr, b: Addr, level: int) -> Tuple[float, float]:
+    """没有任何声明可依时的估远值：``½ × 上一级单元边长``。
+
+    "同父兄弟推不出相邻"：编号不含方位，两块同父格子可能挨着，也可能在父级
+    两头，所以这里给的是估远，不是真的量过。一级分歧的上一级是维度、尚无
+    申报规模，沿用双方该级边长均值。
+    """
+    if level > 0:
+        parent = (_width_at(a, level - 1) + _width_at(b, level - 1)) / 2.0
+        if parent > 0:
+            return (parent / 2.0, parent / 2.0)
+    estimate = (_width_at(a, level) + _width_at(b, level)) / 2.0
+    return (estimate, estimate)
+
+
+def _divergent_interval(a: Addr, b: Addr, level: int,
+                        declarations: DeclarationSet) -> Tuple[float, float]:
+    """分歧级距离：声明图给出准确值，粗层声明只给区间，无声明给估远。"""
+    world = a.world
+    deepest_a, deepest_b = _deepest_level(a), _deepest_level(b)
+    finest = min(deepest_a, deepest_b)
+    for candidate_level in range(finest, level - 1, -1):
+        left = (world,) + a.regions[:candidate_level + 1]
+        right = (world,) + b.regions[:candidate_level + 1]
+        cost = _chain_cost(world, candidate_level, left, right, declarations)
+        if cost is None:
+            continue
+        if candidate_level == finest and deepest_a == deepest_b:
+            # 两侧精度正好停在这一级：声明链算的就是这两块地
+            return (cost, cost)
+        # 粗层声明 + 细层查询：知道"通"，但格子内部落在哪不清楚
+        return (0.0, max(_width_at(a, candidate_level),
+                         _width_at(b, candidate_level)))
+    return _undeclared_estimate(a, b, level)
+
+
+def _textual_lcp_depth(a: Addr, b: Addr) -> int:
+    """逐字相同的地域前缀深度（维度计 1）；不看声明。"""
+    depth = 1
+    for level in range(3):
+        sa, sb = a.regions[level], b.regions[level]
+        if sa and sb and sa == sb:
+            depth += 1
+        else:
+            break
+    return depth
+
+
 def relate(a_text: str, b_text: str) -> AddressRelation:
     """一次算清两个地址的关系。
 
@@ -362,7 +836,9 @@ def relate(a_text: str, b_text: str) -> AddressRelation:
     - 目标包含查询方（INSIDE）→ ``(0, 0)``，目标区域内的距离按 0 计；
     - 查询方包含目标（CONTAINS）→ ``(0, 查询方最小单元边长)``，
       因为位置只精确到该单元；纯维度位置用目标在该级的边长兜底；
-    - 分歧（DIVERGENT）→ 双方在分歧级边长的平均值（单点估计）。
+    - 地域序列不同但已声明同一处（``same``）→ 视作同址，距离 ``(0, 0)``；
+    - 分歧（DIVERGENT）→ 见 ``_divergent_interval``：声明链给准确值，只有
+      粗层声明给 ``(0, 该级边长)``，无声明给 ``½ × 上一级边长``。
     """
     a = parse_full(a_text)
     b = parse_full(b_text)
@@ -371,6 +847,15 @@ def relate(a_text: str, b_text: str) -> AddressRelation:
     chunk_ok = _chunk_requirement_ok(a, b) and _chunk_requirement_ok(b, a)
     if not a.world or a.world != b.world:
         return AddressRelation(REL_WORLD_MISMATCH, -1, None, chunk_ok, 0)
+    declarations = get_declarations()
+    deepest_a, deepest_b = _deepest_level(a), _deepest_level(b)
+    if deepest_a >= 0 and deepest_a == deepest_b:
+        # 两个地址正好停在同一级且被声明为同一处 → 同址（可配对、距离 0）
+        left = (a.world,) + a.regions[:deepest_a + 1]
+        right = (b.world,) + b.regions[:deepest_b + 1]
+        if _same_joined(declarations, a.world, deepest_a, left, right):
+            return AddressRelation(REL_SAME, -1, (0.0, 0.0), chunk_ok,
+                                   _textual_lcp_depth(a, b))
     lcp = 1   # 维度一致即公共前缀第 1 级
     for level in range(3):
         sa, sb = a.regions[level], b.regions[level]
@@ -378,10 +863,14 @@ def relate(a_text: str, b_text: str) -> AddressRelation:
             if sa == sb:
                 lcp += 1
                 continue
-            wa = a.scale[level] if a.scale else 0.0
-            wb = b.scale[level] if b.scale else 0.0
-            d = (wa + wb) / 2.0
-            return AddressRelation(REL_DIVERGENT, level, (d, d), chunk_ok, lcp)
+            left = (a.world,) + a.regions[:level + 1]
+            right = (b.world,) + b.regions[:level + 1]
+            if _same_joined(declarations, a.world, level, left, right):
+                lcp += 1     # 声明为同一处：当作同一个节点继续往下比
+                continue
+            interval = _divergent_interval(a, b, level, declarations)
+            return AddressRelation(REL_DIVERGENT, level, interval,
+                                   chunk_ok, lcp)
         if sa and not sb:
             return AddressRelation(REL_INSIDE, level, (0.0, 0.0), chunk_ok, lcp)
         if not sa and sb:
@@ -452,13 +941,26 @@ def distance_uncertain(a_text: str, b_text: str) -> bool:
 
 
 def canonical_key(text: str, base=None):
-    """地址的规范化键（规模按数值归一）；非法/空返回 None。"""
+    """地址的规范化键（规模按数值归一、同址声明归到组代表）；非法/空返回 None。
+
+    同一处被声明为 ``same`` 的两块地（如 ``A-1`` 与 ``B-2``）得到同一个键，
+    档案按它归并，避免同一处到访被重复计数。只有地址正好停在同址声明所在
+    级才归并：它下面的子格仍是各自的地点。
+    """
     addr = parse_address(text, base)
     if addr is None:
         return None
     scale = tuple(float(x) for x in (addr.scale or (0.0, 0.0, 0.0)))
     chunk = addr.chunk if addr.has_mark and addr.chunk not in ("", "*") else ""
-    return (addr.world, addr.regions, scale, chunk)
+    regions = addr.regions
+    level = _deepest_level(addr)
+    if level >= 0:
+        path = (addr.world,) + regions[:level + 1]
+        representative = _same_rep(addr.world, level, path)
+        if representative is not None and representative != path:
+            regions = tuple(representative[1:]) + ("", "", "")
+            regions = regions[:3]
+    return (addr.world, regions, scale, chunk)
 
 
 def reachable(position_text: str, landmark_full_text: str, height: float) -> bool:
@@ -686,7 +1188,6 @@ def _fmt_size_m(v: float) -> str:
 
 # ---- 地址可读性：用注册表的 description 把地域 id 还原成自然语言 ----
 
-_REGISTRY_CACHE_REL = os.path.join("user", "address_registry.json")
 _desc_cache: Dict[str, object] = {"mtime": None, "map": {}}
 
 

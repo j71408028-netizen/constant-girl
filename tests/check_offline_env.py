@@ -36,9 +36,9 @@ from services.character.offline import OfflineService  # noqa: E402
 from services.character.spatial import _default_env_by_precision  # noqa: E402
 
 _NOW = datetime.datetime(2026, 10, 24, 12, 0, 0)
-_FINE = "1e4_2e3_1e2@*!TH-GSK1-East-3"    # 三级单元 100m
+_FINE = "1e4_2e2_1e2@*!TH-GSK1-East-3"    # 三级单元 100m
 _COARSE = "1e4_2e3_5e2@*!TH-GSK1"         # 只到一级，单元 10km
-_NEXT = "1e4_2e3_1e2@*!TH-GSK1-East-4"    # 三级邻单元，分歧级距离 100m
+_NEXT = "1e4_2e2_1e2@*!TH-GSK1-East-4"    # 三级邻单元，上一级 200m → 未声明估远 100m
 
 
 def _rows(n, addr, env, days_ago=0.0):
