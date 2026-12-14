@@ -214,6 +214,39 @@ check("地域 id 路径逐级用描述、无描述回退 id",
 check("地域 id 路径无描述时保留 id",
       format_region_ids(("RW", "CN1"), _no_desc) == "RW · CN1")
 
+# ---------------- 7. 位置抖动只在申领集内 ----------------
+from core.address_model import jitter_address_cell  # noqa: E402
+
+_pos = "2e6_7e4_1e3@RW-CN1-Shanghai-pd"
+# 同父级：pd 1 km / qp 5 km，规模各自来自申领记录；另有一条跨父级、一条纯维度
+_claimed = [
+    "2e6_7e4_1e3@RW-CN1-Shanghai-pd",
+    "2e6_7e4_5e3@RW-CN1-Shanghai-qp",
+    "2e6_3e5_1e5@RW-CN1-Hubei-wh",
+    "RW",
+]
+_seen = {jitter_address_cell(_pos, _claimed) for _ in range(200)}
+check("抖动结果必在申领集内（同父级只申领了 qp）",
+      _seen == {"2e6_7e4_5e3@RW-CN1-Shanghai-qp"}, _seen)
+check("抖动只换末级编号，父级与私有名不动",
+      all(parse_full(t).regions[:2] == ("CN1", "Shanghai")
+          and parse_full(t).chunk == "" for t in _seen))
+check("无同级候选时原样返回",
+      jitter_address_cell(_pos, [_claimed[0], _claimed[2]]) == _pos)
+check("未给候选时不凭空造编号",
+      jitter_address_cell("2e6_7e4_1e3@RW-CN1-Shanghai-1") == "2e6_7e4_1e3@RW-CN1-Shanghai-1")
+check("跨私有名的候选不入池",
+      jitter_address_cell("2e6_7e4_1e3@A!RW-CN1-Shanghai-pd",
+                          ["2e6_7e4_5e3@B!RW-CN1-Shanghai-qp"])
+      == "2e6_7e4_1e3@A!RW-CN1-Shanghai-pd")
+check("同私有名的候选可采纳",
+      parse_full(jitter_address_cell("2e6_7e4_1e3@A!RW-CN1-Shanghai-pd",
+                                     ["2e6_7e4_5e3@A!RW-CN1-Shanghai-qp"])).chunk == "A")
+check("末级不是三级地域时不抖动",
+      jitter_address_cell("2e6_3e5_1e5@RW-CN1-Hubei",
+                          ["2e6_3e5_1e5@RW-CN1-Zhejiang"]) == "2e6_3e5_1e5@RW-CN1-Hubei")
+check("非法地址原样返回", jitter_address_cell("坏地址", _claimed) == "坏地址")
+
 # ---------------- 结论 ----------------
 _log.flush()
 sys.stdout = sys.__stdout__

@@ -335,6 +335,35 @@ check("空间候选：超出可达半径的地标被过滤",
 check("索引重建后条目数与命中一致",
       len(_idx) == 4 and _idx.revision >= 1)
 
+# ---------------- 12. 位置抖动只取同父级的已申领单元 ----------------
+_pd = Landmark("PdTower", 200, "vertical", "unique", address="Shanghai-pd")
+_pd._style = "S"
+_qp = Landmark("QpPark", 150, "vertical", "unique", address="Shanghai-qp")
+_qp._style = "S"
+_wh = Landmark("WhTower", 150, "vertical", "unique", address="Hubei-wh")
+_wh._style = "S"
+_coarse = Landmark("Coarse", 200, "vertical", "unique")     # 继承二级地域，比位置粗
+_coarse._style = "S"
+_sh_catalog = FakeCatalog([_pd, _qp, _wh, _coarse], {"S": "2e6_3e5_1e3@RW-CN1"},
+                          styles=["S"])
+_sh_index = _sh_catalog.address_index
+_sh_planner = AddressPlanner(_sh_catalog)
+_pd_addr = _sh_planner.landmark_address(_pd)
+
+check("同级候选只列同父级的已申领地址",
+      _sh_index.sibling_cells(_pd_addr) == [_sh_planner.landmark_address(_qp)],
+      _sh_index.sibling_cells(_pd_addr))
+check("二级地域地址没有同级单元可换", _sh_index.sibling_cells("2e6_3e5_1e3@RW-CN1") == [])
+check("纯维度地址没有同级单元可换", _sh_index.sibling_cells("RW") == [])
+check("坏地址没有同级单元可换", _sh_index.sibling_cells("坏地址") == [])
+
+# 位置比目标细时按「身高 10 倍 / 单元边长」换单元：这里 2000 m / 1000 m 必触发
+_plan = _arbiter(_sh_catalog).arbitrate(
+    [_cand(_coarse)], _pd_addr, height=200.0, durability={}, skip_base_prob=0.0)
+check("走查后的位置仍落在申领集内（换到同级 qp）",
+      _plan["position"] == _sh_planner.landmark_address(_qp),
+      _plan["position"])
+
 # ---------------- 结论 ----------------
 _log.flush()
 sys.stdout = sys.__stdout__

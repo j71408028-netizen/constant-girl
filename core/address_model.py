@@ -588,31 +588,35 @@ def resolve_full_address(style_reg: str, landmark_addr: str) -> str:
     return compose_address_ex(style_reg, landmark_addr)[0]
 
 
-def jitter_address_cell(full_addr_text: str, reach: float, rng=None) -> str:
-    """把地址三级地域编号抖到相邻单元（保留前缀）。"""
+def jitter_address_cell(full_addr_text: str, cells=None, rng=None) -> str:
+    """把位置抖到同一父级下的另一个**已申领**单元。
+
+    ``cells`` 是申领表里同父级候选地址的原文（同类：维度、前两级地域、
+    私有名都一致，末级编号各不相同）。结果整条采纳候选——编号、绝对规模、
+    私有名都来自那条申领记录，不在申领集之外凭空造出编号：否则落点会跑到
+    注册树里不存在的片区，之后的可达 / 距离判定全部建立在一个假地址上。
+    没有候选（或地址不含三级地域）时原样返回。
+    """
     import random as _random
     rng = rng or _random
     addr = parse_full(full_addr_text)
     if addr is None or not addr.regions[2]:
         return full_addr_text
-    last = addr.regions[2]
-    if not last.isdigit():
-        return full_addr_text   # 非数字不能抖动
-    exponent = int(last[-1])      # 保留末位作为指数（仅用于编号，无实际缩放意义）
-    idx = int(last[:-1]) if len(last) > 1 else 0
-    cell = max(1.0, cell_width_m(full_addr_text))
-    spread = max(1, int(reach / cell) if reach else 1)
-    new_idx = max(0, idx + rng.randint(-spread, spread))
-    new_last = (str(new_idx) if new_idx else "") + str(exponent)
-    merged = Addr(
-        world=addr.world,
-        regions=(addr.regions[0], addr.regions[1], new_last),
-        scale=addr.scale,
-        scale_raw=addr.scale_raw,
-        chunk=addr.chunk,
-        has_mark=addr.has_mark
-    )
-    return _join_addr_text(merged)
+    parent = (addr.world, addr.regions[0], addr.regions[1])
+    chunk = addr.chunk if addr.has_mark and addr.chunk not in ("", "*") else ""
+    pool = []
+    for text in cells or ():
+        other = parse_full(text)
+        if other is None or not other.regions[2]:
+            continue
+        if (other.world, other.regions[0], other.regions[1]) != parent:
+            continue
+        other_chunk = (other.chunk if other.has_mark and other.chunk not in ("", "*")
+                       else "")
+        if other_chunk != chunk or other.regions[2] == addr.regions[2]:
+            continue
+        pool.append(text)
+    return rng.choice(pool) if pool else full_addr_text
 
 
 # ==================== 校验与展示 ====================

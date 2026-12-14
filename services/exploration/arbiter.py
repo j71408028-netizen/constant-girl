@@ -442,13 +442,15 @@ class SelectionArbiter:
                                                    "address_uncertain": True})
             chosen.append(ruling)
             # 抵达/路过地标后更新角色位置（同原口径）：更细或同级 → 立即
-            # 落位；更粗 → 按"身高10倍/地址规模"概率抖到同级其它单元。
+            # 落位；更粗 → 按"身高10倍/地址规模"概率换到同父级的另一个
+            # 已申领单元（位置只落在申领过的地址上）。
             if engaged and addr and pos_now:
                 if depth_of(addr) >= depth_of(pos_now):
                     pos_now = addr
                 elif rel.kind == REL_INSIDE and \
                         random.random() < min(1.0, reach / max(1.0, cell_width_m(pos_now))):
-                    pos_now = jitter_address_cell(pos_now, reach)
+                    pos_now = jitter_address_cell(
+                        pos_now, self.addresses.index.sibling_cells(pos_now))
 
         stuck = None
         if not chosen:

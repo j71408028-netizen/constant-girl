@@ -266,6 +266,26 @@ class AddressIndex:
                 constrained.append(ref)
         return sorted(constrained)
 
+    def sibling_cells(self, address_text: str) -> List[str]:
+        """同一父级（维度 + 前两级地域）下的其它已申领地址原文。
+
+        末级编号取自申领记录本身，供位置抖动替换单元时使用：位置只能落到
+        申领过的地址上，不能靠编号推算。
+        """
+        addr = parse_full(address_text)
+        ids = _ids_of(addr)
+        if len(ids) < 3:
+            return []   # 末级不是三级地域（或无地域），没有同级单元可换
+        texts = set()
+        for ref in self._by_prefix.get(tuple(ids[:-1])) or []:
+            handle = self._handles.get(ref)
+            if handle is None or not handle.text:
+                continue
+            other = _ids_of(handle.addr)
+            if len(other) == len(ids) and other[-1] != ids[-1]:
+                texts.add(handle.text)
+        return sorted(texts)
+
     def nearby(self, position: str, reach_m: float) -> List[Ref]:
         """位置附近可配对的资源（私有名约束必须互相满足），按 ``Ref`` 排序。"""
         pos = (position or "").strip()
