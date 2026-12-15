@@ -1,4 +1,4 @@
-"""挑战包导入：列出可用挑战包与把地标/描述数据导入对应仓库。
+"""挑战包导入：列出可用挑战包与把地标数据导入地标仓库。
 
 原 ``services/helpers.py`` 拆散归位（§4.2 步骤 3），与 ChallengeService 同包；
 包内建包说明见 ``services/challenges/__init__.py``。
@@ -79,36 +79,6 @@ def import_landmark_challenge_pack(settings_repo, pack_name, repo):
             continue
         repo.save(style, landmarks)
         imported_count += len(landmarks)
-        if style not in repo.get_styles():
-            repo.create_style(style)
-    return imported_count
-
-
-def import_quip_challenge_pack(settings_repo, pack_name, repo):
-    data = _open_challenge_pack(settings_repo, pack_name)
-    styles = data.get("quip_styles", [])
-    raw_data = data.get("quip_data", {})
-    if not styles or not raw_data:
-        raise ValueError("该挑战包中没有描述数据")
-    imported_count = 0
-    for style in styles:
-        raw = raw_data.get(style, {})
-        if not raw:
-            continue
-        converted = {}
-        for size_cat, matrix in raw.items():
-            converted[size_cat] = {}
-            for key, qlist in matrix.items():
-                if "_" in key:
-                    parts = key.split("_")
-                    if len(parts) == 2:
-                        converted[size_cat][(int(parts[0]), int(parts[1]))] = qlist
-                    else:
-                        converted[size_cat][key] = qlist
-                else:
-                    converted[size_cat][key] = qlist
-            imported_count += sum(len(qlist) for qlist in converted[size_cat].values())
-        repo.save(style, converted)
         if style not in repo.get_styles():
             repo.create_style(style)
     return imported_count

@@ -1,5 +1,4 @@
 import math
-import os
 import tkinter as tk
 from collections import Counter
 
@@ -12,10 +11,6 @@ from core.logic import SIZE_CATEGORIES, size_level_text
 from core.scale_reference import DESTRUCTION_LEVELS, INTRUSION_LEVELS
 from persistence import QuipRepo
 from persistence.quip_repo import DEFAULT_QUIP_STYLE
-from services.challenges import (
-    challenge_pack_titles, get_challenge_packs, import_quip_challenge_pack,
-    unique_display,
-)
 from ui.ctk.managers import TreeviewManager, CardManager
 from ui.ctk.widgets import OptionButton, CTkScrollableDropdownFrame
 from ui.ctk.dialogs import BaseDialog
@@ -26,7 +21,7 @@ from services.exploration.quip_lint import lint_style
 from core.address_model import format_addr
 from ui.ctk.theme import (
     QUIP_BORDER_STRONG, QUIP_HOVER, QUIP_TEXT_SOFT,
-    QUIP_PLACEHOLDER, QUIP_LINK, QUIP_ERR, QUIP_ERR_HOVER,
+    QUIP_PLACEHOLDER, QUIP_ERR, QUIP_ERR_HOVER,
     QUIP_TYPEVIEW, QUIP_TYPEVIEW_HOVER, QUIP_TYPE_COLORS,
     MGR_BORDER, MGR_BORDER_STRONG, MGR_ERR, MGR_ERR_HOVER, MGR_HOVER,
     MGR_PANEL_BG, MGR_TEXT, MGR_TEXT_SOFT, MGR_TEXT_MUTED,
@@ -44,7 +39,6 @@ class QuipCardManager(CardManager):
 
     def __init__(self, parent, quip_repo: QuipRepo, settings_repo, gui_ref):
         self.quip_repo = quip_repo
-        self._settings_repo = settings_repo
         self.style_var = tk.StringVar()
         self.size_var = tk.StringVar(value="small")
         super().__init__(parent, gui_ref, item_name="描述")
@@ -125,45 +119,29 @@ class QuipCardManager(CardManager):
                 ui.ctk.dialogs.showinfo(
                     "已保存", "已清除风格注册地址（该风格可接任意地标后的描述）。")
 
-    def _get_challenge_packs_with_keys(self):
-        packs = get_challenge_packs(self._settings_repo)
-        return packs
-
-    def _build_combined_items(self):
-        """下拉条目：显示名在前（选择回 id），挑战包导入项挂在末尾。"""
-        styles = self.quip_repo.get_styles()
-        packs = self._get_challenge_packs_with_keys()
+    def _build_style_items(self):
+        """下拉条目：显示名在前，选中后反查回风格 id。"""
         items = []
-        text_colors = {}
-        self._pack_display_map = {}
         self._style_display_map = {}
         used = set()
-        for style in styles:
+        for style in self.quip_repo.get_styles():
             display = self._style_display_name(style)
             if display in used:   # 显示名撞车时补 id，保证每行可区分
                 display = f"{display}（{style}）"
             used.add(display)
             items.append(display)
             self._style_display_map[display] = style
-        titles = challenge_pack_titles(self._settings_repo, packs)
-        for pack in packs:
-            display = unique_display(
-                f"⚔ {titles.get(pack) or os.path.splitext(pack)[0]}", pack, used)
-            items.append(display)
-            text_colors[display] = QUIP_LINK
-            self._pack_display_map[display] = pack
-        return items, text_colors
+        return items
 
     def _rebuild_dropdown(self):
-        items, text_colors = self._build_combined_items()
-        self.style_combo.configure(values=items if items else [])
+        items = self._build_style_items()
+        self.style_combo.configure(values=items)
         if hasattr(self, '_style_dropdown') and self._style_dropdown:
-            self._style_dropdown.configure(values=items, text_colors=text_colors)
+            self._style_dropdown.configure(values=items)
         else:
             self._style_dropdown = CTkScrollableDropdownFrame(
                 attach=self.style_combo,
                 values=items,
-                text_colors=text_colors,
                 command=self._on_dropdown_select,
                 height=210, button_height=30,
                 fg_color=MGR_PANEL_BG,
@@ -178,27 +156,12 @@ class QuipCardManager(CardManager):
             )
 
     def _on_dropdown_select(self, choice):
-        if choice in getattr(self, '_pack_display_map', {}):
-            pack_name = self._pack_display_map[choice]
-            try:
-                imported = import_quip_challenge_pack(self._settings_repo, pack_name, self.quip_repo)
-            except ValueError as e:
-                ui.ctk.dialogs.showerror("错误", str(e))
-                self._set_combo_to_current_style()
-                return
-            self.refresh_styles()
+        style = getattr(self, "_style_display_map", {}).get(choice, choice)
+        if style != self._get_current_style():
+            self._set_current_style(style)
             self._clear_search()
             self._refresh_active_view()
             self._reset_scroll(self.rows)
-            self.gui.load_combined_quips()
-            ui.ctk.dialogs.showinfo("成功", f"已从挑战包导入 {imported} 条描述数据")
-        else:
-            style = getattr(self, "_style_display_map", {}).get(choice, choice)
-            if style != self._get_current_style():
-                self._set_current_style(style)
-                self._clear_search()
-                self._refresh_active_view()
-                self._reset_scroll(self.rows)
 
     # ---------- 工具方法 ----------
     @classmethod
