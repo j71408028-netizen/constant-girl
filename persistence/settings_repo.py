@@ -1,4 +1,5 @@
-import json
+"""共享设置与 API 配置的读写；落盘统一走 json_store 的原子写与备份回退。"""
+
 import os
 
 from core.ai import PROVIDER_DEFAULTS as _AI_PROVIDER_DEFAULTS
@@ -9,6 +10,7 @@ from persistence.resource_settings_repo import (
     RESOURCE_SETTINGS_KEYS,
     ResourceSettingsRepo,
 )
+from persistence.json_store import load_json_with_backup, write_json_atomic
 
 
 class SettingsRepo:
@@ -54,7 +56,7 @@ class SettingsRepo:
             "use_preview_image_as_avatar": False,
             # 世界履历展示开关：履历始终记录（只写），关闭只影响展示/导出读取
             "world_history_enabled": True,
-            # 档案是否收录私聊节选：关闭后通讯栏整栏不出现，也不做脱敏扫描
+            # 档案是否收录私聊节选：关闭后通讯栏整栏不出现
             "archive_include_chats": True,
             # 启动界面模式偏好：pro/mini 固定其一，exit=退出时模式
             # （跟随 ui_mode 记录的上次所在界面），见 services.ui_mode.resolve_startup_mode
@@ -68,14 +70,13 @@ class SettingsRepo:
         界面专属缺省只在用户从未写过该键时补齐——已经落盘的键以用户值为准，
         即使它与共享缺省相同。传 ``None`` 时只补共享缺省。
         """
-        if not os.path.exists(self._file):
-            data = dict(self._defaults)
-            data.update(interface_defaults or {})
-            data.update(self._resource_repo.load())
-            return data
         try:
-            with open(self._file, 'r', encoding='utf-8') as f:
-                data = json.load(f)
+            data = load_json_with_backup(self._file)
+            if data is None:
+                data = dict(self._defaults)
+                data.update(interface_defaults or {})
+                data.update(self._resource_repo.load())
+                return data
             # 旧键迁移：``voice_proxy`` → ``net_proxy``（代理扩为语音与 AI 共用后改名）。
             # 只在旧键有值、新键没值时搬运，搬完删掉旧键（免得存盘时留两条）。
             if not data.get("net_proxy") and data.get("voice_proxy"):
@@ -132,13 +133,7 @@ class SettingsRepo:
         if resource:
             self._resource_repo.save(resource, locked_keys=locked)
         if locked - set(RESOURCE_SETTINGS_KEYS):
-            base = {}
-            if os.path.exists(self._file):
-                try:
-                    with open(self._file, 'r', encoding='utf-8') as f:
-                        base = json.load(f)
-                except Exception:
-                    base = {}
+            base = load_json_with_backup(self._file) or {}
             for key in locked - set(RESOURCE_SETTINGS_KEYS):
                 if key in base:
                     data[key] = base[key]
@@ -149,9 +144,7 @@ class SettingsRepo:
         ai_configs = data.pop("ai_configs", {})
         self._ai_keys_repo.save(ai_configs)
 
-        os.makedirs(os.path.dirname(self._file), exist_ok=True)
-        with open(self._file, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        write_json_atomic(self._file, data)
 
     def save_resource_keys(self, resource_values: dict) -> None:
         """只把资源域键落盘到 resource_settings.json，不触碰 settings.json。
@@ -174,15 +167,7 @@ class AiKeysRepo:
         self._file = os.path.join(self._data_dir, "user", "api_keys.json")
 
     def load(self) -> dict:
-        if not os.path.exists(self._file):
-            return {}
-        try:
-            with open(self._file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception:
-            return {}
+        return load_json_with_backup(self._file) or {}
 
     def save(self, configs: dict):
-        os.makedirs(os.path.dirname(self._file), exist_ok=True)
-        with open(self._file, 'w', encoding='utf-8') as f:
-            json.dump(configs, f, indent=2, ensure_ascii=False)
+        write_json_atomic(self._file, configs)
