@@ -33,6 +33,7 @@
 | `evolution_dump.py` | 演化模型 | ✅ 可加载行为包（`--pack` / `--world`）——不用建世界包、不用开局，直接看行为包对演化的覆盖效果；不指定包时只反映核心演化模型自身的改动 |
 | `behavior_hooks_report.py` | 行为包钩子 | ✅ 写行为包前先看一眼：按 scope 列出全部可覆盖目标（细度 / 层级 / 签名 / 常量默认值），`--json` 给机器可读目录；`evolution_dump.py --list-hooks` 同一入口 |
 | `nickname_report.py` | 昵称表（配比 / 手感 / 碰撞） | ✅ 三个昵称工具已合一。改完昵称表的权重 / 槽位后，用子命令看三件事：`buckets` 按调性 / 用心度 / 族看配比，`preview` 连抽看真实昵称，`collision` 看反复抽取的重复与近似重复。共用 `NameRepo` 口径，`--json` 机器可读；旧命令名 `nickname_buckets.py` 保留为兼容入口 |
+| `address_registry_preview.py` | 地址注册表（两级视图 / 邻接 / 风格注册） | ✅ imgui 节点编辑器一次只画两级：上一级作彩色框、下一级作节点，维度不画、父子不连线；`--depth` 切换层级，`--style` 聚焦某风格的注册地址，节点与框可拖拽、同一地址跨层级共享坐标并保存，便于手动对齐真实地理，`--check` 无显示器也能核对统计 |
 
 ## 命名：`<领域>_<输出>.py`
 
@@ -57,6 +58,7 @@
 | `chat_session_preview.py` | 聊天会话 | 打开预览（控制台） | 在控制台里跟角色**实际聊天**，每轮打印视角账本（取用/挡掉/预算）、话题变化、属性与原始 JSON；`/topic` 锁定类型、`/attitude` 验证隐藏介绍门槛、`/reroll` 同前提重掷。默认在 `_out/` 沙盒里聊，**不写 `data/`** |
 | `evolution_dump.py` | 演化模型 | 详细产物 | 演化模型二阶退化模拟（**角点 + 默认性格表**，可 `--pack` / `--world` 加载行为包），出 PNG 与 `report.md`；需要 matplotlib |
 | `nickname_report.py` | 昵称表 | 简略报告 | 三个昵称工具合一，共用 `NameRepo` / `CreationService` 口径（按 `nick_weight` 加权有放回抽行 + 填槽）。不带子命令时按旧行为跑 `collision`：行级 / 文本级 / 归一化有效池、生日曲线（理论 + 蒙特卡洛）、归一化与序列相似度近似对，`--json` 机器可读。`buckets` 按调性 / 用心度 / 族统计权重配比与供水比，`--appellation` 附称呼池报告；`preview` 连抽看真实昵称与重复标记（`-c` 只抽一次出统计）。缺省只打 stdout，不落盘。`nickname_buckets.py` 是 `buckets` 的兼容入口，命令名被 `tone.md` 等正式文档引用 |
+| `address_registry_preview.py` | 地址注册表 | 打开预览 | imgui 节点编辑器按两级视图展示：`--depth 2`（默认）一级地域作彩色框、二级地域作节点，`--depth 3` 二级作框、三级作节点，`--depth 1` 只画一级；维度不画、父子不连线，只留节点级声明（蓝=`adjacent`、绿=`same`、暗红=未生效）。二 / 三级只画邻域：以中心框为起点沿该层生效声明图走两跳（与距离计算同口径），可达的框及其子节点才进画布；一级画全图。侧栏「邻域中心」或 `--center RW-CN1-Shanghai` 切中心，侧栏单选可切换层级，节点与框可拖、坐标按地址共享中心点存 `_out/address_registry_preview/layout.json`（`_format=4`：`points` 规范中心 + `sizes` 用户拖宽的框尺寸；三个视图按 1 / 3 / 9 缩放，框按自身宽高反算左上角，子对象随之重排），便于手动对齐真实地理；旧版坐标会自动迁移。默认读缓存，`--registry` 可指向 Gist body；`--style` 聚焦某风格的注册地址及其祖先框；`--check` 不开窗，打印节点 / 声明 / 风格注册统计与同址组 |
 
 ## 产物统一写 `_out/`（整目录不入库）
 
@@ -68,6 +70,7 @@
 | `_out/lens_preview/` | `lens_preview.py --out <文件名>`（不传 `--out` 时只打 stdout） |
 | `_out/chat_session_preview/` | `chat_session_preview.py`：`sandbox/<角色ID>/` 是会话用的数据副本（档案 + 聊天记录，`--fake` 另开 `sandbox_fake/`），`logs/` 存放 `--log` 写出的会话记录 |
 | `_out/quip_draft/` | `quip_draft_bench.py`：默认 CSV（`<profile>.csv`）、`write` 存的草稿 `drafts-*.jsonl`、`plan --out` 的题面 |
+| `_out/address_registry_preview/` | `address_registry_preview.py`：`layout.json`（`_format: 4`：`points` 为跨层级共享的规范中心，`sizes` 为手拖保存的框宽高，视图缩放 1 / 3 / 9；编辑器自带 ini 已关闭，避免两套状态打架） |
 
 好处：根 `.gitignore` **一行**就够（`/developer_tools/_out/`）——新增工具无论写多少种后缀
 的产物都不必再动忽略规则。`_out/` 本身不入库，克隆后不存在，首次运行时由脚本自动创建
@@ -120,7 +123,7 @@ stdout，都不产生需要排除的文件。例外是 `chat_session_preview.py`
 
 ## 附录：现有文件的 module docstring 覆盖
 
-规范第 1 条是硬要求，本目录 10 个 `.py` 目前 **全部有模块 docstring**，新增文件请保持。
+规范第 1 条是硬要求，本目录的 `.py` 目前 **全部有模块 docstring**，新增文件请保持。
 核对方法：
 
 ```bash
