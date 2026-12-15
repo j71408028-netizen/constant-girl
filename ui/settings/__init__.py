@@ -908,6 +908,16 @@ class SettingsDialog(ModalDialog):
             command=lambda: self._autosave(
                 archive_include_chats=self.archive_chats_var.get()))
 
+        # 相关创作只收重要结局的 AI 结局文本，化名后呈现，不暴露副本过程
+        _, ctrl = self._make_row(body, row, "档案收录相关创作")
+        row += 1
+        self.archive_creations_var = tk.BooleanVar(
+            value=self.settings.get("archive_include_creations", True))
+        self.archive_creations_switch = self._make_switch(
+            ctrl, self.archive_creations_var,
+            command=lambda: self._autosave(
+                archive_include_creations=self.archive_creations_var.get()))
+
         _, ctrl = self._make_row(body, row, "展示伤亡统计")
         self.show_casualties_var = tk.BooleanVar(value=self.settings.get("show_casualties", True))
         self.show_casualties_switch = self._make_switch(

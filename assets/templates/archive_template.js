@@ -196,7 +196,7 @@
   var nextBtn=document.getElementById('searchNext');
   if(!input) return;
   var hits=[],idx=-1,lastQ='',composing=false,timer=null;
-  var SCOPE='#sizes .size-item, #reports .report-text span, #worlds .world-table td, #chats .chat-text';
+  var SCOPE='#sizes .size-item, #reports .report-text span, #worlds .world-table td, #creations .creation-text, #chats .chat-text';
 
   function clearHits(){
     document.querySelectorAll('mark.search-hit').forEach(function(m){

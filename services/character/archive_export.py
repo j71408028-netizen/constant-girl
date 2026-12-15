@@ -8,8 +8,9 @@
 灯箱、双栏报告阅读器（左侧时间索引、右侧正文）、旅居履历表、以化名呈现的
 通讯节选。
 
-档案的设定内作者是 GtsWiki：只写它确实记下来的东西。副本正文与副本报告不进
-档案，副本期间主世界的连带变化也一概不提——进不去的地方，档案里干脆没有那段。
+档案的设定内作者是 GtsWiki：只写它确实记下来的东西。副本正文、逐句对白与副本报告
+不进档案，副本期间主世界的连带变化也一概不提；唯一例外是「相关创作」——重要结局的
+AI 结局文本经化名后作为她留下的创作呈现，不作为事件记录。
 """
 
 import base64
@@ -1097,6 +1098,35 @@ def _build_chats_section(threads: list, terms: list, index: dict,
     return "".join(blocks), shown_total, len(blocks)
 
 
+def _creation_entries(state: CharacterSnapshot) -> list:
+    """从已存的结局索引取 ``(标题, 日期, 结局正文)``；正文为空的跳过。"""
+    entries = []
+    for record in (getattr(state, "achieved_endings", None) or []):
+        if not isinstance(record, dict):
+            continue
+        text = str(record.get("ending_text") or "").strip()
+        if not text:
+            continue
+        entries.append((str(record.get("name") or "").strip(),
+                        str(record.get("achieved_at") or "")[:10], text))
+    return entries
+
+
+def _build_creations_section(entries: list, terms: list, alias: str) -> tuple:
+    """相关创作：结局正文按时间列出、化名后呈现，返回 ``(HTML, 篇数)``。"""
+    blocks = []
+    for title, when, text in entries:
+        head = (f"<span class='creation-title'>"
+                f"{_esc(_redact_text(title, terms, alias))}</span>") if title else ""
+        date = f"<span class='creation-date'>{_esc(when)}</span>" if when else ""
+        meta = f"<div class='creation-head'>{head}{date}</div>" if (head or date) else ""
+        blocks.append(
+            "<article class='creation-item'>" + meta
+            + f"<div class='creation-text'>{_esc(_redact_text(text, terms, alias))}</div>"
+            + "</article>")
+    return "".join(blocks), len(blocks)
+
+
 class ArchiveResidueError(Exception):
     """替换后仍能在成品里查到原始词条：导出前需要玩家确认。
 
@@ -1270,6 +1300,7 @@ class ArchiveExportResult:
     path: str
     chat_messages: int = 0
     chat_threads: int = 0
+    creation_count: int = 0
     aliases: tuple = ()
 
     def summary(self) -> str:
@@ -1281,6 +1312,8 @@ class ArchiveExportResult:
             else:
                 who = f"{len(self.aliases)} 位通讯对象，均以化名出现"
             bits.append(f"{self.chat_messages} 条通讯节选（{who}）")
+        if self.creation_count:
+            bits.append(f"{self.creation_count} 篇相关创作")
         if not bits:
             return "档案已导出。"
         return "档案已导出：含 " + "、".join(bits) + "。"
@@ -1312,8 +1345,8 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
     """把角色导出为单文件 HTML 档案（图片以 data URI 内嵌）。
 
     ``data_dir`` 为空时用产品数据目录（测试与预览工具可传临时目录）。
-    收录通讯时会对成品全文扫一遍脱敏词表，命中残留且 ``allow_residue`` 为假
-    就抛 :class:`ArchiveResidueError`——先问玩家，再决定导出还是取消。
+    收录通讯或相关创作时会按成品全文扫一遍脱敏词表，命中残留且 ``allow_residue``
+    为假就抛 :class:`ArchiveResidueError`——先问玩家，再决定导出还是取消。
     ``_base_uri`` 保留以兼容旧调用，当前不再使用。
     """
     root = data_dir or _default_data_dir()
@@ -1353,18 +1386,29 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
     worlds_html = (_build_world_history_section(state)
                    if settings.get("world_history_enabled", True) else "")
 
-    chats_html, chat_messages, chat_blocks, aliases, terms = "", 0, 0, (), []
-    if (settings.get("archive_include_chats", True)
-            and _identity_file_readable(root)):
+    identities_ok = _identity_file_readable(root)
+    entries = _creation_entries(state)
+    use_chats = settings.get("archive_include_chats", True) and identities_ok
+    use_creations = (settings.get("archive_include_creations", True)
+                     and bool(entries) and identities_ok)
+    chats_html, chat_messages, chat_blocks, aliases = "", 0, 0, ()
+    creations_html, creation_count, terms = "", 0, []
+    if use_chats or use_creations:
+        # 通讯关掉时仍读线程只为取齐称呼词表，不发布任何聊天内容
         index = identity_index(root)
         threads = _load_chat_threads(state, root)
         terms = _redact_terms(index, settings.get("user_name", ""),
                               [t["chat"].user_nick for t in threads])
         account_id = AccountRepo(root).account_id()
-        aliases = tuple(_publish_alias(account_id, t["identity_id"])
-                        for t in threads)
-        chats_html, chat_messages, chat_blocks = _build_chats_section(
-            threads, terms, index, aliases)
+        if use_chats:
+            aliases = tuple(_publish_alias(account_id, t["identity_id"])
+                            for t in threads)
+            chats_html, chat_messages, chat_blocks = _build_chats_section(
+                threads, terms, index, aliases)
+        if use_creations:
+            # 创作不归属某个线程身份：用账号级固定化名，跨导出仍可认出同一人
+            creations_html, creation_count = _build_creations_section(
+                entries, terms, _publish_alias(account_id, ""))
 
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     nav_items = [("analysis", "灾害分析"), ("bio", "人物简介"),
@@ -1373,6 +1417,8 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
         nav_items.append(("reports", f"测量报告（{len(report_files)}）"))
     if worlds_html:
         nav_items.append(("worlds", "旅居履历"))
+    if creations_html:
+        nav_items.append(("creations", f"相关创作（{creation_count}）"))
     if chats_html:
         nav_items.append(("chats", f"通讯节选（{chat_blocks}）"))
     nav_html = "".join(f"<a href='#{anchor}'>{label}</a>" for anchor, label in nav_items)
@@ -1394,16 +1440,21 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
         reports=reports_html,
         worlds=worlds_html,
         worlds_hidden="" if worlds_html else " sec-hidden",
+        creations=creations_html,
+        creations_hidden="" if creations_html else " sec-hidden",
         chats=chats_html,
         chats_hidden="" if chats_html else " sec-hidden",
         exported_at=now_str,
     )
 
-    if chats_html:
-        hits = _residue_hits(doc, {"人物简介": bio_html, "物理信息": sizes_html,
-                                   "测量报告": reports_html, "旅居履历": worlds_html,
-                                   "通讯节选": chats_html},
-                             terms)
+    if use_chats or use_creations:
+        fragments = {"人物简介": bio_html, "物理信息": sizes_html,
+                     "测量报告": reports_html, "旅居履历": worlds_html}
+        if use_creations:
+            fragments["相关创作"] = creations_html
+        if use_chats:
+            fragments["通讯节选"] = chats_html
+        hits = _residue_hits(doc, fragments, terms)
         if hits and not allow_residue:
             raise ArchiveResidueError(hits)
 
@@ -1411,5 +1462,6 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
     with open(file_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(doc)
     return ArchiveExportResult(path=file_path, chat_messages=chat_messages,
-                               chat_threads=chat_blocks, aliases=aliases)
+                               chat_threads=chat_blocks, aliases=aliases,
+                               creation_count=creation_count)
 

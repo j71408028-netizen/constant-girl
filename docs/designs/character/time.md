@@ -81,9 +81,9 @@
 
 ## 4. 档案导出：把她的 wiki 档案页带走
 
-档案导出会把角色整理成**单个独立的 HTML 网页**（`services/character/archive_export.py::export_character_mhtml`）：图片、样式和脚本全都打包进同一个文件里，用浏览器直接双击就能看——发给朋友或放到任何静态网页空间都不会丢图。内容主要从 `data/archives/<角色id>/` 读取，包括 `avatar/`（形象图集，按修改时间从新到旧）、`报告/*.txt`（活动报告）和 `chats/<身份id>.json`（私聊线程，收录时以化名呈现）。
+档案导出会把角色整理成**单个独立的 HTML 网页**（`services/character/archive_export.py::export_character_mhtml`）：图片、样式和脚本全都打包进同一个文件里，用浏览器直接双击就能看——发给朋友或放到任何静态网页空间都不会丢图。内容主要从 `data/archives/<角色id>/` 读取，包括 `avatar/`（形象图集，按修改时间从新到旧）、`报告/*.txt`（活动报告）和 `chats/<身份id>.json`（私聊线程，收录时以化名呈现）；「相关创作」则读 `info.json` 里已存的 `achieved_endings[].ending_text`，不另开文件。
 
-档案的设定内作者是 **GtsWiki**：它只写自己确实记下来的东西。**副本正文与副本报告不进档案**（`回放/` 目录不读），`副本记录/` 同理；副本期间主世界的连带变化（记录中断多久、回来时数字跳了多少）也一概不提，档案里干脆没有那一段，也不为此设栏目。页脚只留出处与「可能含有未公开信息」。
+档案的设定内作者是 **GtsWiki**：它只写自己确实记下来的东西。**副本正文与副本报告不进档案**（`回放/` 目录不读），`副本记录/` 同理；副本期间主世界的连带变化（记录中断多久、回来时数字跳了多少）也一概不提，档案里干脆没有那一段，也不为此设栏目。唯一的例外是**「相关创作」**：重要结局的 AI 结局文本已在 `info.json` 里，化名后作为她留下的一段创作呈现，不当作事件记录、不解释它来自副本。页脚只留出处与「可能含有未公开信息」。
 
 | 档案板块 | 包含内容 |
 |---|---|
@@ -93,6 +93,7 @@
 | 物理信息 | 尺寸对照表（对应当前生效的部位参数），已解锁情报的部位鼠标悬停可看详情 |
 | 测量报告 | 左右双栏阅读器（左边按时间选报告，右边看正文），分类规则与游戏内报告面板一致；关闭 `show_casualties` 时会隐藏「本报告总计」行 |
 | 旅居履历 | `world_history` 表格：世界 / 首次记录 / 最近记录，出身条目标「出身」，表格下附一行尾注；`world_history_enabled` 关闭时整栏不出现 |
+| 相关创作 | 重要结局的 AI 结局文本一篇一块，标题与正文都过词表替换、署化名；正文为空的不成篇；`archive_include_creations` 默认开，关闭时整栏不出现 |
 | 通讯节选 | 一条私聊线程一块，玩家发言署化名 `K-xxxx`，单线程最多 24 条（超出部分在块尾说明）；`archive_include_chats` 关闭时整栏不出现 |
 
 - **演化统计图**：只看**最近 72 小时**，左轴是累计伤亡，右轴是每段步进。
@@ -129,7 +130,7 @@
 - **72 小时 / 2 小时是全局统一约定**（`services/character/offline.py::_OFFLINE_WINDOW_HOURS` 与 `_OFFLINE_BIN_HOURS`）：离线明细、档案演化图和演化表界面都按这两个常量对齐，改其中一个时需同步检查三处。
 - **载入流程与「算账 / 落盘」分离**：两个界面的载入都会走 `services/exploration/context.py::load_character_state`，先调 `OfflineService.recover_offline`，再依次执行负向演化、头像兜底和保存。其中 `build_recover_plan` 是只读纯函数，返回 `OfflineRecoveryPlan`（行为包可通过 `offline.recover_plan` 钩子替换整套计划），实际写回状态和记演化表由 `apply_recover_plan` 完成，文案则走 `offline.report_text` 钩子。
 - **存档位置**：结算结果和离线明细会随角色基础信息一起保存在 `data/archives/<角色id>/info.json`（`persistence/character_repo.py::CharacterRepo`）。
-- **档案的两个开关**：`archive_include_chats`（收录私聊节选，默认开）与 `world_history_enabled`（展示/导出旅居履历，默认开）都在 `data/user/settings.json`；档案导出自己读它们，界面不额外传参。
+- **档案的三个开关**：`archive_include_chats`（收录私聊节选，默认开）、`archive_include_creations`（收录相关创作，默认开）与 `world_history_enabled`（展示/导出旅居履历，默认开）都在 `data/user/settings.json`；档案导出自己读它们，界面不额外传参。
 - **缓存**：新闻表按服务实例缓存，切换取材表组时刷新（§3）；档案模板（`assets/templates/archive_template.{html,css,js}`）在进程内缓存并替换占位符。
 
 ## 7. 拓展用法

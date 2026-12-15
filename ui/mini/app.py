@@ -1073,6 +1073,10 @@ class MiniApp:
         self.settings["archive_include_chats"] = bool(enabled)
         self._save_settings()
 
+    def set_archive_creations(self, enabled: bool):
+        self.settings["archive_include_creations"] = bool(enabled)
+        self._save_settings()
+
     # ---------- AI 配置 ----------
     def ai_configs(self) -> dict:
         return self.settings.get("ai_configs") or {}

@@ -5,12 +5,12 @@
 只跑纯逻辑，不建窗口、不联网；数据目录走系统临时目录，不碰 data/。
 
 覆盖设计（identity-and-archive §3.2/§6）：
-- 通讯节选里玩家一律以化名出现：用户名、身份名（含 former_labels）、身份标签、
-  她对玩家的称呼都不进成品；
+- 通讯节选与「相关创作」里玩家一律以化名出现：用户名、身份名（含 former_labels）、
+  身份标签、她对玩家的称呼都不进成品；
 - 化名确定性（同一身份任何时间都是同一个编号）与跨身份不关联，并带本地私有盐；
 - 副本正文不参与：档案源码不 import 副本回放，也不读 副本记录/；
-- 替换后仍能查到词条时抛确认异常（不静默导出），关闭通讯收录则整栏不出现、
-  也不跑词表扫描。
+- 替换后仍能查到词条时抛确认异常（不静默导出），关闭通讯收录且无相关创作时
+  两栏都不出现，也不跑词表扫描。
 """
 
 import os
@@ -87,8 +87,9 @@ def _seed_chat(root, giantess_id, identity_id, texts, user_nick=""):
                   for role, text in texts]))
 
 
-def _state(giantess_id="g1", name="档案娘"):
-    return CharacterSnapshot(giantess_id=giantess_id, name=name, height=30.0)
+def _state(giantess_id="g1", name="档案娘", **kwargs):
+    return CharacterSnapshot(giantess_id=giantess_id, name=name, height=30.0,
+                             **kwargs)
 
 
 def _export(state, root, name="档案.html", **kwargs):
@@ -189,6 +190,48 @@ result_broken, doc_broken = _export(_state(), root_broken, name="坏身份.html"
 check("身份文件损坏时跳过通讯栏",
       result_broken.chat_messages == 0
       and 'class="section sec-hidden" id="chats"' in doc_broken)
+
+# ---------------- 相关创作：同一套词表与残留门 ----------------
+root_c = _root()
+_seed_user(root_c)
+_creation_text = (f"{_USER_NAME}与{_ID_LABEL}并肩，{_ID_OLD_LABEL}笑了；"
+                  f"她是{_ID_TAG}。")
+result_c, doc_c = _export(
+    _state(achieved_endings=[{"name": "落幕",
+                              "achieved_at": "2026-05-02T09:00:00",
+                              "ending_text": _creation_text}]),
+    root_c, name="创作.html")
+check("相关创作已收录", result_c.creation_count == 1
+      and "creation-item" in doc_c, result_c.creation_count)
+for term in (_USER_NAME, _ID_LABEL, _ID_OLD_LABEL, _ID_TAG):
+    check(f"相关创作不含「{term}」", term not in doc_c)
+check("相关创作以化名呈现", "K-" in doc_c)
+check("摘要报相关创作篇数", "相关创作" in result_c.summary(), result_c.summary())
+
+root_c2 = _root()
+_seed_user(root_c2, include_chats=False)
+report_c2 = os.path.join(root_c2, "archives", "g1", "报告")
+os.makedirs(report_c2, exist_ok=True)
+with open(os.path.join(report_c2, "档案娘_报告_20260101000000.txt"),
+          "w", encoding="utf-8") as f:
+    f.write(f"观测员：{_USER_NAME}\n")
+blocked_c = os.path.join(root_c2, "创作残留.html")
+try:
+    export_character_mhtml(
+        _state(achieved_endings=[{"name": "落幕",
+                                  "achieved_at": "2026-05-02T09:00:00",
+                                  "ending_text": "平静的收尾"}]),
+        blocked_c, data_dir=root_c2)
+    raised_c = None
+except ArchiveResidueError as e:
+    raised_c = e
+check("有相关创作时即使关通讯也跑扫描", raised_c is not None)
+check("残留归因到测量报告",
+      raised_c is not None and any(
+          h["section"] == "测量报告" and h["term"] == _USER_NAME
+          for h in raised_c.hits),
+      raised_c.hits if raised_c else None)
+check("未确认时不落盘", not os.path.exists(blocked_c))
 
 # ---------------- 6. 层边界 ----------------
 source = open(os.path.join(os.path.dirname(os.path.dirname(

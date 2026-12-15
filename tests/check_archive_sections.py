@@ -7,7 +7,7 @@
 覆盖设计（identity-and-archive §5）：
 - 旅居履历只读 world_history 且尊重 world_history_enabled，出身条目带标记；
 - 副本结算造成的记录中断与主世界连带变化一律不进档案，也不另设栏目；
-- 结局只留名称与时间，不内联结局正文；
+- 结局在人物简介里只留名称与时间，正文只进「相关创作」栏目，开关可关；
 - 隐藏简介改写为「未经证实的说法」并标注来源不明；
 - 通讯节选排除 queued，单线程最多 CHAT_EXCERPT_LIMIT 条并在块尾说明节选了多少。
 """
@@ -125,14 +125,35 @@ check("没有残留的推测块", "<div class='cj-item'>" not in doc
 check("导航不含去向条目", "去向" not in doc)
 check("摘要不提去向", "去向" not in result.summary(), result.summary())
 
-# ---------------- 3. 简介栏的减法 ----------------
-_endings = [{"name": "落幕", "ending_text": "这是副本内部的结局正文",
-             "achieved_at": "2026-05-02T09:00:00"}]
+# ---------------- 3. 结局正文只进「相关创作」，不进人物简介 ----------------
+_endings = [
+    {"name": "落幕", "ending_text": "这是副本内部的结局正文",
+     "achieved_at": "2026-05-02T09:00:00"},
+    {"name": "空结局", "ending_text": "", "achieved_at": "2026-05-03T09:00:00"},
+]
 root = _root()
 _, doc = _export(_state(_rows, achieved_endings=_endings,
                         intro_hidden="她其实来自另一个世界"), root, name="简介.html")
-check("结局只留名称与时间", "落幕" in doc and "2026-05-02 09:00:00" in doc)
-check("结局正文不进档案", "这是副本内部的结局正文" not in doc)
+_bio = doc[doc.find('<div class="sub-section" id="bio">'):
+           doc.find('<div class="sub-section" id="sizes">')]
+check("人物简介里结局只留名称与时间",
+      "落幕" in _bio and "2026-05-02 09:00:00" in _bio)
+check("结局正文不进人物简介", "这是副本内部的结局正文" not in _bio)
+check("相关创作已渲染", "相关创作" in doc and "这是副本内部的结局正文" in doc)
+check("相关创作计数进导航", "#creations" in doc and "相关创作（1）" in doc)
+check("空正文不成篇", doc.count("class='creation-item'") == 1,
+      doc.count("class='creation-item'"))
+check("相关创作带日期", "2026-05-02" in doc)
+
+root_creation_off = _root()
+with open(os.path.join(root_creation_off, "user", "settings.json"),
+          "w", encoding="utf-8") as f:
+    json.dump({"archive_include_creations": False}, f)
+_, doc_creation_off = _export(_state(_rows, achieved_endings=_endings),
+                             root_creation_off, name="关创作.html")
+check("关闭后无相关创作栏",
+      'class="section sec-hidden" id="creations"' in doc_creation_off
+      and "这是副本内部的结局正文" not in doc_creation_off)
 check("隐藏简介改称未经证实的说法", "未经证实的说法" in doc)
 check("隐藏简介标注未能核实", "未能核实" in doc)
 check("隐藏简介内容仍在", "她其实来自另一个世界" in doc)

@@ -58,6 +58,8 @@ class SettingsRepo:
             "world_history_enabled": True,
             # 档案是否收录私聊节选：关闭后通讯栏整栏不出现
             "archive_include_chats": True,
+            # 档案是否收录「相关创作」：重要结局的 AI 结局文本，化名后呈现
+            "archive_include_creations": True,
             # 启动界面模式偏好：pro/mini 固定其一，exit=退出时模式
             # （跟随 ui_mode 记录的上次所在界面），见 services.ui_mode.resolve_startup_mode
             "ui_startup": "exit",

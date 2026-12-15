@@ -134,6 +134,14 @@ class SettingsScreen(Screen):
             "开" if settings.get("archive_include_chats", True) else "关")
         chats.pack(fill='x', pady=3)
 
+        creations = px.CycleRow(
+            body, "档案相关创作", ["开", "关"],
+            on_change=lambda v: self.app.set_archive_creations(v == "开"),
+            tone="ok", button_width=110)
+        creations.set_value(
+            "开" if settings.get("archive_include_creations", True) else "关")
+        creations.pack(fill='x', pady=3)
+
         # 身份：世界块的一部分（世界的人口，按维度认领）。当前名取当前角色
         # 所在维度的认领；没载入角色时取通用认领。管理进独立屏。
         service = self.app.chat_service()

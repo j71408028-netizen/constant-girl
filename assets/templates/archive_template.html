@@ -10,7 +10,7 @@
 <header class="topbar"><div class="topbar-inner">
   <span class="logo">巨大娘档案<span class="logo-sep">/</span><span class="logo-name">$hero_name</span></span>
   <nav class="topnav">$nav</nav>
-  <div class="search-box" title="搜索身体尺寸、报告与通讯节选（按 / 聚焦）">
+  <div class="search-box" title="搜索身体尺寸、报告、相关创作与通讯节选（按 / 聚焦）">
     <input id="archiveSearch" type="search" placeholder="搜索内容" autocomplete="off" spellcheck="false">
     <span id="searchCount" class="search-count"></span>
     <button type="button" id="searchPrev" title="上一个（Shift+Enter）" disabled>▲</button>
@@ -44,6 +44,10 @@
       <h2>旅居履历</h2>
       $worlds
     </div>
+  </section>
+  <section class="section$creations_hidden" id="creations">
+    <h2>相关创作</h2>
+    $creations
   </section>
   <section class="section$chats_hidden" id="chats">
     <h2>通讯节选</h2>
