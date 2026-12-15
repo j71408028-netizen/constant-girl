@@ -9,7 +9,7 @@
 迁移的最后两阶段 P7（autopilot 改读值快照）与 P8（清场：删 dearpygui /
 ``dpg_state``）均已完成。
 
-因此本文件里凡标 ``P<n> 占位`` 的地方都是**故意留空**的，不是遗漏。
+本文件注释中的 ``P<n>`` 是 imgui 迁移时的阶段标签，不代表对应功能尚未实现。
 
 ## 从保留模式到立即模式：结构变化
 
@@ -422,8 +422,8 @@ class DungeonWindowUI:
                 preload_endings()
             except Exception as exc:
                 process_log.log(f"[Dungeon] 结局图标预载失败: {exc}")
-        # 窗口视效层：P5 才实现（imgui 侧要为闪光/振动/反色/色差重画一遍），
-        # 这里的 build 是保持调用链完整的 P5 占位（fx.py 里为空实现）。
+        # 视效层定标：记下布局尺寸并置位，供每帧的闪光/覆盖层与根窗口振动取用。
+        # 实现见 fx.py::build（立即模式没有视效控件要建）。
         self._window_fx.build(self._layout_w, self._layout_h)
         self._relayout()
         self._update_text_display()
