@@ -505,26 +505,26 @@ Tk 代码，`tests/check_mini_layering.py` 白名单放行 `dungeon_spawner` 的
 
 ### 7.1 场景表
 
-基线实测（本机 Windows / imgui-bundle 1.92.900 / Python 3.13）：
+场景清单（本机 Windows / imgui-bundle 1.92.900 / Python 3.13 环境验证）：
 
-| 场景 | 覆盖 | 断言 |
-|---|---|---|
-| `chapter-bgm` | 章节背景音乐接线：起始章节起播 → 跳到无音乐章节停播 → 收尾收工（替身后端，自检不出声；真实后端由 `check_audio_chain.py` 探） | 7 项 |
-| `chapter-voice-fx` | 章节对话语音**物理**效果接线（她 / 其他人两档）：她那一档开分拍回声 → 其他人那一档只缓抖 → 叙述句不念也不进合成队列 → 跳到没配效果的章节清空 → 回放记录带 `voice_fx` → 收尾线程与临时音频收干净（假合成器不联网 + 替身后端不出声；假音频必然解不开，顺带验证「解不开也不拖垮朗读」） | 11 项 |
-| `dialogue-voice` | 带结构化说话人的对话语音接线：她 / 主角 / 配角分嗓子、叙述句与 `literary` 方案不念、语音总线拧到 0 一声不吭（连合成都省）、收尾收工与临时音频清理（假合成器不联网 + 替身后端不出声） | 9 项 |
-| `entry-cancel` | 探索模式入口页 → 中途读一次 `ui_snapshot()` 断言入口页状态 → 点「返回」 | 9 项 |
-| `entry-replay` | 入口页「加载回放」→ 取消一次 → 再选文件 → **同一窗口内**切回放（「取消那一刻仍停在入口页」也由快照断定） | 12 项 |
-| `entry-start` | 探索模式入口页 → 点「开始副本」→ 步进 → 关闭 | 8 项 |
-| `mini-game-escape` | `escape_giantess` 真覆盖层舞台：离屏画布 GL 纹理上传 + 每帧绘制指令 + ESC 中止 | 1 项 |
-| `mini-game-py` | 小游戏覆盖层舞台：打开 / 结算记返回值 / ESC 中止 | 1 项 |
-| `mini-game-repeat` | 可再次触发的小游戏：结算后回副本主页面（不原地重启）、后续步进可再进 | 1 项 |
-| `native-close` | 视口通过原生关闭键（X / `WM_CLOSE`）关闭：队列不得残留 `WM_QUIT`、收尾提示与宿主计时器不卡死 | 7 项 |
-| `native-input` | 真原生按键（`SendMessage` 直投 `WM_KEYDOWN`）落到窗口**自己的输入接线**上并在帧循环线程执行 | 6 项 |
-| `session-close` | 挑战模式直进会话 → 步进 → 中途读一次 `ui_snapshot()` → 关闭（含帧时钟 / 像素工作者收工、结果对象字段） | 20 项 |
-| `text-components` | 文本组件家族（`text_card` / `text_nvl`）接管显示的会话中途可见状态 + `text_component` 字段三选一与旧写法提升 + 覆盖层服务面（调出/阅读模态挂起/关闭恢复/兄弟组件只读访问）；`("check", fn)` 脚本动作在帧循环线程上断言 | 10 项 |
-| `tk-host` | 宿主换成真 Tk 根窗口（`TkHost` 适配器）：会话期间宿主心跳照跑 | 7 项 |
+| 场景 | 覆盖 |
+|---|---|
+| `chapter-bgm` | 章节背景音乐接线：起始章节起播 → 跳到无音乐章节停播 → 收尾收工（替身后端，自检不出声；真实后端由 `check_audio_chain.py` 探） |
+| `chapter-voice-fx` | 章节对话语音**物理**效果接线（她 / 其他人两档）：她那一档开分拍回声 → 其他人那一档只缓抖 → 叙述句不念也不进合成队列 → 跳到没配效果的章节清空 → 回放记录带 `voice_fx` → 收尾线程与临时音频收干净（假合成器不联网 + 替身后端不出声；假音频必然解不开，顺带验证「解不开也不拖垮朗读」） |
+| `dialogue-voice` | 带结构化说话人的对话语音接线：她 / 主角 / 配角分嗓子、叙述句与 `literary` 方案不念、语音总线拧到 0 一声不吭（连合成都省）、收尾收工与临时音频清理（假合成器不联网 + 替身后端不出声） |
+| `entry-cancel` | 探索模式入口页 → 中途读一次 `ui_snapshot()` 断言入口页状态 → 点「返回」 |
+| `entry-replay` | 入口页「加载回放」→ 取消一次 → 再选文件 → **同一窗口内**切回放（「取消那一刻仍停在入口页」也由快照断定） |
+| `entry-start` | 探索模式入口页 → 点「开始副本」→ 步进 → 关闭 |
+| `mini-game-escape` | `escape_giantess` 真覆盖层舞台：离屏画布 GL 纹理上传 + 每帧绘制指令 + ESC 中止 |
+| `mini-game-py` | 小游戏覆盖层舞台：打开 / 结算记返回值 / ESC 中止 |
+| `mini-game-repeat` | 可再次触发的小游戏：结算后回副本主页面（不原地重启）、后续步进可再进 |
+| `native-close` | 视口通过原生关闭键（X / `WM_CLOSE`）关闭：队列不得残留 `WM_QUIT`、收尾提示与宿主计时器不卡死 |
+| `native-input` | 真原生按键（`SendMessage` 直投 `WM_KEYDOWN`）落到窗口**自己的输入接线**上并在帧循环线程执行 |
+| `session-close` | 挑战模式直进会话 → 步进 → 中途读一次 `ui_snapshot()` → 关闭（含帧时钟 / 像素工作者收工、结果对象字段） |
+| `text-components` | 文本组件家族（`text_card` / `text_nvl`）接管显示的会话中途可见状态 + `text_component` 字段三选一与旧写法提升 + 覆盖层服务面（调出/阅读模态挂起/关闭恢复/兄弟组件只读访问）；`("check", fn)` 脚本动作在帧循环线程上断言 |
+| `tk-host` | 宿主换成真 Tk 根窗口（`TkHost` 适配器）：会话期间宿主心跳照跑 |
 
-**14 个场景共 109 项断言**（7 + 11 + 9 + 9 + 12 + 8 + 1 + 1 + 1 + 7 + 6 + 20 + 10 + 7），
+场景数与断言数随代码变化，文档不写死；单跑 `--scene <名字>` 时脚本会打印该场景的通过项数。
 全部子进程**自行干净退出**（rc=0）。每个场景结束还会断言 **会话内无残留非 daemon 线程**
 （`threading.enumerate()` 为空）——这是帧时钟 + `PixelWorker` 的验收条件。
 单场景耗时数秒到二十几秒不等，全套（`--scene all`）几分钟量级。
@@ -674,17 +674,19 @@ Auto(..., host=ScriptedHost()).run()
 
 ## 8. 自检命令
 
+下表只列命令与用途；自检 / 断言项数随代码变化，以运行输出为准。
+
 | 改动范围 | 先跑 |
 |---|---|
-| 关闭路径、收尾、入口阶段、生命周期、帧时钟、回调线程、章节背景音乐、章节对话语音物理效果、对话语音 | `python scripts/dungeon_autopilot.py`（14 场景，含 `text-components` 组件冒烟）；单场景 `--scene <名字> --isolate`，连开关窗 `--scene session-close --repeat 2 --isolate` |
-| 启动载荷序列化 / 结果往返（进程隔离线格式） | `python tests/check_dungeon_launch_payload.py`（无 GUI，73 项断言） |
+| 关闭路径、收尾、入口阶段、生命周期、帧时钟、回调线程、章节背景音乐、章节对话语音物理效果、对话语音 | `python scripts/dungeon_autopilot.py`（含 `text-components` 组件冒烟）；单场景 `--scene <名字> --isolate`，连开关窗 `--scene session-close --repeat 2 --isolate` |
+| 启动载荷序列化 / 结果往返（进程隔离线格式） | `python tests/check_dungeon_launch_payload.py`（无 GUI） |
 | 会话子进程端到端（spawn、协议代答、登记/注销、限帧钩子） | `python tests/smoke_mini.py`（副本链路实测一节；`GIANTESS_DUNGEON_TEST_FRAMES` 限帧子进程） |
-| `_finalize` / `json_store` / `scenario_repo` | `python tests/check_dungeon_finalize.py`（无 GUI，32 项断言） |
-| 显示组件包 / 文本组件 / 组件参数 | `python tests/check_component_pack.py`（无 GUI，93 项断言：加载链、契约与服务面（替身 ctx + AST 越界扫描）、元数据与参数夹取、外部包覆盖、build/layout/refresh/destroy 冒烟与帧任务成对清理） |
+| `_finalize` / `json_store` / `scenario_repo` | `python tests/check_dungeon_finalize.py`（无 GUI） |
+| 显示组件包 / 文本组件 / 组件参数 | `python tests/check_component_pack.py`（无 GUI：加载链、契约与服务面（替身 ctx + AST 越界扫描）、元数据与参数夹取、外部包覆盖、build/layout/refresh/destroy 冒烟与帧任务成对清理） |
 | 分句器 / 说话人标记 | `python tests/check_splitter.py` |
 | 新增 import / 分层 | `python tests/check_dungeon_layering.py`（窗口层含 `component_pack/` 子包） |
 | 新增后端生命周期 / 线程调用（`hello_imgui.run`、`app_shall_exit`、Timer、join、dearpygui 回归） | `python tests/check_dungeon_window_contract.py`（C1 / C4 / C5 的机械可查部分） |
-| 收尾释放纹理 / 新增 `TextureGpu` 持有处 | `python tests/check_gpu_texture_lifetime.py`（C15 的机械可查部分，13 项断言）；真窗口收尾看 `scripts/dungeon_autopilot.py` 后退役仓库是否仍为 0 |
+| 收尾释放纹理 / 新增 `TextureGpu` 持有处 | `python tests/check_gpu_texture_lifetime.py`（C15 的机械可查部分）；真窗口收尾看 `scripts/dungeon_autopilot.py` 后退役仓库是否仍为 0 |
 | schema / 校验器 | `python tests/check_scenario_schema.py`；批量校验 `python scripts/scenario_validate.py --errors-only` |
 
 无 GUI 守卫（见 [副本引擎架构与术语](dungeon_engine.md) §9 的脚本索引）+

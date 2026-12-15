@@ -58,14 +58,15 @@
 闭环在 `check_challenge_pack.py`，资源显示名的贯通（同名可区分、包往返不丢、
 名称与载荷同源）在 `check_resource_display.py`。加字段时别漏，见 §5.4。
 
-### 1.3 当前实测数字（2026-11-22）
+### 1.3 自检口径（数量以运行输出为准）
 
 ```
-[check_import_graph] 已检查 223 个模块，989 条第一方依赖边
-[check_import_graph] PASSED：层间依赖方向与 UI 框架禁令均无未登记越界
-KNOWN_EXCEPTIONS = []          # 原 11 条已全部消除
-tests/run_checks.py            # 81/81
+python tests/check_import_graph.py   # 打印当前模块数 / 第一方依赖边数，并判定层间越界
+python tests/run_checks.py           # 跑全部离线自检，打印通过项数
 ```
+
+模块数、依赖边数与自检项数随代码增减变化，文档不写死；需要具体数字时跑上面两条命令看输出。
+`KNOWN_EXCEPTIONS = []`（原 11 条已全部消除）只表示当前无登记例外，改分层时仍要重新核对。
 
 ---
 
@@ -428,11 +429,11 @@ status / tags / schema`。它随时可以删掉重建，内容与磁盘一致时
 
 | 命令 | 用途 | 注意 |
 |---|---|---|
-| `python tests/run_checks.py` | **离线全部项（81 项），提交前必跑** | 纯静态，不需要显示器 |
+| `python tests/run_checks.py` | **离线全部项，提交前必跑**（项数以运行输出为准） | 纯静态，不需要显示器 |
 | `python tests/run_checks.py --smoke` | 追加 GUI 冒烟 | **两个 GUI 自检不可并发** |
 | `python tests/smoke_mini.py` | 挂件全链路 + 真实副本窗口 | 需显示器 |
 | `python tests/smoke_switch.py` | 界面热切换 5 轮 | 改切换 / 收尾逻辑后必跑 |
-| `python scripts/dungeon_autopilot.py --in-process` | 14 场景 **109 项**，最强回归 | stdout 在报告文件里，别只看终端 |
+| `python scripts/dungeon_autopilot.py --in-process` | 全场景，最强回归（场景 / 断言数以运行输出为准） | stdout 在报告文件里，别只看终端 |
 
 `run_checks` 按前缀自动发现：`check_*.py` 离线、`smoke_*.py` 需显示器。新增脚本放进对应
 类别即可，无需登记清单。

@@ -445,7 +445,7 @@ DPI 感知探针）、`platform_api_report.py`（Windows 专有 API 落点清单
 调用。种子默认固定，失败可复现。
 
 需显示器（GUI 冒烟层，不进无 GUI 门禁）：真窗口全链路回归统一走
-`python scripts/dungeon_autopilot.py`（14 场景 / 109 项断言），命令、场景表与判定
+`python scripts/dungeon_autopilot.py`（场景 / 断言数以运行输出为准），命令、场景表与判定
 方式见 [副本窗口运行时](dungeon_window.md) §7。**看结论行，不看退出码**（默认如此；
 `--require-clean-exit` 复测退出路径时退出状态也计入验收）。
 
