@@ -155,17 +155,20 @@ class StubSession(persp.DungeonPersistence, EndingHandler):
 
 
 # 3.1 未完成退出：不落盘任何回放 / 报告（本版没有中途存档与接续）
-replay_dir = os.path.join(session_root, "archives", "测试角色_unit", "回放")
-report_dir = os.path.join(session_root, "archives", "测试角色_unit", "报告")
+char_root = os.path.join(session_root, "archives", "测试角色_unit")
+records_dir = os.path.join(char_root, "副本记录")
+legacy_replay_dir = os.path.join(char_root, "回放")
+report_dir = os.path.join(char_root, "报告")
 user_replays = os.path.join(session_root, "user", "replays")
 user_reports = os.path.join(session_root, "user", "reports")
 
 stub = StubSession()
 stub._finalize(completed=False, reason="未触发结局就退出")
-check("未完成不写角色档案回放",
-      not os.path.exists(replay_dir) or not os.listdir(replay_dir))
-check("未完成不写角色档案报告",
-      not os.path.exists(report_dir) or not os.listdir(report_dir))
+check("未完成不写副本记录目录",
+      not os.path.exists(records_dir) or not os.listdir(records_dir))
+check("未完成不写旧回放 / 报告目录",
+      all(not os.path.exists(d) or not os.listdir(d)
+          for d in (legacy_replay_dir, report_dir)))
 check("未完成不写 data/user 回放",
       not os.path.exists(user_replays) or not os.listdir(user_replays))
 check("未完成不写 data/user 报告",
@@ -248,7 +251,7 @@ check("身份记录之后是记录本体",
 err_stub = StubSession(errors=["ValueError: 模型返回空", "TimeoutError: 超时"])
 err_stub._finalize(completed=False, reason="未触发结局就退出")
 check("会话异常不再产生未完成报告",
-      not os.path.exists(report_dir) or not os.listdir(report_dir))
+      not os.path.exists(records_dir) or not os.listdir(records_dir))
 
 # 3.6 正常结局：结算 + 结局索引 + 不自动存回放（开关关闭）
 stub5 = StubSession(mode="challenge")
@@ -289,6 +292,16 @@ check("自动保存同意后创建角色并保存",
       auto_accepted.character is not None and auto_accepted._replay_saved, dialog_calls)
 check("自动保存成功后不弹提示框",
       not any(c[0] == "info" for c in dialog_calls), dialog_calls)
+
+# 3.10 保存路径：回放与副本报告都进「副本记录」
+path_stub = StubSession()
+path_stub._replay_payload = lambda: []
+path_stub._build_scenario_report_text = lambda: "报告正文"
+replay_path = path_stub._write_replay_file(path_stub.character)
+report_path = path_stub._write_report_file(path_stub.character)
+check("回放写进副本记录目录", os.path.dirname(replay_path) == records_dir, replay_path)
+check("副本报告写进副本记录目录", os.path.dirname(report_path) == records_dir, report_path)
+check("副本报告仍用可指认文件名", "副本报告" in os.path.basename(report_path), report_path)
 
 # 3.6 _handle_exit 分流（不真正落盘：只记录 _finalize 的调用参数）
 class ExitStub(StubSession):

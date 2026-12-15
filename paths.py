@@ -17,6 +17,9 @@ APP_REPO_URL = "https://github.com/j71408028-netizen/constant-girl"
 
 APP_VERSION = "2.0.0"
 
+#: 角色档案下的副本产物目录：回放与副本报告只进这里，档案不读。
+DUNGEON_RECORDS_DIR = "副本记录"
+
 #: 改名前使用过的应用目录名，仅在打包版首次启动时用于整体搬迁一次。
 _LEGACY_SLUGS = ("GiantessGenerator",)
 

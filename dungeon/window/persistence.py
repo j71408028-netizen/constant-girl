@@ -7,7 +7,7 @@ from dungeon import process_log, replay
 from dungeon.characters import CharacterLedger
 from dungeon.window.host import (DIALOG_ASK, DIALOG_INFO, DIALOG_WARNING,
                                  HostPort)
-from paths import APP_VERSION, data_dir
+from paths import APP_VERSION, DUNGEON_RECORDS_DIR, data_dir
 from core.logic import compute_casualty
 from core.models import CharacterSnapshot
 from persistence.character_repo import id_segment, make_id
@@ -263,8 +263,9 @@ class DungeonPersistence:
         return char
 
     def _write_replay_file(self, char) -> str:
-        """写入角色档案目录下的回放。"""
-        replay_dir = os.path.join(data_dir(), "archives", char.giantess_id, "回放")
+        """写入角色档案下的「副本记录」（档案不读此目录）。"""
+        replay_dir = os.path.join(data_dir(), "archives", char.giantess_id,
+                                  DUNGEON_RECORDS_DIR)
         os.makedirs(replay_dir, exist_ok=True)
         timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
         filename = f"{id_segment(char.name) or '角色'}_回放_{timestamp}.replay.json"
@@ -278,8 +279,9 @@ class DungeonPersistence:
         return path
 
     def _write_report_file(self, char) -> str:
-        """写入角色档案目录下的报告。"""
-        report_dir = os.path.join(data_dir(), "archives", char.giantess_id, "报告")
+        """把副本报告写进「副本记录」，与测量报告分目录。"""
+        report_dir = os.path.join(data_dir(), "archives", char.giantess_id,
+                                  DUNGEON_RECORDS_DIR)
         os.makedirs(report_dir, exist_ok=True)
         timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
         filename = f"{id_segment(char.name) or '角色'}_副本报告_{timestamp}.txt"
@@ -419,7 +421,7 @@ class DungeonPersistence:
         if not auto and replay_path:
             self._dialog_info(
                 "保存成功",
-                f"副本回放与报告已保存。\n回放：{replay_path}\n报告：{report_path}")
+                "已保存到「副本记录」。这份回放含你在故事里的称呼，分享前请确认。")
 
     # ------------------ 统一收尾 ------------------
     def _finalize(self, completed: bool, reason: str = ""):

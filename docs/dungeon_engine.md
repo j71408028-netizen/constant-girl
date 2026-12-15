@@ -51,7 +51,7 @@
 |---|---|---|---|---|
 | **Dungeon / 副本** | 产品与功能名：入口、会话窗口、设置、方案编辑、小游戏等玩家可见的「副本功能」 | 不是领域对象，也不是「一局」的精确名字 | `dungeon/` 包名、`Dungeon*` UI / 窗口类、`dungeon_settings`、`ui/hosting/dungeon_*` | 功能本身不落盘 |
 | **副本方案 Scenario** | 作者编写的**定义**：章节、触发器、提示词、演化属性、转移矩阵、显示组件与素材 | 不是一次执行，也不是窗口 | `scenario_id` / `scenario_config` / `scenario_repo` / `ScenarioRepo` | `data/packs/scenarios/<方案 id>/config.json`（+ `images/`、`components/`） |
-| **一局 Run** | 某角色用某方案**执行的一次游戏**：`DungeonState`、行动点消耗、结局达成、回放 | 不是窗口，也不是入口页；`Session` 也不是它的同义词 | 现名 `DungeonState` / `dungeon_state` / `dungeon_ended` / `dungeon_logic`；目标领域名为 `Run*` / `run_*` | `data/archives/<角色>/回放\|报告`；挑战/无角色写 `data/user/replays\|reports` |
+| **一局 Run** | 某角色用某方案**执行的一次游戏**：`DungeonState`、行动点消耗、结局达成、回放 | 不是窗口，也不是入口页；`Session` 也不是它的同义词 | 现名 `DungeonState` / `dungeon_state` / `dungeon_ended` / `dungeon_logic`；目标领域名为 `Run*` / `run_*` | `data/archives/<角色>/副本记录`；挑战/无角色写 `data/user/replays\|reports` |
 | **会话 Session** | `DungeonSessionWindow` 从构造到 `run()` 返回的一次**窗口生命周期**：入口页、正式运行、关闭与收尾 | 不是「一局」本身；入口返回/启动失败时没有 Run | `DungeonSessionWindow` / `SessionResult` / `_session_running` / `_session_initialized` / `session_waiting_for_input` | 不持久化；`SessionResult` 只跨进程/调用方返回 |
 
 **关系**：
@@ -367,15 +367,18 @@ data/
       components/            显示组件包（官方包随分发提供）
   archives/<角色档案目录>/           目录名 = 角色的 giantess_id
       info.json  avatar/             档案本体与形象
-      回放/<名>_回放_<时间戳>.replay.json
-      报告/<名>_报告_<时间戳>.txt
+      副本记录/<名>_回放_<时间戳>.replay.json
+      副本记录/<名>_副本报告_<时间戳>.txt
+      报告/<名>_报告_<时间戳>.txt   （测量报告，档案只读这里）
   user/
       endings.json  replays/  reports/  （挑战模式与无角色场景）
       settings.json  dungeon_settings.json  api_keys.json  address_registry.json
 ```
 
 回放与报告只由「走到结局并选择保存」的一局产生；`_未完成` 标记已随「未完成局不落盘」一并退场，
-旧版留下的 `*_未完成.*` 文件仍能被回放加载与档案导出识别。
+旧版留下的 `*_未完成.*` 文件仍能被回放加载与档案导出识别。旧档的 `回放/` 与
+`报告/*_副本报告_*` 由 `scripts/migrate_sessions.py` 一次性搬进 `副本记录/` 并改写结局索引
+里的 `replay_path`（幂等，`--apply` 门）；档案只读 `报告/`。
 
 `<角色档案目录>` 由 `persistence/character_repo.py::make_id()` 派生，形如
 `<名字段>_<时间戳>`。显示名可以是任意文本（原样存在 `info.json` 的 `name`），

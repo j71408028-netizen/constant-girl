@@ -55,6 +55,14 @@ GUI 冒烟）在 `tests/`，由 `python tests/run_checks.py` 统一驱动；另�
 `dungeon/settings.py`、`persistence/scenario_repo.py` 等模块自身仍保留就地兼容读
 （打开旧目录时自动归一化），迁移脚本负责把它们一次性推到当前形状，两者不冲突。
 
+## 副本产物归位（2.1 P3a）
+
+`scripts/migrate_sessions.py` 与内核 `services/migration_sessions.py` 把旧档的
+`<角色>/回放/` 与 `<角色>/报告/*_副本报告_*` 搬进 `<角色>/副本记录/`，并把
+`info.json` 里 `achieved_endings[].replay_path` 改到新位置。幂等（第二次 0 处变更），
+默认只预览，加 `--apply` 才落盘；单文件用 `os.replace` / 原子写，目标同名不覆盖，
+记入人工清单。挑战 / 无角色的 `data/user/replays` 不在此列。
+
 ## 已落地归档（留档备查，不再演进）
 
 | 脚本 / 目录 | 性质 | 说明 |
