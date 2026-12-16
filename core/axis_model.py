@@ -5,14 +5,13 @@
 值域均为 ``[0.5, 4.5]``。轴基线为 ``None`` 表示作者未定（对内隐藏、
 不参与回落、对外通配），实时坐标始终是具体数值。
 
-破坏性不再占轴：``derived_destruction`` 由接触/俯视与 ``r_out`` 派生，
+破坏性不再占轴：``derived_destruction`` 由接触、俯视与出射反馈增益派生，
 只供伤亡、耐久、报告/剧本阈值读取，不反哺状态轴。
 
-每一步事件由效果向量 ``effect`` 驱动：三个驱动（入射 ``r_in``、出射
-``r_out``、行动点 ``AP``）经正向激活量加权得共模 ``m`` 更新共享推进率
-``P``，差模经对称映射成零和力矩 ``u``，对方向做保 L2 的严格旋转。
-``natural`` 允许差模旋转任一轴，``exclusive`` 只允许在 ``mask`` 指定的
-轴子空间内旋转（缺省为效果向量非零轴）。
+每一步事件由效果向量驱动：入射反馈、出射反馈、行动点三个驱动经正向
+激活量加权得到共模，用于更新共享推进率；差模经对称映射成零和力矩，
+对方向做保 L2 的严格旋转。``natural`` 允许差模旋转任一轴，``exclusive``
+只允许在 ``allowed_axes`` 指定的轴子空间内旋转（缺省为效果向量非零轴）。
 
 全程确定性，无 RNG、无隐藏朝向状态；每次调用返回完整中间量。
 常数取机制验证初值，见 ``.workbuddy/next-version/axis-model-design.md`` §4。
@@ -24,43 +23,43 @@ from typing import Optional, Sequence, Tuple
 
 AXIS_COUNT = 3
 AXIS_NAMES = ("contact", "exposure", "regard")
-AXIS_LO = 0.5
-AXIS_HI = 4.5
-SPAWN_NEUTRAL = 2.5
+MIN_COORDINATE = 0.5
+MAX_COORDINATE = 4.5
+NEUTRAL_COORDINATE = 2.5
 
-P_MAX = 3.0
-P_STEP_CAP = 0.5
+MAX_PROGRESS_RATE = 3.0
+MAX_STEP_DISPLACEMENT = 0.5
 EDGE_MARGIN = 0.5
-P_FLOOR_RATIO = 0.05
-BETA_FB = 0.45
-K_REC_BASE = 0.05
-K_REC_SIG = 0.10
-ROTATE_KAPPA = 0.25
-THETA_MAX = 0.35
+MIN_PROGRESS_RATE_RATIO = 0.05
+FEEDBACK_GAIN = 0.45
+RECOVERY_BASE = 0.05
+RECOVERY_STRENGTH_SCALE = 0.10
+ROTATION_GAIN = 0.25
+MAX_ROTATION_ANGLE = 0.35
 
-AP_NEUTRAL = 50.0
-AP_HALF_RANGE = 50.0
-GATE_D_LO = 1.5
-GATE_D_SPAN = 2.0
-GATE_W_OUT_MIN = 0.25
-GATE_W_OUT_SPAN = 0.50
+NEUTRAL_ACTION_POINTS = 50.0
+ACTION_POINT_RANGE = 50.0
+GATE_DESTRUCTION_START = 1.5
+GATE_DESTRUCTION_SPAN = 2.0
+OUTBOUND_WEIGHT_MIN = 0.25
+OUTBOUND_WEIGHT_SPAN = 0.50
 
-IDLE_ALPHA_BASE = 0.04
-IDLE_ALPHA_SIG = 0.008
-IDLE_P_RECOVERY = 0.20
+IDLE_FALLOFF_BASE = 0.04
+IDLE_FALLOFF_STRENGTH_SCALE = 0.008
+IDLE_RATE_RECOVERY = 0.20
 
 MODE_NATURAL = "natural"
 MODE_EXCLUSIVE = "exclusive"
 
-Vec3 = Tuple[float, float, float]
-Mask3 = Tuple[bool, bool, bool]
+AxisVector = Tuple[float, float, float]
+AxisMask = Tuple[bool, bool, bool]
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, value))
 
 
-def _check_vec3(value: Sequence[float], label: str) -> Vec3:
+def _check_axis_vector(value: Sequence[float], label: str) -> AxisVector:
     try:
         items = tuple(float(a) for a in value)
     except (TypeError, ValueError):
@@ -70,20 +69,20 @@ def _check_vec3(value: Sequence[float], label: str) -> Vec3:
     return items
 
 
-def _check_mask3(value: Sequence[bool]) -> Mask3:
+def _check_axis_mask(value: Sequence[bool]) -> AxisMask:
     items = tuple(bool(a) for a in value)
     if len(items) != AXIS_COUNT:
-        raise ValueError(f"mask 须为 {AXIS_COUNT} 元，得到 {len(items)} 元")
+        raise ValueError(f"allowed_axes 须为 {AXIS_COUNT} 元，得到 {len(items)} 元")
     return items
 
 
-def _norm2(v: Sequence[float]) -> float:
-    return math.sqrt(sum(a * a for a in v))
+def _norm2(vector: Sequence[float]) -> float:
+    return math.sqrt(sum(a * a for a in vector))
 
 
 def axis_level(value: float) -> int:
     """坐标值所属的 1~4 档。"""
-    return max(1, min(4, int(value - AXIS_LO) + 1))
+    return max(1, min(4, int(value - MIN_COORDINATE) + 1))
 
 
 @dataclass(frozen=True)
@@ -91,61 +90,69 @@ class AxisParams:
     """角色侧的轴模型参数。
 
     ``baseline`` 每轴为 ``[0.5, 4.5]`` 或 ``None``（未定）。
-    ``r_in`` / ``r_out`` 为入射/出射反馈增益（0 表示无反馈），
-    ``strength`` 为个性强度 σ，``p0`` 为静息推进率（0 = 显式静态），
-    ``gamma`` 为行动点第三驱动强度（0 = AP 驱动完全不参与）。
+    ``inbound_feedback_gain`` / ``outbound_feedback_gain`` 为入射/出射反馈增益
+    （0 表示无反馈）；``personality_strength`` 为个性强度；
+    ``resting_rate`` 为静息推进率（0 = 显式静态）；
+    ``action_point_strength`` 为行动点第三驱动强度（0 = AP 驱动完全不参与）。
     """
 
-    baseline: Tuple[Optional[float], Optional[float], Optional[float]] = (None, None, None)
-    r_in: float = 0.0
-    r_out: float = 0.0
-    strength: float = 2.0
-    p0: float = 1.0
-    gamma: float = 0.0
+    baseline: Tuple[Optional[float], Optional[float], Optional[float]] = (
+        None, None, None)
+    inbound_feedback_gain: float = 0.0
+    outbound_feedback_gain: float = 0.0
+    personality_strength: float = 2.0
+    resting_rate: float = 1.0
+    action_point_strength: float = 0.0
 
 
 @dataclass(frozen=True)
 class AxisState:
-    """实时状态：三轴具体坐标与共享推进率 P。"""
+    """实时状态：三轴具体坐标与共享推进率。"""
 
-    x: Vec3 = (SPAWN_NEUTRAL, SPAWN_NEUTRAL, SPAWN_NEUTRAL)
-    p: float = 1.0
+    coordinates: AxisVector = (
+        NEUTRAL_COORDINATE, NEUTRAL_COORDINATE, NEUTRAL_COORDINATE)
+    progress_rate: float = 1.0
 
 
 def initial_state(params: AxisParams) -> AxisState:
-    """出生状态：未定轴取中性坐标 2.5，已定轴取基线；P 取静息推进率。"""
-    x = tuple(
-        SPAWN_NEUTRAL if b is None else _clamp(float(b), AXIS_LO, AXIS_HI)
-        for b in params.baseline
+    """出生状态：未定轴取中性坐标 2.5，已定轴取基线；推进率取静息值。"""
+    coordinates = tuple(
+        NEUTRAL_COORDINATE if base is None
+        else _clamp(float(base), MIN_COORDINATE, MAX_COORDINATE)
+        for base in params.baseline
     )
-    return AxisState(tuple(x), _clamp(float(params.p0), 0.0, P_MAX))
+    return AxisState(
+        coordinates,
+        _clamp(float(params.resting_rate), 0.0, MAX_PROGRESS_RATE))
 
 
 def derived_destruction(contact: float, exposure: float, regard: float,
-                        r_out: float) -> float:
-    """派生破坏 d：只读接触、俯视与性格常量 ``r_out``，与示人、瞬时 P 无关。"""
+                        outbound_feedback_gain: float) -> float:
+    """派生破坏：只读接触、俯视与出射反馈增益，与示人、瞬时推进率无关。"""
     del exposure  # 不参与派生，保留参数以对应三轴状态语义
     base = (1.0 + (contact - 1.0) * (0.55 + 0.20 * (regard - 1.0))
             + 0.20 * (regard - 1.0))
-    amp = max(0.55, 1.0 + 0.15 * r_out)
-    return _clamp(1.0 + (base - 1.0) * amp, AXIS_LO, AXIS_HI)
+    amplification = max(0.55, 1.0 + 0.15 * outbound_feedback_gain)
+    return _clamp(
+        1.0 + (base - 1.0) * amplification, MIN_COORDINATE, MAX_COORDINATE)
 
 
 def gate_weights(destruction: float) -> Tuple[float, float]:
-    """破坏门控：返回 ``(w_in, w_out)``，低破坏偏入射、高破坏偏出射。"""
-    w_out = GATE_W_OUT_MIN + GATE_W_OUT_SPAN * _clamp(
-        (destruction - GATE_D_LO) / GATE_D_SPAN, 0.0, 1.0)
-    return 1.0 - w_out, w_out
+    """破坏门控：返回 ``(inbound_weight, outbound_weight)``。"""
+    outbound_weight = OUTBOUND_WEIGHT_MIN + OUTBOUND_WEIGHT_SPAN * _clamp(
+        (destruction - GATE_DESTRUCTION_START) / GATE_DESTRUCTION_SPAN,
+        0.0, 1.0)
+    return 1.0 - outbound_weight, outbound_weight
 
 
-def normalize_effect(effect: Sequence[float]) -> Tuple[Vec3, float]:
+def normalize_effect(effect: Sequence[float]) -> Tuple[AxisVector, float]:
     """把效果向量逐轴夹到 [-1, 1]，L1 超过 1 时按 L1 归一。返回 (向量, L1)。"""
-    v = tuple(_clamp(float(a), -1.0, 1.0) for a in effect)
-    l1 = sum(abs(a) for a in v)
-    if l1 > 1.0:
-        v = tuple(a / l1 for a in v)
-        l1 = 1.0
-    return v, l1
+    vector = tuple(_clamp(float(a), -1.0, 1.0) for a in effect)
+    l1_norm = sum(abs(a) for a in vector)
+    if l1_norm > 1.0:
+        vector = tuple(a / l1_norm for a in vector)
+        l1_norm = 1.0
+    return vector, l1_norm
 
 
 @dataclass(frozen=True)
@@ -153,99 +160,138 @@ class DirectionResult:
     """事件方向解析结果：驱动、共模/差模、旋转与最终作用方向。"""
 
     mode: str
-    mask: Optional[Mask3]
-    effect_normalized: Vec3
-    effect_l1: float
-    effect_applied: Vec3
-    d_before: float
-    w_in: float
-    w_out: float
-    g_in: float
-    g_out: float
-    g_ap: float
-    q_in: float
-    q_out: float
-    q_ap: float
-    a_plus: float
-    mean: float
-    delta: Vec3
-    u: Vec3
-    orthogonal: Vec3
-    theta: float
+    allowed_axes: Optional[AxisMask]
+    normalized_effect: AxisVector
+    effect_l1_norm: float
+    applied_effect: AxisVector
+    destruction_before: float
+    inbound_weight: float
+    outbound_weight: float
+    inbound_drive: float
+    outbound_drive: float
+    action_point_drive: float
+    inbound_activation: float
+    outbound_activation: float
+    action_point_activation: float
+    positive_activation: float
+    common_mode: float
+    differential_mode: AxisVector
+    torque: AxisVector
+    orthogonal_component: AxisVector
+    rotation_angle: float
 
 
-def _resolve_direction(effect: Sequence[float], params: AxisParams, x: Vec3,
-                       action_points: float, mode: str,
-                       mask: Optional[Sequence[bool]]) -> DirectionResult:
+def _resolve_direction(effect: Sequence[float], params: AxisParams,
+                       coordinates: AxisVector, action_points: float,
+                       mode: str,
+                       allowed_axes: Optional[Sequence[bool]]
+                       ) -> DirectionResult:
     if mode not in (MODE_NATURAL, MODE_EXCLUSIVE):
         raise ValueError(f"未知事件意图: {mode!r}")
-    v, l1 = normalize_effect(_check_vec3(effect, "effect"))
-    mask_tuple = _check_mask3(mask) if mask is not None else None
+    vector, l1_norm = normalize_effect(
+        _check_axis_vector(effect, "effect"))
+    mask = (_check_axis_mask(allowed_axes)
+            if allowed_axes is not None else None)
 
-    d_before = derived_destruction(x[0], x[1], x[2], params.r_out)
-    w_in, w_out = gate_weights(d_before)
-    g_in = -(params.r_in / 3.0) * w_in
-    g_out = (params.r_out / 3.0) * w_out
-    ap_active = params.gamma > 0.0
-    a_norm = _clamp((float(action_points) - AP_NEUTRAL) / AP_HALF_RANGE, -1.0, 1.0)
-    g_ap = params.gamma * a_norm if ap_active else 0.0
+    destruction_before = derived_destruction(
+        coordinates[0], coordinates[1], coordinates[2],
+        params.outbound_feedback_gain)
+    inbound_weight, outbound_weight = gate_weights(destruction_before)
+    inbound_drive = -(params.inbound_feedback_gain / 3.0) * inbound_weight
+    outbound_drive = (
+        params.outbound_feedback_gain / 3.0) * outbound_weight
+    ap_active = params.action_point_strength > 0.0
+    normalized_ap = _clamp(
+        (float(action_points) - NEUTRAL_ACTION_POINTS) / ACTION_POINT_RANGE,
+        -1.0, 1.0)
+    action_point_drive = (
+        params.action_point_strength * normalized_ap if ap_active else 0.0)
 
-    q_in = max(v[1], 0.0) + max(v[2], 0.0)
-    q_out = max(v[0], 0.0) + max(v[2], 0.0)
-    q_ap = (max(v[0], 0.0) + max(v[1], 0.0)) if ap_active else 0.0
-    q_sum = q_in + q_out + q_ap
-    a_plus = sum(max(a, 0.0) for a in v)
+    inbound_activation = max(vector[1], 0.0) + max(vector[2], 0.0)
+    outbound_activation = max(vector[0], 0.0) + max(vector[2], 0.0)
+    action_point_activation = (
+        (max(vector[0], 0.0) + max(vector[1], 0.0)) if ap_active else 0.0)
+    activation_sum = (inbound_activation + outbound_activation
+                      + action_point_activation)
+    positive_activation = sum(max(a, 0.0) for a in vector)
 
-    if q_sum > 1e-12:
-        mean = (q_in * g_in + q_out * g_out + q_ap * g_ap) / q_sum
-        delta = (q_in * (g_in - mean), q_out * (g_out - mean),
-                 q_ap * (g_ap - mean))
-        u = (delta[1] + delta[2], delta[0] + delta[2], delta[0] + delta[1])
+    if activation_sum > 1e-12:
+        common_mode = (
+            inbound_activation * inbound_drive
+            + outbound_activation * outbound_drive
+            + action_point_activation * action_point_drive) / activation_sum
+        differential_mode = (
+            inbound_activation * (inbound_drive - common_mode),
+            outbound_activation * (outbound_drive - common_mode),
+            action_point_activation * (action_point_drive - common_mode),
+        )
+        torque = (
+            differential_mode[1] + differential_mode[2],
+            differential_mode[0] + differential_mode[2],
+            differential_mode[0] + differential_mode[1],
+        )
     else:
-        mean = 0.0
-        delta = (0.0, 0.0, 0.0)
-        u = (0.0, 0.0, 0.0)
+        common_mode = 0.0
+        differential_mode = (0.0, 0.0, 0.0)
+        torque = (0.0, 0.0, 0.0)
 
     if mode == MODE_EXCLUSIVE:
-        eff_mask = mask_tuple if mask_tuple is not None else tuple(
-            abs(a) > 1e-12 for a in v)
+        effective_mask = mask if mask is not None else tuple(
+            abs(a) > 1e-12 for a in vector)
     else:
-        eff_mask = None
+        effective_mask = None
 
-    applied, orthogonal, theta = _rotate_strict(v, u, eff_mask)
+    applied_effect, orthogonal_component, rotation_angle = _rotate_strict(
+        vector, torque, effective_mask)
     return DirectionResult(
-        mode=mode, mask=eff_mask, effect_normalized=v, effect_l1=l1,
-        effect_applied=applied, d_before=d_before, w_in=w_in, w_out=w_out,
-        g_in=g_in, g_out=g_out, g_ap=g_ap, q_in=q_in, q_out=q_out, q_ap=q_ap,
-        a_plus=a_plus, mean=mean, delta=delta, u=u,
-        orthogonal=orthogonal, theta=theta,
+        mode=mode, allowed_axes=effective_mask,
+        normalized_effect=vector, effect_l1_norm=l1_norm,
+        applied_effect=applied_effect, destruction_before=destruction_before,
+        inbound_weight=inbound_weight, outbound_weight=outbound_weight,
+        inbound_drive=inbound_drive, outbound_drive=outbound_drive,
+        action_point_drive=action_point_drive,
+        inbound_activation=inbound_activation,
+        outbound_activation=outbound_activation,
+        action_point_activation=action_point_activation,
+        positive_activation=positive_activation, common_mode=common_mode,
+        differential_mode=differential_mode, torque=torque,
+        orthogonal_component=orthogonal_component,
+        rotation_angle=rotation_angle,
     )
 
 
-def _rotate_strict(v: Vec3, u: Vec3,
-                   mask: Optional[Mask3]) -> Tuple[Vec3, Vec3, float]:
-    """在 v 与 u 的正交分量张成的平面内旋转 v，保 L2、守 L1 预算。"""
-    n2 = _norm2(v)
-    if n2 < 1e-12:
-        return v, (0.0, 0.0, 0.0), 0.0
-    vhat = tuple(a / n2 for a in v)
-    u_m = u if mask is None else tuple(
-        u[i] if mask[i] else 0.0 for i in range(AXIS_COUNT))
-    dot = sum(u_m[i] * vhat[i] for i in range(AXIS_COUNT))
-    w = tuple(u_m[i] - dot * vhat[i] for i in range(AXIS_COUNT))
-    nw = _norm2(w)
-    if nw < 1e-12:
-        return v, (0.0, 0.0, 0.0), 0.0
-    theta = min(THETA_MAX, ROTATE_KAPPA * nw)
-    what = tuple(a / nw for a in w)
-    cos_t, sin_t = math.cos(theta), math.sin(theta)
-    out = tuple(
-        n2 * (cos_t * vhat[i] + sin_t * what[i]) for i in range(AXIS_COUNT))
-    l1_before = sum(abs(a) for a in v)
-    l1_after = sum(abs(a) for a in out)
+def _rotate_strict(vector: AxisVector, torque: AxisVector,
+                   allowed_axes: Optional[AxisMask]
+                   ) -> Tuple[AxisVector, AxisVector, float]:
+    """在方向与力矩正交分量张成的平面内旋转，保 L2、守 L1 预算。"""
+    length = _norm2(vector)
+    if length < 1e-12:
+        return vector, (0.0, 0.0, 0.0), 0.0
+    unit_vector = tuple(a / length for a in vector)
+    masked_torque = torque if allowed_axes is None else tuple(
+        torque[i] if allowed_axes[i] else 0.0 for i in range(AXIS_COUNT))
+    projection = sum(masked_torque[i] * unit_vector[i]
+                     for i in range(AXIS_COUNT))
+    orthogonal = tuple(
+        masked_torque[i] - projection * unit_vector[i]
+        for i in range(AXIS_COUNT))
+    orthogonal_norm = _norm2(orthogonal)
+    if orthogonal_norm < 1e-12:
+        return vector, (0.0, 0.0, 0.0), 0.0
+    rotation_angle = min(
+        MAX_ROTATION_ANGLE, ROTATION_GAIN * orthogonal_norm)
+    unit_orthogonal = tuple(a / orthogonal_norm for a in orthogonal)
+    cos_angle, sin_angle = (
+        math.cos(rotation_angle), math.sin(rotation_angle))
+    rotated = tuple(
+        length * (cos_angle * unit_vector[i]
+                  + sin_angle * unit_orthogonal[i])
+        for i in range(AXIS_COUNT))
+    l1_before = sum(abs(a) for a in vector)
+    l1_after = sum(abs(a) for a in rotated)
     if l1_after > l1_before and l1_after > 1e-12:
-        out = tuple(a * l1_before / l1_after for a in out)
-    return out, w, theta
+        rotated = tuple(a * l1_before / l1_after for a in rotated)
+    return rotated, orthogonal, rotation_angle
 
 
 @dataclass(frozen=True)
@@ -254,34 +300,34 @@ class EventLog:
 
     rule: str
     mode: str
-    mask: Optional[Mask3]
-    effect_in: Vec3
-    effect_normalized: Vec3
-    effect_l1: float
-    effect_applied: Vec3
-    step: float
+    allowed_axes: Optional[AxisMask]
+    input_effect: AxisVector
+    normalized_effect: AxisVector
+    effect_l1_norm: float
+    applied_effect: AxisVector
+    step_size: float
     action_points: float
-    x_before: Vec3
-    x_after: Vec3
-    p_before: float
-    p_after: float
-    d_before: float
-    d_after: float
-    w_in: float
-    w_out: float
-    g_in: float
-    g_out: float
-    g_ap: float
-    q_in: float
-    q_out: float
-    q_ap: float
-    a_plus: float
-    mean: float
-    fb: float
-    delta: Vec3
-    u: Vec3
-    orthogonal: Vec3
-    theta: float
+    coordinates_before: AxisVector
+    coordinates_after: AxisVector
+    progress_rate_before: float
+    progress_rate_after: float
+    destruction_before: float
+    destruction_after: float
+    inbound_weight: float
+    outbound_weight: float
+    inbound_drive: float
+    outbound_drive: float
+    action_point_drive: float
+    inbound_activation: float
+    outbound_activation: float
+    action_point_activation: float
+    positive_activation: float
+    common_mode: float
+    rate_feedback: float
+    differential_mode: AxisVector
+    torque: AxisVector
+    orthogonal_component: AxisVector
+    rotation_angle: float
 
 
 @dataclass(frozen=True)
@@ -291,62 +337,91 @@ class EventResult:
 
 
 def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
-               step: float, action_points: float = AP_NEUTRAL,
+               step_size: float,
+               action_points: float = NEUTRAL_ACTION_POINTS,
                mode: str = MODE_NATURAL,
-               mask: Optional[Sequence[bool]] = None,
+               allowed_axes: Optional[Sequence[bool]] = None,
                rule: str = "event") -> EventResult:
-    """推进一次事件：方向解析 → 位移（用步前 P）→ 推进率反馈。"""
-    effect_tuple = _check_vec3(effect, "effect")
+    """推进一次事件：方向解析 → 位移（用步前推进率）→ 推进率反馈。"""
+    effect_vector = _check_axis_vector(effect, "effect")
     direction = _resolve_direction(
-        effect_tuple, params, state.x, action_points, mode, mask)
+        effect_vector, params, state.coordinates, action_points, mode,
+        allowed_axes)
 
-    x_before = state.x
-    p_before = state.p
-    p_move = tuple(state.x)
-    for i, amount in enumerate(direction.effect_applied):
+    coordinates_before = state.coordinates
+    progress_rate_before = state.progress_rate
+    moved = tuple(coordinates_before)
+    for i, amount in enumerate(direction.applied_effect):
         if abs(amount) < 1e-12:
             continue
-        xi = x_before[i]
+        coordinate = coordinates_before[i]
         if amount > 0:
-            margin = min(1.0, max(0.0, (AXIS_HI - xi) / EDGE_MARGIN))
+            margin = min(1.0, max(
+                0.0, (MAX_COORDINATE - coordinate) / EDGE_MARGIN))
         else:
-            margin = min(1.0, max(0.0, (xi - AXIS_LO) / EDGE_MARGIN))
-        dx = _clamp(step * p_before * amount * margin,
-                    -P_STEP_CAP, P_STEP_CAP)
-        p_move = p_move[:i] + (_clamp(xi + dx, AXIS_LO, AXIS_HI),) + p_move[i + 1:]
-    x_after = p_move
+            margin = min(1.0, max(
+                0.0, (coordinate - MIN_COORDINATE) / EDGE_MARGIN))
+        displacement = _clamp(
+            step_size * progress_rate_before * amount * margin,
+            -MAX_STEP_DISPLACEMENT, MAX_STEP_DISPLACEMENT)
+        moved = (moved[:i]
+                 + (_clamp(coordinate + displacement,
+                           MIN_COORDINATE, MAX_COORDINATE),)
+                 + moved[i + 1:])
+    coordinates_after = moved
 
-    fb = BETA_FB * step * direction.mean * direction.a_plus
-    k_rec = K_REC_BASE + K_REC_SIG * params.strength
-    p_floor = min(P_MAX, P_FLOOR_RATIO * params.p0) if params.p0 > 0 else 0.0
-    factor = max(0.0, 1.0 + fb)
-    p_after = max(p_floor, min(
-        P_MAX, p_before * factor + k_rec * (params.p0 - p_before)))
-    new_state = AxisState(x_after, p_after)
+    rate_feedback = (
+        FEEDBACK_GAIN * step_size * direction.common_mode
+        * direction.positive_activation)
+    recovery_rate = (RECOVERY_BASE
+                     + RECOVERY_STRENGTH_SCALE * params.personality_strength)
+    rate_floor = (min(MAX_PROGRESS_RATE,
+                      MIN_PROGRESS_RATE_RATIO * params.resting_rate)
+                  if params.resting_rate > 0 else 0.0)
+    factor = max(0.0, 1.0 + rate_feedback)
+    progress_rate_after = max(rate_floor, min(
+        MAX_PROGRESS_RATE,
+        progress_rate_before * factor
+        + recovery_rate * (params.resting_rate - progress_rate_before)))
+    new_state = AxisState(coordinates_after, progress_rate_after)
 
     log = EventLog(
-        rule=rule, mode=direction.mode, mask=direction.mask,
-        effect_in=effect_tuple, effect_normalized=direction.effect_normalized,
-        effect_l1=direction.effect_l1,
-        effect_applied=direction.effect_applied, step=step,
-        action_points=float(action_points), x_before=x_before, x_after=x_after,
-        p_before=p_before, p_after=p_after,
-        d_before=direction.d_before,
-        d_after=derived_destruction(x_after[0], x_after[1], x_after[2],
-                                    params.r_out),
-        w_in=direction.w_in, w_out=direction.w_out,
-        g_in=direction.g_in, g_out=direction.g_out, g_ap=direction.g_ap,
-        q_in=direction.q_in, q_out=direction.q_out, q_ap=direction.q_ap,
-        a_plus=direction.a_plus, mean=direction.mean, fb=fb,
-        delta=direction.delta, u=direction.u,
-        orthogonal=direction.orthogonal, theta=direction.theta,
+        rule=rule, mode=direction.mode, allowed_axes=direction.allowed_axes,
+        input_effect=effect_vector,
+        normalized_effect=direction.normalized_effect,
+        effect_l1_norm=direction.effect_l1_norm,
+        applied_effect=direction.applied_effect, step_size=step_size,
+        action_points=float(action_points),
+        coordinates_before=coordinates_before,
+        coordinates_after=coordinates_after,
+        progress_rate_before=progress_rate_before,
+        progress_rate_after=progress_rate_after,
+        destruction_before=direction.destruction_before,
+        destruction_after=derived_destruction(
+            coordinates_after[0], coordinates_after[1],
+            coordinates_after[2], params.outbound_feedback_gain),
+        inbound_weight=direction.inbound_weight,
+        outbound_weight=direction.outbound_weight,
+        inbound_drive=direction.inbound_drive,
+        outbound_drive=direction.outbound_drive,
+        action_point_drive=direction.action_point_drive,
+        inbound_activation=direction.inbound_activation,
+        outbound_activation=direction.outbound_activation,
+        action_point_activation=direction.action_point_activation,
+        positive_activation=direction.positive_activation,
+        common_mode=direction.common_mode, rate_feedback=rate_feedback,
+        differential_mode=direction.differential_mode,
+        torque=direction.torque,
+        orthogonal_component=direction.orthogonal_component,
+        rotation_angle=direction.rotation_angle,
     )
     return EventResult(new_state, log)
 
 
-def idle_alpha(strength: float) -> float:
+def idle_falloff_ratio(personality_strength: float) -> float:
     """闲置回落比例/拍。"""
-    return IDLE_ALPHA_BASE + IDLE_ALPHA_SIG * strength
+    return (IDLE_FALLOFF_BASE
+            + IDLE_FALLOFF_STRENGTH_SCALE * personality_strength)
 
 
 @dataclass(frozen=True)
@@ -354,12 +429,12 @@ class IdleLog:
     """单拍闲置回落的记录。"""
 
     rule: str
-    x_before: Vec3
-    x_after: Vec3
-    p_before: float
-    p_after: float
+    coordinates_before: AxisVector
+    coordinates_after: AxisVector
+    progress_rate_before: float
+    progress_rate_after: float
     baseline: Tuple[Optional[float], Optional[float], Optional[float]]
-    alpha: float
+    falloff_ratio: float
     extra: bool
 
 
@@ -371,24 +446,29 @@ class IdleResult:
 
 def idle_tick(state: AxisState, params: AxisParams,
               rule: str = "idle_tick", extra: bool = False) -> IdleResult:
-    """一拍闲置回落：非 None 轴按 α 向基线回落，P 向 P0 恢复 20%。"""
-    alpha = idle_alpha(params.strength)
-    x_next = []
-    for i, xi in enumerate(state.x):
+    """一拍闲置回落：非 None 轴按比例向基线回落，推进率向静息值恢复。"""
+    falloff_ratio = idle_falloff_ratio(params.personality_strength)
+    next_coordinates = []
+    for i, coordinate in enumerate(state.coordinates):
         base = params.baseline[i]
         if base is None:
-            x_next.append(xi)
+            next_coordinates.append(coordinate)
         else:
-            x_next.append(_clamp(
-                xi + (float(base) - xi) * alpha, AXIS_LO, AXIS_HI))
-    x_after = tuple(x_next)
-    p_after = _clamp(state.p + (params.p0 - state.p) * IDLE_P_RECOVERY,
-                     0.0, P_MAX)
-    new_state = AxisState(x_after, p_after)
+            next_coordinates.append(_clamp(
+                coordinate + (float(base) - coordinate) * falloff_ratio,
+                MIN_COORDINATE, MAX_COORDINATE))
+    coordinates_after = tuple(next_coordinates)
+    progress_rate_after = _clamp(
+        state.progress_rate
+        + (params.resting_rate - state.progress_rate) * IDLE_RATE_RECOVERY,
+        0.0, MAX_PROGRESS_RATE)
+    new_state = AxisState(coordinates_after, progress_rate_after)
     log = IdleLog(
-        rule=rule, x_before=state.x, x_after=x_after,
-        p_before=state.p, p_after=p_after, baseline=params.baseline,
-        alpha=alpha, extra=extra,
+        rule=rule, coordinates_before=state.coordinates,
+        coordinates_after=coordinates_after,
+        progress_rate_before=state.progress_rate,
+        progress_rate_after=progress_rate_after,
+        baseline=params.baseline, falloff_ratio=falloff_ratio, extra=extra,
     )
     return IdleResult(new_state, log)
 
@@ -400,7 +480,8 @@ class IdleSettlement:
 
 
 def settle_idle(state: AxisState, params: AxisParams, minutes: int,
-                action_points: float = AP_NEUTRAL) -> IdleSettlement:
+                action_points: float = NEUTRAL_ACTION_POINTS
+                ) -> IdleSettlement:
     """结算闲置：每分钟一拍；行动点低于 50 时额外执行一次回落。"""
     current = state
     ticks = []
@@ -408,9 +489,8 @@ def settle_idle(state: AxisState, params: AxisParams, minutes: int,
         result = idle_tick(current, params, rule="idle_tick")
         current, tick = result.state, result.log
         ticks.append(tick)
-    if float(action_points) < AP_NEUTRAL:
-        result = idle_tick(current, params, rule="idle_extra",
-                           extra=True)
+    if float(action_points) < NEUTRAL_ACTION_POINTS:
+        result = idle_tick(current, params, rule="idle_extra", extra=True)
         current, tick = result.state, result.log
         ticks.append(tick)
     return IdleSettlement(current, tuple(ticks))
