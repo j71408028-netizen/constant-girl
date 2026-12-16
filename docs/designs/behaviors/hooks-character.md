@@ -55,6 +55,21 @@
 | `refund_action_points`     | `(state, amount) -> int` | 返还行动点数（副本结算、报告解锁返还等），不设 100 上限，返回实际变化量。 |
 | `recover_action_points`    | `(state) -> None` | 在角色面板逗留时，根据性格恢复行动点数（内部调用 `receive_action_points`，覆盖前者会自动生效）。 |
 
+### 三轴状态模型（2.x 核心，与上方旧两轴入口并存）
+
+这组入口直接委托 `core.axis_model`，使用接触/示人/俯视三轴 + 共享推进率 + 三驱动。
+它们是 2.x 的新契约：行为包可覆盖以替换三轴演化算法；当前调用侧尚未切换，旧两轴 key 仍然有效，两条路径互不影响。
+坐标与状态对象来自 `core.axis_model`（`AxisState` / `AxisParams` / `EventResult` / `IdleSettlement`），不是 `CharacterSnapshot`。
+迁移口径见 [character/evolution.md](../character/evolution.md)：潜质 0 → 基线 `None`，`r_in`=敏感值、`r_out`=−重力、`γ=0`、`P0=1`。
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `axis_params_from_personality` | `(personality) -> AxisParams` | 旧性格迁移为三轴参数：接触/示人取介入潜质、俯视取破坏潜质（0 → 基线 `None`）；入射增益=敏感值、出射增益=−重力、个性强度=`skip_base_prob`、静息推进率=1、行动点强度=0。`personality=None` 返回全默认。 |
+| `axis_initial_state` | `(params) -> AxisState` | 出生状态：未定轴取中性 2.5、已定轴取基线、推进率取静息值。 |
+| `axis_event_step` | `(state, params, effect, step_size, action_points=50, mode="natural", allowed_axes=None) -> EventResult` | 一次事件步进：三驱动共模更新推进率、差模严格旋转方向、步前推进率位移。效果向量逐轴 [-1,1] 且 L1≤1；`mode` 取 `natural` / `exclusive`，后者用 `allowed_axes` 锁定子空间。返回含门控、驱动、旋转角、推进率与派生破坏前后值的完整日志。 |
+| `axis_settle_idle` | `(state, params, minutes, action_points=50) -> IdleSettlement` | 闲置结算：每分钟一拍向非 `None` 基线回落、推进率向静息值恢复；`action_points<50` 时额外一拍。 |
+| `axis_derived_destruction` | `(coordinates, params) -> float` | 派生破坏：只读接触、俯视与出射增益（与示人、瞬时推进率无关），可由历史坐标复算。 |
+
 ## `offline`（恢复计划）
 
 结算拆成两层：`offline.recover_plan` 只读取状态并返回

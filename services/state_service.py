@@ -1,5 +1,6 @@
 from typing import Optional, Tuple
 
+from core import axis_model
 from core.models import CharacterSnapshot
 from core.behavior_runtime import behavior_hook
 
@@ -15,6 +16,10 @@ class StateService:
     两次结算之间的步进/伤亡/明细在
     :class:`OfflineService`（``services/character/offline.py``），主体计划由
     ``offline.recover_plan`` 产出；本类不保留恢复入口。
+
+    末尾的「三轴模型」小节是 2.x 的新入口，直接委托 :mod:`core.axis_model`：
+    接触/示人/俯视三轴坐标 + 共享推进率 + 三驱动与派生破坏。它与上方旧两轴
+    方法并存，行为包 key 独立；调用侧迁移完成前，两条路径互不影响。
     """
 
     # ==================== 坐标：纯数值运算 ====================
@@ -300,3 +305,76 @@ class StateService:
         """恢复行动点数（角色面板每分钟在线恢复，自然回复上限 100）。"""
         recovery = int(1 + 0.3 * state.personality.skip_base_prob) if state.personality else 1
         StateService.receive_action_points(state, recovery)
+
+    # ==================== 三轴状态模型（2.x 核心门面） ====================
+
+    @staticmethod
+    @behavior_hook("StateService", "axis_params_from_personality")
+    def axis_params_from_personality(personality) -> axis_model.AxisParams:
+        """旧性格迁移为三轴参数：接触/示人取介入潜质、俯视取破坏潜质。
+
+        潜质为 0 视为作者未定（基线 ``None``）；入射增益取敏感值、出射增益
+        取重力的相反数（旧重力正值压低破坏，新出射正值放大破坏）；个性强度
+        沿用 ``skip_base_prob``；静息推进率固定 1、行动点驱动强度固定 0，
+        旧档不引入未标定的第三驱动。``personality`` 为 None 时返回全默认参数。
+        """
+        if personality is None:
+            return axis_model.AxisParams()
+
+        def _baseline(value):
+            number = float(value or 0.0)
+            return None if number == 0.0 else number
+
+        intrusion = _baseline(getattr(personality, "init_intrusion", 0.0))
+        destruction = _baseline(getattr(personality, "init_destruction", 0.0))
+        return axis_model.AxisParams(
+            baseline=(intrusion, intrusion, destruction),
+            inbound_feedback_gain=float(
+                getattr(personality, "sensitivity", 0.0)),
+            outbound_feedback_gain=-float(getattr(personality, "gravity", 0.0)),
+            personality_strength=float(
+                getattr(personality, "skip_base_prob", 3.0)),
+            resting_rate=1.0,
+            action_point_strength=0.0,
+        )
+
+    @staticmethod
+    @behavior_hook("StateService", "axis_initial_state")
+    def axis_initial_state(params: axis_model.AxisParams) -> axis_model.AxisState:
+        """按参数构造出生状态：未定轴取中性、已定轴取基线、推进率取静息值。"""
+        return axis_model.initial_state(params)
+
+    @staticmethod
+    @behavior_hook("StateService", "axis_event_step")
+    def axis_event_step(state: axis_model.AxisState,
+                        params: axis_model.AxisParams,
+                        effect, step_size: float,
+                        action_points: float = axis_model.NEUTRAL_ACTION_POINTS,
+                        mode: str = axis_model.MODE_NATURAL,
+                        allowed_axes=None) -> axis_model.EventResult:
+        """三轴事件步进：方向解析 → 位移 → 推进率反馈，委托核心模型。
+
+        ``mode`` 取 ``natural`` / ``exclusive``；``exclusive`` 下 ``allowed_axes``
+        指定锁定的三轴子空间（缺省为效果向量非零轴）。返回完整 ``EventResult``。
+        """
+        return axis_model.event_step(
+            state, params, effect, step_size, action_points, mode,
+            allowed_axes)
+
+    @staticmethod
+    @behavior_hook("StateService", "axis_settle_idle")
+    def axis_settle_idle(
+            state: axis_model.AxisState, params: axis_model.AxisParams,
+            minutes: int,
+            action_points: float = axis_model.NEUTRAL_ACTION_POINTS
+            ) -> axis_model.IdleSettlement:
+        """三轴闲置结算：逐分钟一拍回落，AP<50 额外一拍，委托核心模型。"""
+        return axis_model.settle_idle(state, params, minutes, action_points)
+
+    @staticmethod
+    @behavior_hook("StateService", "axis_derived_destruction")
+    def axis_derived_destruction(coordinates, params: axis_model.AxisParams) -> float:
+        """派生破坏：只读接触、俯视与出射反馈增益，可由历史坐标复算。"""
+        return axis_model.derived_destruction(
+            coordinates[0], coordinates[1], coordinates[2],
+            params.outbound_feedback_gain)
