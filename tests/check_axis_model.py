@@ -365,6 +365,100 @@ except ValueError:
     bad += 1
 check("非法向量长度/模式/允许轴掩码均报错", bad == 3, bad)
 
+# ---------------- 13. RHC：旋转释放 + 切向螺旋场 ----------------
+
+def _rhc_params(**kw):
+    return _params(rhc=am.RhcParams(**kw))
+
+# 默认关闭：与无 rhc 的同参数逐位一致
+base_p = _params()
+off_p = _rhc_params()
+st = am.AxisState((2.2, 3.1, 1.4), 1.2)
+for eff, step, ap, mode, allowed in [
+        ((0.5, 0.3, -0.2), 0.4, 80.0, "natural", None),
+        ((-0.4, 0.7, 0.0), 0.55, 20.0, "exclusive", (True, False, True))]:
+    check("rhc 默认关闭时事件步逐位恒等",
+          am.event_step(st, base_p, eff, step, ap, mode, allowed)
+          == am.event_step(st, off_p, eff, step, ap, mode, allowed))
+check("rhc 关闭态参数取旧行为等价",
+      (not off_p.rhc.enabled) and close(off_p.rhc.release, am.ROTATION_GAIN)
+      and close(math.radians(off_p.rhc.cap_deg), am.MAX_ROTATION_ANGLE, 1e-2)
+      and off_p.rhc.blend == 0.0)
+
+# 旋转释放：非零反馈增益产生力矩，同输入下启用后旋转角严格大于旧档
+torque_p = _params(inbound_feedback_gain=1.0)
+torque_effect = (0.5, 0.4, 0.3)
+plain = am.event_step(st, torque_p, torque_effect, 0.4)
+released = am.event_step(st, _params(
+    inbound_feedback_gain=1.0,
+    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0)),
+    torque_effect, 0.4)
+check("旋转释放放大正交旋转角",
+      released.log.rotation_angle > plain.log.rotation_angle + 1e-6,
+      (plain.log.rotation_angle, released.log.rotation_angle))
+# cap 封顶：release 极大时旋转角不超 cap
+capped = am.event_step(st, _params(
+    inbound_feedback_gain=1.0,
+    rhc=am.RhcParams(enabled=True, release=1e6, cap_deg=110.0)),
+    torque_effect, 0.4)
+check("旋转角被 cap_deg 封顶",
+      capped.log.rotation_angle <= math.radians(110.0) + 1e-9,
+      capped.log.rotation_angle)
+
+# abs_torque：负向事件在关闭时不旋转、启用 abs 后参与旋转
+neg_effect = (-0.5, -0.4, -0.3)
+no_abs = am.event_step(st, _params(
+    inbound_feedback_gain=1.0,
+    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0)),
+    neg_effect, 0.4)
+with_abs = am.event_step(st, _params(
+    inbound_feedback_gain=1.0,
+    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
+                     abs_torque=True)), neg_effect, 0.4)
+check("abs_torque 让负向事件参与旋转",
+      with_abs.log.rotation_angle > no_abs.log.rotation_angle + 1e-6,
+      (no_abs.log.rotation_angle, with_abs.log.rotation_angle))
+
+# 切向场：启用后 applied_effect 偏离纯旋转方向，且仍守 L1 / 边界 / 独占轴
+field_p = _rhc_params(enabled=True, release=7.5, cap_deg=110.0,
+                      alpha_t=1.0, alpha_a=0.15, blend=0.6)
+field_st = am.AxisState((3.6, 2.4, 1.1), 1.5)
+field_res = am.event_step(field_st, field_p, torque_effect, 0.4)
+check("切向场改变作用方向",
+      _angle_deg(field_res.log.applied_effect,
+                 am.event_step(field_st, _rhc_params(enabled=True,
+                     release=7.5, cap_deg=110.0), torque_effect, 0.4
+                     ).log.applied_effect) > 1.0)
+check("RHC 守 L1 预算",
+      sum(abs(a) for a in field_res.log.applied_effect)
+      <= field_res.log.effect_l1_norm + 1e-9)
+check("RHC 坐标不越界",
+      all(am.MIN_COORDINATE - 1e-9 <= a <= am.MAX_COORDINATE + 1e-9
+          for a in field_res.state.coordinates), field_res.state.coordinates)
+
+# 独占轴：允许轴外的 applied_effect 分量为零
+excl = am.event_step(field_st, field_p, torque_effect, 0.4,
+                     mode="exclusive", allowed_axes=(True, False, True))
+check("RHC exclusive 下允许轴外分量为零",
+      abs(excl.log.applied_effect[1]) < 1e-12, excl.log.applied_effect)
+
+# role 手性：反馈不对称符号为负时 chir=role 与 fixed 产生不同方向
+role_p = _params(inbound_feedback_gain=1.0, outbound_feedback_gain=-2.0,
+                 rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
+                                  alpha_t=1.0, blend=0.6, chir="role"))
+fixed_p = _params(inbound_feedback_gain=1.0, outbound_feedback_gain=-2.0,
+                  rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
+                                   alpha_t=1.0, blend=0.6, chir="fixed"))
+check("chir=role 与 fixed 方向不同",
+      _angle_deg(am.event_step(field_st, role_p, torque_effect, 0.4
+                 ).log.applied_effect,
+                 am.event_step(field_st, fixed_p, torque_effect, 0.4
+                 ).log.applied_effect) > 1e-3)
+
+# 确定性：同输入重复调用逐位一致
+again = am.event_step(field_st, field_p, torque_effect, 0.4)
+check("RHC 确定性（同输入逐位一致）", again == field_res)
+
 print(f"\n通过 {total - len(failures)}/{total}")
 if failures:
     print("失败: " + ", ".join(failures))

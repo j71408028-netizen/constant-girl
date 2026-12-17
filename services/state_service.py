@@ -355,7 +355,9 @@ class StateService:
         """三轴事件步进：方向解析 → 位移 → 推进率反馈，委托核心模型。
 
         ``mode`` 取 ``natural`` / ``exclusive``；``exclusive`` 下 ``allowed_axes``
-        指定锁定的三轴子空间（缺省为效果向量非零轴）。返回完整 ``EventResult``。
+        指定锁定的三轴子空间（缺省为效果向量非零轴）。旋转释放 + 切向螺旋场
+        由 ``params.rhc`` 携带（默认关闭），随参数整体透传、不改变本门面签名。
+        返回完整 ``EventResult``。
         """
         return axis_model.event_step(
             state, params, effect, step_size, action_points, mode,

@@ -18,7 +18,7 @@
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Sequence, Tuple
 
 AXIS_COUNT = 3
@@ -50,6 +50,9 @@ IDLE_RATE_RECOVERY = 0.20
 
 MODE_NATURAL = "natural"
 MODE_EXCLUSIVE = "exclusive"
+
+CHIRAL_FIXED = "fixed"
+CHIRAL_ROLE = "role"
 
 AxisVector = Tuple[float, float, float]
 AxisMask = Tuple[bool, bool, bool]
@@ -86,6 +89,27 @@ def axis_level(value: float) -> int:
 
 
 @dataclass(frozen=True)
+class RhcParams:
+    """旋转释放 + 切向螺旋场（RHC）参数。
+
+    ``enabled=False`` 时整套机制关闭、事件步沿用初版方向解析。关闭态的参数
+    值刻意取旧行为等价（``release`` 对应 ``ROTATION_GAIN``、``cap_deg`` 对应
+    ``MAX_ROTATION_ANGLE``、``blend=0`` 无螺旋场），使开启后若未调旋钮仍复现
+    旧档。字段口径与机制影子实验的 RHC 段一致，便于行为包/角色按同一套键暴露。
+    """
+
+    enabled: bool = False
+    release: float = 0.25
+    cap_deg: float = 20.0
+    abs_torque: bool = False
+    alpha_a: float = 0.0
+    alpha_t: float = 0.0
+    alpha_r: float = 0.0
+    blend: float = 0.0
+    chir: str = CHIRAL_FIXED
+
+
+@dataclass(frozen=True)
 class AxisParams:
     """角色侧的轴模型参数。
 
@@ -94,6 +118,7 @@ class AxisParams:
     （0 表示无反馈）；``personality_strength`` 为个性强度；
     ``resting_rate`` 为静息推进率（0 = 显式静态）；
     ``action_point_strength`` 为行动点第三驱动强度（0 = AP 驱动完全不参与）。
+    ``rhc`` 为旋转释放 + 切向螺旋场参数，默认关闭、不改旧档。
     """
 
     baseline: Tuple[Optional[float], Optional[float], Optional[float]] = (
@@ -103,6 +128,7 @@ class AxisParams:
     personality_strength: float = 2.0
     resting_rate: float = 1.0
     action_point_strength: float = 0.0
+    rhc: RhcParams = field(default_factory=RhcParams)
 
 
 @dataclass(frozen=True)
@@ -241,8 +267,13 @@ def _resolve_direction(effect: Sequence[float], params: AxisParams,
     else:
         effective_mask = None
 
-    applied_effect, orthogonal_component, rotation_angle = _rotate_strict(
-        vector, torque, effective_mask)
+    if params.rhc.enabled:
+        applied_effect, orthogonal_component, rotation_angle = _rhc_direction(
+            vector, torque, l1_norm, coordinates, params, effective_mask,
+            inbound_drive, outbound_drive, action_point_drive)
+    else:
+        applied_effect, orthogonal_component, rotation_angle = _rotate_strict(
+            vector, torque, effective_mask)
     return DirectionResult(
         mode=mode, allowed_axes=effective_mask,
         normalized_effect=vector, effect_l1_norm=l1_norm,
@@ -292,6 +323,142 @@ def _rotate_strict(vector: AxisVector, torque: AxisVector,
     if l1_after > l1_before and l1_after > 1e-12:
         rotated = tuple(a * l1_before / l1_after for a in rotated)
     return rotated, orthogonal, rotation_angle
+
+
+# ---- RHC：旋转释放 + 切向螺旋场（enabled=False 时下列函数不被调用）----
+
+# 过基线的固定对角轴与一个与之正交的备用切向；坐标偏离在垂直平面内绕 a 环流。
+_RHC_AXIS = tuple(1.0 / math.sqrt(3.0) for _ in range(AXIS_COUNT))
+_RHC_T0 = (1.0 / math.sqrt(2.0), -1.0 / math.sqrt(2.0), 0.0)
+
+
+def _unit3(vector: Sequence[float]) -> Tuple[AxisVector, float]:
+    norm = _norm2(vector)
+    if norm < 1e-15:
+        return (0.0, 0.0, 0.0), 0.0
+    return tuple(a / norm for a in vector), norm
+
+
+def _abs_torque(vector: AxisVector, params: AxisParams,
+                inbound_drive: float, outbound_drive: float,
+                action_point_drive: float) -> AxisVector:
+    """用 abs 激活量重算差模力矩，使负向事件也进入差模旋转。"""
+    q_in = abs(vector[1]) + abs(vector[2])
+    q_out = abs(vector[0]) + abs(vector[2])
+    ap_active = params.action_point_strength > 0.0
+    q_ap = (abs(vector[0]) + abs(vector[1])) if ap_active else 0.0
+    total = q_in + q_out + q_ap
+    if total <= 1e-12:
+        return (0.0, 0.0, 0.0)
+    common = (q_in * inbound_drive + q_out * outbound_drive
+              + q_ap * action_point_drive) / total
+    d = (q_in * (inbound_drive - common),
+         q_out * (outbound_drive - common),
+         q_ap * (action_point_drive - common))
+    return (d[1] + d[2], d[0] + d[2], d[0] + d[1])
+
+
+def _role_torque_sign(params: AxisParams) -> float:
+    """角色在自身基线处的反馈不对称符号，决定切向场旋向。"""
+    coords = tuple(
+        float(b) if b is not None else NEUTRAL_COORDINATE
+        for b in params.baseline)
+    destruction = derived_destruction(
+        coords[0], coords[1], coords[2], params.outbound_feedback_gain)
+    _, outbound_weight = gate_weights(destruction)
+    inbound_weight = 1.0 - outbound_weight
+    imbalance = (params.outbound_feedback_gain * outbound_weight
+                 + params.inbound_feedback_gain * inbound_weight) / 6.0
+    return 1.0 if imbalance >= 0.0 else -1.0
+
+
+def _helix_field(coordinates: AxisVector, params: AxisParams,
+                 rhc: RhcParams) -> AxisVector:
+    """以基线为锚、绕对角轴的切向场 h=αa·a+αt·chir·t̂(+αr·r̂)，已归一。"""
+    center = tuple(
+        float(b) if b is not None else NEUTRAL_COORDINATE
+        for b in params.baseline)
+    u = tuple(coordinates[i] - center[i] for i in range(AXIS_COUNT))
+    a = _RHC_AXIS
+    along = sum(u[i] * a[i] for i in range(AXIS_COUNT))
+    perpendicular = tuple(u[i] - along * a[i] for i in range(AXIS_COUNT))
+    radial, radial_norm = _unit3(perpendicular)
+    if radial_norm < 1e-7:
+        fallback = tuple(_RHC_T0[i] - sum(_RHC_T0[j] * a[j]
+                                          for j in range(AXIS_COUNT)) * a[i]
+                         for i in range(AXIS_COUNT))
+        radial, _ = _unit3(fallback)
+    tangential = (
+        a[1] * radial[2] - a[2] * radial[1],
+        a[2] * radial[0] - a[0] * radial[2],
+        a[0] * radial[1] - a[1] * radial[0],
+    )
+    chir = (_role_torque_sign(params)
+            if rhc.chir == CHIRAL_ROLE else 1.0)
+    h = tuple(rhc.alpha_a * a[i] + rhc.alpha_t * chir * tangential[i]
+              + rhc.alpha_r * radial[i] for i in range(AXIS_COUNT))
+    unit_h, unit_h_norm = _unit3(h)
+    if unit_h_norm < 1e-12:
+        return a, 0.0
+    return unit_h, 1.0
+
+
+def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
+                   coordinates: AxisVector, params: AxisParams,
+                   allowed_axes: Optional[AxisMask],
+                   inbound_drive: float, outbound_drive: float,
+                   action_point_drive: float
+                   ) -> Tuple[AxisVector, AxisVector, float]:
+    """RHC 方向：旋转释放 + 可选绝对力矩 + 切向场混合，保 L2、守 L1、守允许轴。"""
+    rhc = params.rhc
+    length = _norm2(vector)
+    if length < 1e-12:
+        return vector, (0.0, 0.0, 0.0), 0.0
+    allowed_arr = ((1.0,) * AXIS_COUNT if allowed_axes is None
+                   else tuple(1.0 if a else 0.0 for a in allowed_axes))
+    used_torque = (_abs_torque(vector, params, inbound_drive,
+                               outbound_drive, action_point_drive)
+                   if rhc.abs_torque else torque)
+    masked = tuple(used_torque[i] * allowed_arr[i]
+                   for i in range(AXIS_COUNT))
+    unit_vector = tuple(a / length for a in vector)
+    projection = sum(masked[i] * unit_vector[i] for i in range(AXIS_COUNT))
+    orthogonal = tuple(masked[i] - projection * unit_vector[i]
+                       for i in range(AXIS_COUNT))
+    orthogonal_norm = _norm2(orthogonal)
+    theta = 0.0
+    rotated = vector
+    if orthogonal_norm > 1e-12 and rhc.release > 0.0:
+        theta = min(math.radians(rhc.cap_deg), rhc.release * orthogonal_norm)
+        unit_orthogonal = tuple(a / orthogonal_norm for a in orthogonal)
+        cos_angle, sin_angle = math.cos(theta), math.sin(theta)
+        rotated = tuple(
+            length * (cos_angle * unit_vector[i]
+                      + sin_angle * unit_orthogonal[i])
+            for i in range(AXIS_COUNT))
+        l1_before = sum(abs(a) for a in vector)
+        l1_after = sum(abs(a) for a in rotated)
+        if l1_after > l1_before and l1_after > 1e-12:
+            rotated = tuple(a * l1_before / l1_after for a in rotated)
+    applied = rotated
+    if rhc.blend > 0.0:
+        h, _ = _helix_field(coordinates, params, rhc)
+        h = tuple(h[i] * allowed_arr[i] for i in range(AXIS_COUNT))
+        h_norm, rotated_norm = _norm2(h), _norm2(rotated)
+        if h_norm > 1e-12 and rotated_norm > 1e-12:
+            h = tuple(a / h_norm * rotated_norm for a in h)
+            mixed = tuple((1.0 - rhc.blend) * rotated[i] + rhc.blend * h[i]
+                          for i in range(AXIS_COUNT))
+            mixed_norm = _norm2(mixed)
+            if mixed_norm > 1e-12:
+                applied = tuple(a / mixed_norm * rotated_norm for a in mixed)
+                if allowed_axes is not None:
+                    applied = tuple(applied[i] * allowed_arr[i]
+                                    for i in range(AXIS_COUNT))
+                l1_out = sum(abs(a) for a in applied)
+                if l1_out > l1_norm and l1_out > 1e-12:
+                    applied = tuple(a * l1_norm / l1_out for a in applied)
+    return applied, orthogonal, theta
 
 
 @dataclass(frozen=True)
