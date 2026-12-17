@@ -1,21 +1,21 @@
-"""演化模型二阶退化模拟脚本。
+"""演化模型退化模拟脚本（三轴 2.x 影子验证 / 旧两轴二阶退化，``--model`` 切换）。
 
-对**角点 + 默认性格表**两套性格预设持续模拟各类行为（报告步进、地标切换、副本演化、
-闲置衰减、离线恢复、负向演化），逐步追踪介入度/破坏性坐标与二阶量（介入度/破坏性步长、
-策略值），检测演化模型是否在特定情形下退化：
+``--model axes``（默认）——三轴状态模型（接触/示人/俯视 + 共享推进率 + 派生破坏）：
+性格读 ``developer_tools/axis_personalities.py`` 的影子表（机械迁移 + 人工微调），
+模拟走 ``StateService`` 五个三轴门面；事件效果用占位向量（非真实语料），mode 按
+25% 取 exclusive。退化口径：NaN/Inf、坐标与 P 越界、推进率冻结、坐标贴边/静止、
+派生破坏不可复算。这是设计稿 §8.1 的影子验证，**不接游戏调用侧**。
 
-- 步长发散 / 步长坍缩（二阶量失稳）
-- 坐标长期贴边（0.5 / 4.5）
-- 步长符号高频振荡（极限环）
-- 坐标静止（有步进但坐标不变）
-- NaN / Inf
+``--model old``——旧两轴模型：对**角点 + 默认性格表**两套预设持续模拟各类行为
+（报告步进、地标切换、副本演化、闲置衰减、离线恢复、负向演化），追踪介入度/破坏性
+与二阶量（步长、策略值），检测步长发散/坍缩、坐标贴边、步长符号振荡、坐标静止、NaN/Inf。
 
 预设来源两套，用 ``--group`` 选择：
 
-- **角点**（``--group corners``）：UI 可设定范围内的极值组合（步长/敏感/重力 ±3、
-  个性强度 0 或 5、初始坐标贴边），每条压测单一机制；
-- **默认性格表**（``--group table``）：直接读取材表组的 ``personalities.csv``
-  （默认内置组 ``data/packs/materials/default``），逐条模拟游戏里真实存在的性格。
+- **角点**（``--group corners``）：UI 可设定范围内的极值组合，每条压测单一机制；
+  axes 模式角点来自影子表（旧深度机制退役，note 记录语义漂移）；
+- **默认性格表**（``--group table``）：old 模式读材表组的 ``personalities.csv``
+  （默认内置组 ``data/packs/materials/default``）；axes 模式读影子表性格部分。
 
 用 ``--pack`` / ``--world`` 可把**行为包**加载进进程内行为运行时后再模拟，用来直接查看
 行为包对演化的覆盖效果（不必开局、不必先建世界包）：
@@ -30,19 +30,19 @@
 ``StateService`` 坐标/步长方法则全部可被覆盖。
 
 用法：
-    python developer_tools/evolution_dump.py                      # 角点+默认性格表，两种消耗习惯，400 步
+    python developer_tools/evolution_dump.py                      # 三轴，角点+性格表，400 步
+    python developer_tools/evolution_dump.py --model old          # 切回旧两轴二阶退化模拟
     python developer_tools/evolution_dump.py --group corners       # 只跑角点
-    python developer_tools/evolution_dump.py --group table --table default
-    python developer_tools/evolution_dump.py --only corner_all_pos,温柔
+    python developer_tools/evolution_dump.py --only 温柔,沉溺      # 只跑指定性格
     python developer_tools/evolution_dump.py --steps 2000 --seed 42
+    python developer_tools/evolution_dump.py --trajectory 60       # 短步数逐事件轨迹
     python developer_tools/evolution_dump.py --pack my_pack        # 带静态行为包模拟
-    python developer_tools/evolution_dump.py --world my_world      # 带世界包行为包模拟
     python developer_tools/evolution_dump.py --list-packs          # 看有哪些包 / 表
     python developer_tools/evolution_dump.py --list-hooks          # 看行为包能接管哪些 key
 
 输出：坐标跟踪图（PNG）+ 退化检测报告（report.md），写入 ``--out`` 目录
-（默认 ``developer_tools/_out/evolution/``；带 ``--pack`` / ``--world`` 时再嵌一层
-``pack_<名>/``，便于与基线目录并排对比）。该目录不入库。
+（默认 ``developer_tools/_out/evolution/``；axes 模式嵌一层 ``axes/``，带
+``--pack`` / ``--world`` 时再嵌一层 ``pack_<名>/``）。该目录不入库。
 
 依赖：matplotlib（本工具私有，故意不在 requirements.txt）——缺了会提示安装命令。
 """
@@ -79,6 +79,7 @@ except ImportError as exc:  # pragma: no cover - 环境缺失路径
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "sans-serif"]
 plt.rcParams["axes.unicode_minus"] = False
 
+from core import axis_model                                    # noqa: E402
 from core.models import CharacterSnapshot, Personality       # noqa: E402
 # _load_module / _python_files 是行为运行时的私有加载原语：借它们把「静态包 / 世界包」
 # 之外的任意目录也接进来，行为（含 [BehaviorPack] 诊断）与游戏完全一致，不另写一套。
@@ -93,6 +94,53 @@ from persistence.world_pack import (                          # noqa: E402
 from services.state_service import StateService               # noqa: E402
 from dungeon.models import DungeonState, DungeonTextType      # noqa: E402
 from dungeon.rules import EvolutionRules                      # noqa: E402
+from developer_tools import axis_personalities as axis_table  # noqa: E402
+
+MODEL_AXES = "axes"
+MODEL_OLD = "old"
+
+# 三轴影子模拟使用的事件效果池：**占位向量，不是真实语料标注**（设计稿 §5）。
+# 每条为 (效果向量, 标签)；效果向量逐轴 ±1、L1≤1，与 core.axis_model 约定一致。
+# 正负成对、期望为零：长时模拟要验证模型本身，输入池若带均值偏置会被
+# 贴边余量稳态放大成全体顶格，测到的是占位池而不是模型。
+AXIS_EFFECTS = (
+    ((1.0, 0.0, 0.0), "接触+"),
+    ((-1.0, 0.0, 0.0), "接触-"),
+    ((0.0, 1.0, 0.0), "示人+"),
+    ((0.0, -1.0, 0.0), "示人-"),
+    ((0.0, 0.0, 1.0), "俯视+"),
+    ((0.0, 0.0, -1.0), "俯视-"),
+    ((0.5, 0.5, 0.0), "接触+示人"),
+    ((-0.5, -0.5, 0.0), "接触-示人"),
+    ((0.5, 0.0, 0.5), "接触+俯视"),
+    ((-0.5, 0.0, -0.5), "接触-俯视"),
+    ((0.0, 0.5, 0.5), "示人+俯视"),
+    ((0.0, -0.5, -0.5), "示人-俯视"),
+    ((0.0, 0.0, 0.0), "保持"),
+)
+
+
+def axis_effect_pool_bias(pool=None) -> tuple:
+    """占位效果池的期望向量（逐轴均值），供零均值门禁校验。"""
+    items = AXIS_EFFECTS if pool is None else pool
+    if not items:
+        raise ValueError("三轴效果池为空")
+    return tuple(
+        sum(float(vector[i]) for vector, _ in items) / len(items)
+        for i in range(axis_model.AXIS_COUNT))
+
+
+def check_axis_effect_pool(pool=None, tol: float = 1e-12) -> tuple:
+    """断言效果池期望向量为零；非零均值会让长时模拟整体漂向边界。"""
+    bias = axis_effect_pool_bias(pool)
+    if max(abs(value) for value in bias) > tol:
+        raise ValueError(f"三轴效果池非零均值 {bias}，拒绝长时模拟")
+    return bias
+
+
+AXIS_STEP_SIZES = (0.15, 0.35, 0.55, 0.85, 1.05)
+AXIS_EXCLUSIVE_RATIO = 0.25
+AXIS_AP_NEUTRAL = axis_model.NEUTRAL_ACTION_POINTS
 
 # ==================== 性格预设 ====================
 # ``Personality`` 的参数列（预设 dict 里除 key/name/source/... 之外，正好是这 7 个）。
@@ -257,6 +305,84 @@ def select_presets(group: str, table: str, only: str) -> list:
     return presets
 
 
+# ==================== 三轴预设（影子表 + 参数校验） ====================
+
+def select_axis_presets(group: str, only: str) -> list:
+    """从 developer_tools/axis_personalities.py 的影子表挑三轴预设。
+
+    preset 形状与旧路径一致（key/name/source/note），额外带 ``axis_row`` 存
+    三轴参数行；``--table`` 在三轴模式无意义（影子表只有一份）。
+    """
+    presets = []
+    if group in ("corners", "all"):
+        for key in axis_table.corner_keys():
+            row = axis_table.AXIS_PRESETS[key]
+            presets.append(dict(key=key, name=key, source=SOURCE_CORNER,
+                                note=row.get("note", ""), axis_row=row))
+    if group in ("table", "all"):
+        for name in axis_table.table_names():
+            row = axis_table.AXIS_PRESETS[name]
+            presets.append(dict(key=name, name=name, source=SOURCE_TABLE,
+                                note=row.get("note", ""), axis_row=row))
+    presets = _dedupe_keys(presets)
+
+    if only:
+        wanted = [k.strip() for k in only.split(",") if k.strip()]
+        by_id = {}
+        for preset in presets:
+            by_id[preset["key"]] = preset
+            by_id.setdefault(preset["name"], preset)
+        missing = [k for k in wanted if k not in by_id]
+        if missing:
+            raise SystemExit(
+                f"--only 无法匹配：{', '.join(missing)}\n"
+                f"    可选：{', '.join(p['key'] for p in presets)}")
+        picked, seen = [], set()
+        for key in wanted:
+            preset = by_id[key]
+            if preset["key"] not in seen:
+                seen.add(preset["key"])
+                picked.append(preset)
+        presets = picked
+
+    if not presets:
+        raise SystemExit("没有可模拟的三轴预设（--group / --only 组合过窄）")
+    return presets
+
+
+def axis_params_for(preset: dict) -> tuple:
+    """把影子表的一行转成 (AxisParams, 警告列表)。
+
+    表是手改的影子数据，可能越界（例如 p0<0）。这里**夹取到合法域**并把
+    每个越界项写进警告，既不让非法值悄悄进模型，也不让它把模拟带崩。
+    """
+    row = preset["axis_row"]
+    warnings = []
+
+    def clamp(name, value, lo, hi):
+        if value is None:
+            return None
+        number = float(value)
+        if not (lo <= number <= hi):
+            warnings.append(f"{name}={number:g} 超出 [{lo:g},{hi:g}]，已夹取")
+            return min(hi, max(lo, number))
+        return number
+
+    baseline = tuple(
+        clamp(f"基线[{axis_model.AXIS_NAMES[i]}]", value,
+              axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE)
+        for i, value in enumerate(row["baseline"]))
+    params = axis_model.AxisParams(
+        baseline=baseline,
+        inbound_feedback_gain=clamp("r_in", row["r_in"], -3.0, 3.0),
+        outbound_feedback_gain=clamp("r_out", row["r_out"], -3.0, 3.0),
+        personality_strength=clamp("sigma", row["sigma"], 0.0, 5.0),
+        resting_rate=clamp("p0", row["p0"], 0.0, axis_model.MAX_PROGRESS_RATE),
+        action_point_strength=clamp("gamma", row["gamma"], 0.0, 1.0),
+    )
+    return params, warnings
+
+
 # ==================== 行为包（把覆盖实现加载进进程内运行时） ====================
 
 # 本模拟**实际调用**的可覆盖目标：只有这些被覆盖才会体现在结果里。
@@ -266,7 +392,7 @@ SIMULATED_HOOKS = (
     ("StateService.decay_depths", "不适应性衰减（也注入副本 EvolutionRules）"),
     ("StateService.apply_landmark_switch", "地标切换"),
     ("StateService.decayed_coordinates", "闲置 / 离线衰减"),
-    ("StateService.apply_depth_decay", "面板逗留衰减"),
+    ("StateService.apply_step_decay", "面板逗留衰减"),
     ("StateService.apply_negative_evolution", "负向演化"),
     ("StateService.clamp_coordinates", "坐标夹取"),
     ("StateService.shift_coordinates", "坐标平移"),
@@ -288,6 +414,25 @@ EVOLUTION_UNCALLABLE = (
     "副本路径只通过注入的 StateService.decay_depths 受行为包影响"
 )
 
+# 三轴模式（--model axes）实际调用的钩子：五个新门面 + AP 三件套。
+# axis_params_from_personality 不经此路径（性格来自影子表），列入未调用说明。
+AXIS_SIMULATED_HOOKS = (
+    ("StateService.axis_initial_state", "三轴：出生坐标/推进率"),
+    ("StateService.axis_event_step", "三轴：报告/地标/副本事件步进"),
+    ("StateService.axis_settle_idle", "三轴：闲置/离线回落（含低行动点额外拍）"),
+    ("StateService.axis_derived_destruction", "三轴：派生破坏复算"),
+    ("StateService.consume_action_points", "行动点消耗"),
+    ("StateService.receive_action_points", "行动点回复"),
+    ("StateService.recover_action_points", "面板行动点回复"),
+)
+AXIS_NOT_SIMULATED_HOOKS = NOT_SIMULATED_HOOKS + (
+    "StateService.axis_params_from_personality（三轴性格直接读影子表，不经旧性格迁移）",
+)
+AXIS_EVOLUTION_UNCALLABLE = (
+    "三轴模式的副本段用代表性效果向量直接调用 axis_event_step；"
+    "尚无三轴版的副本段落 effect/mode 语料（设计稿 §5 / §9.2 待迁移）"
+)
+
 
 @dataclass
 class BehaviorPackInfo:
@@ -296,14 +441,17 @@ class BehaviorPackInfo:
     label: str
     tag: str                     # 输出子目录名（pack_<名>）
     coverage: dict = field(default_factory=dict)
+    hooks: tuple = SIMULATED_HOOKS      # 当前模式实际调用的钩子清单
+    not_simulated: tuple = NOT_SIMULATED_HOOKS
+    uncallable: str = EVOLUTION_UNCALLABLE
 
     @property
     def affected(self) -> list:
-        return [key for key, _ in SIMULATED_HOOKS if self.coverage.get(key)]
+        return [key for key, _ in self.hooks if self.coverage.get(key)]
 
     @property
     def untouched(self) -> list:
-        return [key for key, _ in SIMULATED_HOOKS if not self.coverage.get(key)]
+        return [key for key, _ in self.hooks if not self.coverage.get(key)]
 
 
 def _pack_tag(name: str) -> str:
@@ -347,7 +495,8 @@ def _load_pack_source(source: str, runtime) -> None:
             print(f"[BehaviorPack] 行为模块 '{path}' 注册失败: {e}")
 
 
-def activate_behavior_pack(pack_name: str, world_id: str) -> BehaviorPackInfo:
+def activate_behavior_pack(pack_name: str, world_id: str,
+                           model: str = MODEL_OLD) -> BehaviorPackInfo:
     """把行为包加载进进程内行为运行时，返回覆盖情况。
 
     - ``pack_name``：开发副本 ``data/packs/behaviors/<名>``，或任意存在的
@@ -397,8 +546,16 @@ def activate_behavior_pack(pack_name: str, world_id: str) -> BehaviorPackInfo:
                 f"未找到行为包 '{pack_name}'：既不是 {root} 下的包名，也不是存在的目录 / 文件\n"
                 f"    可用静态包：{list_static_packs() or '（无）'}")
 
-    coverage = {key: runtime.resolve(key) is not None for key, _ in SIMULATED_HOOKS}
-    return BehaviorPackInfo(label=label, tag=tag, coverage=coverage)
+    if model == MODEL_AXES:
+        hooks, not_simulated, uncallable = (
+            AXIS_SIMULATED_HOOKS, AXIS_NOT_SIMULATED_HOOKS, AXIS_EVOLUTION_UNCALLABLE)
+    else:
+        hooks, not_simulated, uncallable = (
+            SIMULATED_HOOKS, NOT_SIMULATED_HOOKS, EVOLUTION_UNCALLABLE)
+    coverage = {key: runtime.resolve(key) is not None for key, _ in hooks}
+    return BehaviorPackInfo(label=label, tag=tag, coverage=coverage,
+                            hooks=hooks, not_simulated=not_simulated,
+                            uncallable=uncallable)
 
 
 def pack_report_lines(pack: Optional[BehaviorPackInfo]) -> list:
@@ -415,17 +572,17 @@ def pack_report_lines(pack: Optional[BehaviorPackInfo]) -> list:
     lines = ["## 行为包", "", f"- 已加载：{pack.label}"]
     affected = pack.affected
     if affected:
-        lines.append(f"- 覆盖了 {len(affected)}/{len(SIMULATED_HOOKS)} 个本模拟调用的演化钩子：")
+        lines.append(f"- 覆盖了 {len(affected)}/{len(pack.hooks)} 个本模拟调用的演化钩子：")
         for key in affected:
             lines.append(f"  - `{key}`")
     else:
-        lines.append(f"- ⚠️ **未覆盖**本模拟调用的 {len(SIMULATED_HOOKS)} 个演化钩子中的任何一个，"
+        lines.append(f"- ⚠️ **未覆盖**本模拟调用的 {len(pack.hooks)} 个演化钩子中的任何一个，"
                      "结果应与基线一致（该包大概只改了显示层 / 身高）。")
     if pack.untouched:
         lines.append(f"- 仍走默认实现（{len(pack.untouched)} 个）："
                      + "、".join(f"`{k}`" for k in pack.untouched))
-    lines.append(f"- 本模拟不调用、覆盖后不体现在结果里的目标：{('；'.join(NOT_SIMULATED_HOOKS))}")
-    lines.append(f"- 不可覆盖：{EVOLUTION_UNCALLABLE}")
+    lines.append(f"- 本模拟不调用、覆盖后不体现在结果里的目标：{('；'.join(pack.not_simulated))}")
+    lines.append(f"- 不可覆盖：{pack.uncallable}")
     lines.append("")
     return lines
 
@@ -434,10 +591,10 @@ def print_pack_summary(pack: BehaviorPackInfo) -> None:
     print(f"\n[行为包] {pack.label}")
     covered = pack.affected
     if covered:
-        print(f"    覆盖了 {len(covered)}/{len(SIMULATED_HOOKS)} 个本模拟调用的演化钩子："
+        print(f"    覆盖了 {len(covered)}/{len(pack.hooks)} 个本模拟调用的演化钩子："
               + "、".join(covered))
     else:
-        print(f"    ⚠️ 未覆盖任何本模拟调用的演化钩子（{len(SIMULATED_HOOKS)} 个），"
+        print(f"    ⚠️ 未覆盖任何本模拟调用的演化钩子（{len(pack.hooks)} 个），"
               f"结果应与基线一致")
 
 
@@ -556,7 +713,7 @@ def simulate(preset: dict, steps: int, seed: int, profile: dict,
                 do_dungeon_delve(state, rules, rng, profile)
             else:
                 StateService.recover_action_points(state)
-                StateService.apply_depth_decay(state, 0.1)
+                StateService.apply_step_decay(state, 0.1)
             # 点数适中习惯：每步固定回复（ap_short 无此项）
             if profile["per_step_recovery"]:
                 StateService.receive_action_points(state, profile["per_step_recovery"])
@@ -591,6 +748,211 @@ def simulate(preset: dict, steps: int, seed: int, profile: dict,
             "strategy": state.personality.strategy_value(state.action_points),
             "neg_evolved": neg_evolved,
         })
+    return history
+
+
+# ==================== 三轴行为模拟（--model axes） ====================
+
+@dataclass
+class AxisSimState:
+    """三轴模拟的可变状态：核心 AxisState + 行动点。
+
+    ``action_points`` 让 StateService 的 AP 方法（duck typing）原样复用；
+    ``params`` 走影子表校验后的 AxisParams。
+    """
+
+    key: str
+    params: axis_model.AxisParams
+    axis_state: axis_model.AxisState
+    action_points: int = 100
+
+
+AXIS_KEYS = axis_model.AXIS_NAMES
+AXIS_LABELS = ("接触", "示人", "俯视")
+
+
+def destruction_parts(coords, params) -> dict:
+    """把派生破坏拆成可解释的量：既有绝对值，也有接触/俯视两条来源贡献。
+
+    d = f(接触, 俯视, 出射增益)；示人不参与。这里用固定的出射增益把
+    ``f(c1,r1) - f(c0,r0)`` 按「先动接触、再动俯视」的顺序精确分解：
+    ``Δd_contact = f(c1,r0) - f(c0,r0)``、``Δd_regard = f(c1,r1) - f(c1,r0)``，
+    两者之和严格等于净 Δd。出射增益是性格参数、模拟中不随时间变化，
+    因此对 Δd 没有时变贡献（但会放大整条 d 的水平）。
+    """
+    c0, _, r0 = coords[0]
+    c1, _, r1 = coords[1]
+    gain = params.outbound_feedback_gain
+    d0 = axis_model.derived_destruction(c0, 0.0, r0, gain)
+    d_c = axis_model.derived_destruction(c1, 0.0, r0, gain)
+    d1 = axis_model.derived_destruction(c1, 0.0, r1, gain)
+    # 事件日志里的门控权重取自事件前的 destruction_before
+    gate_in, gate_out = axis_model.gate_weights(d0)
+    return {
+        "d_before": d0, "d_after": d1,
+        "dd": d1 - d0,
+        "dd_contact": d_c - d0, "dd_regard": d1 - d_c,
+        "gate_in": gate_in, "gate_out": gate_out,
+    }
+
+
+def make_axis_sim(preset: dict) -> tuple:
+    """由三轴预设构造 (AxisSimState, 参数警告列表)。"""
+    params, warnings = axis_params_for(preset)
+    axis_state = StateService.axis_initial_state(params)
+    return AxisSimState(key=preset["key"], params=params,
+                        axis_state=axis_state), warnings
+
+
+def _axis_event(sim, rng, rule, events, step_index, phase,
+                effect=None, step_size=None, mode=None, force_exclusive=False):
+    """执行一次三轴事件步进，可选记录事件行。返回 EventLog。"""
+    if effect is None:
+        effect, _ = rng.choice(AXIS_EFFECTS)
+    if step_size is None:
+        step_size = rng.choice(AXIS_STEP_SIZES)
+    if mode is None:
+        mode = (axis_model.MODE_EXCLUSIVE
+                if rng.random() < AXIS_EXCLUSIVE_RATIO
+                else axis_model.MODE_NATURAL)
+    if force_exclusive:
+        mode = axis_model.MODE_EXCLUSIVE
+    allowed = (tuple(abs(a) > 1e-12 for a in effect)
+               if mode == axis_model.MODE_EXCLUSIVE else None)
+    before = sim.axis_state
+    result = StateService.axis_event_step(
+        before, sim.params, effect, step_size, sim.action_points, mode, allowed)
+    sim.axis_state = result.state
+    if events is not None:
+        log = result.log
+        parts = destruction_parts((before.coordinates, result.state.coordinates),
+                                  sim.params)
+        events.append({
+            "step_index": step_index, "phase": phase, "source": rule,
+            "mode": log.mode, "effect": tuple(log.normalized_effect),
+            "applied_effect": tuple(log.applied_effect),
+            "effect_label": dict(AXIS_EFFECTS).get(effect, ""),
+            "step_size": step_size, "rotation_angle": log.rotation_angle,
+            "c": before.coordinates[0], "e": before.coordinates[1],
+            "r": before.coordinates[2],
+            "dc": result.state.coordinates[0] - before.coordinates[0],
+            "de": result.state.coordinates[1] - before.coordinates[1],
+            "dr": result.state.coordinates[2] - before.coordinates[2],
+            "p": before.progress_rate, "dp": result.state.progress_rate - before.progress_rate,
+            "d": parts["d_before"], "dd": parts["dd"],
+            "dd_contact": parts["dd_contact"], "dd_regard": parts["dd_regard"],
+            "gate_out": parts["gate_out"],
+            "action_points": sim.action_points,
+        })
+    return result.log
+
+
+def _axis_settle(sim, minutes, ap=None):
+    """闲置/离线结算：委托门面，返回本次是否有 AP<50 的额外回落拍。"""
+    current_ap = sim.action_points if ap is None else ap
+    result = StateService.axis_settle_idle(
+        sim.axis_state, sim.params, minutes, current_ap)
+    sim.axis_state = result.state
+    return any(tick.extra for tick in result.ticks)
+
+
+def do_axis_report_step(sim, rng, profile, events, step_index, phase):
+    log = _axis_event(sim, rng, "axis_report", events, step_index, phase)
+    lo, hi = profile["report_cost"]
+    StateService.consume_action_points(sim, rng.randint(lo, hi))
+    return log
+
+
+def do_axis_landmark_switch(sim, rng, events, step_index, phase):
+    """地标切换用单轴小位移，锁定未指定轴（exclusive）。"""
+    single = [item for item in AXIS_EFFECTS if sum(abs(a) > 1e-12 for a in item[0]) == 1]
+    effect, _ = rng.choice(single)
+    return _axis_event(sim, rng, "axis_landmark", events, step_index, phase,
+                       effect=effect, step_size=0.3, force_exclusive=True)
+
+
+def do_axis_dungeon_segment(sim, rng, events, step_index, phase):
+    """副本单段演化（一段占一个模拟步）。"""
+    return _axis_event(sim, rng, "axis_dungeon", events, step_index, phase)
+
+
+def start_axis_dungeon_delve(sim, rng, profile, events, step_index, phase):
+    """开始一次副本深入：扣行动点、抽 5~12 段并执行首段；返回剩余段数。"""
+    if not StateService.consume_action_points(sim, profile["dungeon_cost"]):
+        return 0
+    length = rng.randint(5, 12)
+    do_axis_dungeon_segment(sim, rng, events, step_index, phase)
+    return length - 1
+
+
+def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
+                  events: Optional[list] = None):
+    """三轴模拟：返回 history；每步一条 dict。与旧 simulate 平级，互不调用。
+
+    时间口径：一个模拟步对应一次推进（报告一次、副本一段、闲置一分钟拍）。
+    副本 5~12 段逐段跨步执行；低行动点的额外闲置回落只在动作结算时追加
+    （报告动作结束、整次副本最后一段结束），不按副本分段重复追加。
+    随机种子按 ``seed:key`` 派生，避免同种子下各预设共用同一条事件序列、
+    把一次抽样偏置放大成全体同向漂移。
+    """
+    rng = random.Random(f"{seed}:{preset['key']}")
+    sim, _ = make_axis_sim(preset)
+    history = []
+    prev_coords = sim.axis_state.coordinates
+    dungeon_left = 0
+    for i in range(steps):
+        if i > 0 and i % OFFLINE_INTERVAL < OFFLINE_BLOCK:
+            phase = PHASE_OFFLINE
+            dungeon_left = 0   # 离线块打断进行中的副本
+            StateService.receive_action_points(sim, 100)
+            neg_evolved = _axis_settle(sim, rng.randint(2, 5))
+            action_closed = False
+        else:
+            neg_evolved = False
+            action_closed = False
+            if dungeon_left > 0:
+                phase = PHASE_DUNGEON
+                do_axis_dungeon_segment(sim, rng, events, i, phase)
+                dungeon_left -= 1
+                action_closed = dungeon_left == 0
+            else:
+                phase = rng.choices(list(PHASE_WEIGHTS),
+                                    weights=PHASE_WEIGHTS.values())[0]
+                if phase == PHASE_REPORT:
+                    do_axis_report_step(sim, rng, profile, events, i, phase)
+                    action_closed = True
+                    if rng.random() < 0.15:
+                        do_axis_landmark_switch(sim, rng, events, i, phase)
+                elif phase == PHASE_DUNGEON:
+                    dungeon_left = start_axis_dungeon_delve(
+                        sim, rng, profile, events, i, phase)
+                    action_closed = dungeon_left == 0
+                else:
+                    neg_evolved = _axis_settle(sim, 1)
+            if profile["per_step_recovery"]:
+                StateService.receive_action_points(
+                    sim, profile["per_step_recovery"])
+            # AP<50 的低行动点回落：动作结算时额外一次闲置回落（闲置/离线
+            # 拍已由 settle_idle 自带，不重复追加）
+            if action_closed and sim.action_points < AXIS_AP_NEUTRAL:
+                neg_evolved = _axis_settle(sim, 0) or neg_evolved
+        coords = sim.axis_state.coordinates
+        parts = destruction_parts((prev_coords, coords), sim.params)
+        destruction = parts["d_after"]
+        history.append({
+            "step": i, "phase": phase,
+            "contact": coords[0], "exposure": coords[1], "regard": coords[2],
+            "progress_rate": sim.axis_state.progress_rate,
+            "destruction": destruction,
+            "d_before": parts["d_before"], "dd": parts["dd"],
+            "dd_contact": parts["dd_contact"], "dd_regard": parts["dd_regard"],
+            "gate_out": parts["gate_out"],
+            "action_points": sim.action_points,
+            "p0": sim.params.resting_rate,
+            "outbound": sim.params.outbound_feedback_gain,
+            "neg_evolved": neg_evolved,
+        })
+        prev_coords = coords
     return history
 
 
@@ -672,6 +1034,85 @@ def detect_degeneracy(history) -> list:
         if alive > 1e-6:
             issues.append(f"坐标静止：坐标不变但步长非零（|步长|≈{alive:.1f}），"
                           f"始于 {_describe(history, idx)}")
+    return issues
+
+
+def detect_axis_degeneracy(history) -> list:
+    """三轴退化检测：对应设计稿 §4.5 五条自限 + 数值异常。
+
+    检查：NaN/Inf、坐标/P 越界、推进率冻结（P 贴 floor）、坐标长期贴边、
+    坐标静止、派生破坏可复算。静态角色（p0=0）的 P=0 与坐标静止不算退化。
+    """
+    issues = []
+    tail_len = min(200, len(history))
+    if not history:
+        return issues
+
+    def bad(v):
+        return v != v or abs(v) == float("inf")
+
+    bads = [h["step"] for h in history
+            if any(bad(h[k]) for k in ("contact", "exposure", "regard",
+                                       "progress_rate", "destruction"))]
+    if bads:
+        issues.append(f"出现 NaN/Inf（首次 step {bads[0]}）")
+
+    # 有界：坐标与推进率（门面已夹取，这里反查是否有漏网）
+    out = [h["step"] for h in history
+           if any(h[k] < axis_model.MIN_COORDINATE - 1e-9
+                  or h[k] > axis_model.MAX_COORDINATE + 1e-9
+                  for k in ("contact", "exposure", "regard"))
+           or h["progress_rate"] < -1e-9
+           or h["progress_rate"] > axis_model.MAX_PROGRESS_RATE + 1e-9]
+    if out:
+        issues.append(f"坐标/推进率越界（首次 step {out[0]}）")
+
+    # 推进率冻结：非静态角色 P 长期贴 floor（<=1.05×floor）视为异常；
+    # 静态角色（p0=0）的 P 本来就该是 0，跳过
+    if history[0].get("p0", 1.0) > 0:
+        rate = [h["progress_rate"] for h in history]
+        floors = [h["p0"] * axis_model.MIN_PROGRESS_RATE_RATIO for h in history]
+        freeze = [r <= floor * 1.05 + 1e-9 for r, floor in zip(rate, floors)]
+        idx = _onset(freeze)
+        if idx is not None:
+            issues.append(f"推进率冻结：P 长期贴下限，始于 {_describe(history, idx)}")
+
+    # 坐标长期贴边（三轴分别查）
+    for i, label in enumerate(AXIS_LABELS):
+        series = [h[AXIS_KEYS[i]] for h in history]
+        for edge in (axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE):
+            onset = _onset([abs(v - edge) < 1e-6 for v in series])
+            if onset is not None:
+                # 静态角色（p0=0）不参与回落，贴边由基线设定，不算退化
+                if history[-1].get("p0", 1.0) == 0.0:
+                    continue
+                ratio = sum(1 for v in series[-tail_len:]
+                            if abs(v - edge) < 1e-6) / tail_len
+                issues.append(f"{label}长期贴边 {edge}（末段占比 {ratio:.0%}，"
+                              f"始于 {_describe(history, onset)}）")
+                break
+
+    # 坐标静止：连续 50 步三轴完全不动（静态角色跳过）
+    static = []
+    for i in range(len(history)):
+        if i == 0:
+            static.append(False)
+            continue
+        cur, prev = history[i], history[i - 1]
+        static.append(all(abs(cur[k] - prev[k]) < 1e-12 for k in AXIS_KEYS))
+    onset = _onset(static)
+    if onset is not None and history[onset].get("p0", 1.0) > 0:
+        issues.append(f"坐标静止：连续 50 步三轴不变且静息推进率非零，"
+                      f"始于 {_describe(history, onset)}")
+
+    # 派生破坏可复算：每步从坐标与出射增益重算，和历史行对比
+    mismatch = [h["step"] for h in history
+                if not bad(h["destruction"])
+                and abs(h["destruction"] - axis_model.derived_destruction(
+                    h["contact"], h["exposure"], h["regard"],
+                    h["outbound"])) > 1e-9]
+    if mismatch:
+        issues.append(f"派生破坏不可复算（首次 step {mismatch[0]}）")
     return issues
 
 
@@ -812,6 +1253,163 @@ def plot_overview(results, out_dir: Path, profile: dict,
     return out
 
 
+def _axis_params_title(preset: dict) -> str:
+    row = preset["axis_row"]
+    base = tuple("未定" if v is None else f"{v:g}" for v in row["baseline"])
+    return (f"基线=({base[0]},{base[1]},{base[2]}) r_in={row['r_in']:g} "
+            f"r_out={row['r_out']:g} sigma={row['sigma']:g} p0={row['p0']:g} "
+            f"gamma={row['gamma']:g}")
+
+
+def plot_character_axes(preset, history, out_dir: Path, profile: dict,
+                        pack: Optional[BehaviorPackInfo] = None) -> Path:
+    """三轴角色图：三轴坐标 / 推进率 P / 派生破坏 d / Δd 双轴分解 / 行动点。"""
+    steps = [h["step"] for h in history]
+    fig, axes = plt.subplots(5, 1, figsize=(12, 13), sharex=True,
+                             gridspec_kw={"height_ratios": [3, 1.4, 1.4, 2.0, 1.2]})
+    a1, a2, a3, a4, a5 = axes
+    colors = ("#c0392b", "#2471a3", "#8e44ad")
+
+    _shade_phases(a1, history)
+    for i, label in enumerate(AXIS_LABELS):
+        a1.plot(steps, [h[AXIS_KEYS[i]] for h in history],
+                color=colors[i], lw=1.2, label=label)
+    for bound in (axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE):
+        a1.axhline(bound, color="gray", ls="--", lw=0.8)
+    a1.set_ylim(0, 5)
+    a1.set_ylabel("三轴坐标")
+    pack_note = f"｜行为包 {pack.tag}" if pack else ""
+    a1.set_title(f"{_preset_ident(preset)}（{_source_tag(preset)}｜{profile['label']}"
+                 f"{pack_note}）三轴演化轨迹  {_axis_params_title(preset)}", fontsize=10)
+    a1.legend(loc="upper right", fontsize=9, ncols=3)
+
+    _shade_phases(a2, history)
+    a2.plot(steps, [h["progress_rate"] for h in history], color="#e67e22", lw=1.1,
+            label="推进率 P")
+    a2.axhline([h["p0"] for h in history][0], color="#c0392b", ls=":", lw=0.9,
+               label="静息 P0")
+    a2.axhline(axis_model.MAX_PROGRESS_RATE, color="gray", ls="--", lw=0.8)
+    a2.set_ylabel("推进率")
+    a2.legend(loc="upper right", fontsize=9, ncols=2)
+
+    _shade_phases(a3, history)
+    a3.plot(steps, [h["destruction"] for h in history], color="#16a085", lw=1.1,
+            label="派生破坏 d")
+    a3.set_ylim(0, 5)
+    a3.set_ylabel("派生破坏 d")
+    a3.legend(loc="upper right", fontsize=9)
+
+    # Δd 分解：接触贡献 + 俯视贡献两段堆叠，净 Δd 单独折线（应避免看不清，画在另一 y 轴）
+    _shade_phases(a4, history)
+    dc = [h["dd_contact"] for h in history]
+    dr = [h["dd_regard"] for h in history]
+    a4.bar(steps, dc, width=1.0, color="#c0392b", alpha=0.65, label="接触贡献 Δd_c")
+    a4.bar(steps, dr, width=1.0, bottom=dc, color="#8e44ad", alpha=0.65,
+           label="俯视贡献 Δd_r")
+    a4.axhline(0, color="gray", lw=0.8)
+    a4.set_ylabel("Δd 分解")
+    a4_twin = a4.twinx()
+    a4_twin.plot(steps, [h["dd"] for h in history], color="#16a085", lw=1.0,
+                 label="净 Δd")
+    a4_twin.set_ylabel("净 Δd", color="#16a085")
+    a4_twin.tick_params(axis="y", labelcolor="#16a085")
+    h1, l1 = a4.get_legend_handles_labels()
+    h2, l2 = a4_twin.get_legend_handles_labels()
+    a4.legend(h1 + h2, l1 + l2, loc="upper right", fontsize=8, ncols=3)
+
+    _shade_phases(a5, history)
+    a5.plot(steps, [h["action_points"] for h in history], color="#2c3e50", lw=1.1)
+    a5.axhline(AXIS_AP_NEUTRAL, color="#c0392b", ls="--", lw=0.8)
+    a5.text(steps[-1], AXIS_AP_NEUTRAL + 2, "低行动点阈值 50", ha="right",
+            fontsize=8, color="#c0392b")
+    a5.set_ylabel("行动点")
+    a5.set_xlabel("模拟步")
+    a5.set_ylim(0, max(105, max(h["action_points"] for h in history) + 5))
+
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in PHASE_COLORS.values()]
+    a5.legend(handles, list(PHASE_COLORS), loc="upper left", fontsize=8, ncols=4)
+    fig.tight_layout()
+    out = _savefig(fig, out_dir / f"track_{preset['key']}.png")
+    plt.close(fig)
+    return out
+
+
+def plot_overview_axes(results, out_dir: Path, profile: dict,
+                       pack: Optional[BehaviorPackInfo] = None, ncols: int = 3) -> Path:
+    """三轴总览：每条性格一张小图，画三轴坐标。"""
+    n = len(results)
+    ncols = max(1, min(ncols, n))
+    nrows = (n + ncols - 1) // ncols
+    fig, _ = plt.subplots(nrows, ncols, figsize=(5.0 * ncols, 2.3 * nrows),
+                          sharex=True, squeeze=False)
+    axes = fig.axes
+    colors = ("#c0392b", "#2471a3", "#8e44ad")
+    for ax, (preset, history, _) in zip(axes, results):
+        steps = [h["step"] for h in history]
+        for i, label in enumerate(AXIS_LABELS):
+            ax.plot(steps, [h[AXIS_KEYS[i]] for h in history],
+                    color=colors[i], lw=1.0, label=label)
+        ax.set_ylim(0, 5)
+        ax.set_title(f"{_preset_ident(preset)}（{_source_tag(preset)}）", fontsize=9)
+        for bound in (axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE):
+            ax.axhline(bound, color="gray", ls="--", lw=0.6)
+    for ax in axes[n:]:
+        ax.axis("off")
+    axes[0].legend(loc="upper right", fontsize=8, ncols=3)
+    for ax in axes[n - ncols:n]:
+        ax.set_xlabel("模拟步")
+    pack_note = f"｜行为包 {pack.tag}" if pack else ""
+    fig.suptitle(f"各性格三轴坐标总览（{profile['label']}{pack_note}，共 {n} 条）")
+    fig.tight_layout()
+    out = _savefig(fig, out_dir / "track_overview.png")
+    plt.close(fig)
+    return out
+
+
+def plot_destruction_delta_overview(results, out_dir: Path, profile: dict,
+                                    pack: Optional[BehaviorPackInfo] = None,
+                                    ncols: int = 3) -> Path:
+    """破坏性变化总览：每个性格两条曲线——派生破坏 d（上）与 Δd 双轴贡献（下）。"""
+    n = len(results)
+    ncols = max(1, min(ncols, n))
+    nrows = (n + ncols - 1) // ncols
+    fig, axes = plt.subplots(2 * nrows, ncols, figsize=(5.0 * ncols, 3.4 * nrows),
+                             sharex=True, squeeze=False)
+    for col, (preset, history, _) in enumerate(results):
+        row = col // ncols
+        a_top, a_bot = axes[2 * row][col % ncols], axes[2 * row + 1][col % ncols]
+        steps = [h["step"] for h in history]
+        a_top.plot(steps, [h["destruction"] for h in history], color="#16a085", lw=1.0)
+        a_top.set_ylabel("d")
+        a_top.set_ylim(0, 5)
+        for bound in (axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE):
+            a_top.axhline(bound, color="gray", ls="--", lw=0.6)
+        a_top.set_title(f"{_preset_ident(preset)}（{_source_tag(preset)}）", fontsize=9)
+
+        dc = [h["dd_contact"] for h in history]
+        dr = [h["dd_regard"] for h in history]
+        a_bot.bar(steps, dc, width=1.0, color="#c0392b", alpha=0.6, label="接触")
+        a_bot.bar(steps, dr, width=1.0, bottom=dc, color="#8e44ad", alpha=0.6,
+                  label="俯视")
+        a_bot.plot(steps, [h["dd"] for h in history], color="#16a085", lw=0.9,
+                   label="净 Δd")
+        a_bot.axhline(0, color="gray", lw=0.7)
+        a_bot.set_ylabel("Δd")
+        if col % ncols == 0:
+            a_bot.legend(fontsize=7, loc="upper right", ncols=3)
+    for ax in axes.ravel():
+        if not ax.has_data():
+            ax.axis("off")
+    for ax in axes[2 * nrows - 1]:
+        ax.set_xlabel("模拟步")
+    pack_note = f"｜行为包 {pack.tag}" if pack else ""
+    fig.suptitle(f"派生破坏及其双轴变化总览（{profile['label']}{pack_note}，共 {n} 条）")
+    fig.tight_layout()
+    out = _savefig(fig, out_dir / "destruction_delta_overview.png")
+    plt.close(fig)
+    return out
+
+
 # ==================== 报告 ====================
 
 def write_report(results, out_dir: Path, args, profile_key: str,
@@ -853,6 +1451,106 @@ def write_report(results, out_dir: Path, args, profile_key: str,
               "> 注意：某一路径的步长与对应性格值同时为 0 的性格（`疏离` 两步长全 0、",
               "> `适应` 破坏性步长 0、`游戏` 介入度步长 0）会命中「步长坍缩」/「长期贴边」——",
               "> 那是**性格数据本身**决定的静止，不是模型退化。"]
+    out = out_dir / "report.md"
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out
+
+
+def write_report_axes(results, out_dir: Path, args, profile_key: str,
+                      pack: Optional[BehaviorPackInfo] = None) -> Path:
+    profile = AP_PROFILES[profile_key]
+    by_source = {}
+    for preset, _, _ in results:
+        by_source[_source_tag(preset)] = by_source.get(_source_tag(preset), 0) + 1
+    source_summary = "、".join(f"{k} {v} 条" for k, v in by_source.items())
+
+    # 参数越界提示：汇总各预设的手改参数警告（含夹取口径）
+    warned = []
+    for preset, _, _ in results:
+        _, warnings = axis_params_for(preset)
+        if warnings:
+            warned.append(f"- {preset['name']}：" + "；".join(warnings))
+    warn_block = (["## 参数校验提示", ""] + warned + [""] ) if warned else []
+
+    lines = ["# 三轴状态模型影子模拟报告", "",
+             "- 性格数据来源：`developer_tools/axis_personalities.py`（影子表，非游戏 CSV），"
+             "参数经 `StateService.axis_params_from_personality` 机械迁移后人工微调",
+             "- 事件效果：**正负成对占位向量**（零均值；单轴/双轴推拉，非真实语料标注），"
+             "`natural`/`exclusive` 按 25% 抽样；不代表真实手感",
+             f"- 消耗习惯：{profile['label']}（报告 {profile['report_cost']} 点/次，"
+             f"副本 {profile['dungeon_cost']} 点/次，"
+             f"每步回复 {profile['per_step_recovery']} 点）",
+             f"- 预设构成：{source_summary}，共 {len(results)} 条",
+             f"- 模拟步数：{args.steps}，随机种子：{args.seed}",
+             f"- 离线块：每 {OFFLINE_INTERVAL} 步插入 {OFFLINE_BLOCK} 步",
+             "- 时间口径：一个模拟步 = 一次推进（报告一次 / 副本一段 / 闲置一分钟拍），"
+             "副本 5~12 段逐段跨步执行",
+             "- 行为构成（空闲步抽新动作）：报告步进 45%（含 15% 地标切换）、"
+             "副本演化 30%、闲置衰减 25%；AP<50 在动作结算时额外一次闲置回落",
+             ""]
+    lines += pack_report_lines(pack)
+    lines += warn_block
+    lines += [
+        "| 角色 | 来源 | 末段接触 | 末段示人 | 末段俯视 | 末段P | 末段破坏d | "
+        "Δd净 | 接触贡献 | 俯视贡献 | 出射门控 | 参数 | 结论 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for preset, history, issues in results:
+        last = history[-1]
+        verdict = "✅ 未检出退化" if not issues else "⚠️ " + "；".join(issues)
+        net = sum(h["dd"] for h in history)
+        dc = sum(h["dd_contact"] for h in history)
+        dr = sum(h["dd_regard"] for h in history)
+        gate = last["gate_out"]
+        lines.append(
+            f"| {_preset_ident(preset)} | {_source_tag(preset)} "
+            f"| {last['contact']:.2f} | {last['exposure']:.2f} | {last['regard']:.2f} "
+            f"| {last['progress_rate']:.2f} | {last['destruction']:.2f} "
+            f"| {net:+.2f} | {dc:+.2f} | {dr:+.2f} | {gate:.2f} "
+            f"| {_axis_params_title(preset)} | {verdict} |")
+
+    # 破坏性变化分解：按阶段归因，看 d 的变化究竟由谁带来、往哪个方向走
+    lines += ["", "## 破坏性变化分解（Δd）", "",
+              "> d 只由接触、俯视与固定出射增益派生（示人不参与）。"
+              "Δd 按「先动接触、再动俯视」精确拆分，两段之和严格等于净 Δd。",
+              "> 出射门控 = 破坏门控的 out 权重（d 越高越大），末值列于上表。",
+              "",
+              "| 角色 | 起始d | 末d | 区间 | 总步数 | 变化步占比 | "
+              "正向Δd | 负向Δd | 接触贡献合计 | 俯视贡献合计 |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+    for preset, history, _ in results:
+        first = history[0]
+        last = history[-1]
+        ds = [h["destruction"] for h in history]
+        pos = sum(h["dd"] for h in history if h["dd"] > 1e-9)
+        neg = sum(h["dd"] for h in history if h["dd"] < -1e-9)
+        changed = sum(1 for h in history if abs(h["dd"]) > 1e-9)
+        lines.append(
+            f"| {_preset_ident(preset)} | {first['d_before']:.2f} "
+            f"| {last['destruction']:.2f} | [{min(ds):.2f}, {max(ds):.2f}] "
+            f"| {len(history)} | {changed / len(history):.0%} "
+            f"| {pos:+.2f} | {neg:+.2f} "
+            f"| {sum(h['dd_contact'] for h in history):+.2f} "
+            f"| {sum(h['dd_regard'] for h in history):+.2f} |")
+
+    phases = list(PHASE_COLORS)  # 含 PHASE_WEIGHTS 之外的恢复结算块
+    lines += ["", "### 按阶段归因（Δd 合计 / 步数）", "",
+              "| 角色 | " + " | ".join(phases) + " |",
+              "|---|" + "---|" * len(phases)]
+    for preset, history, _ in results:
+        cells = []
+        for phase in phases:
+            rows = [h for h in history if h["phase"] == phase]
+            total = sum(h["dd"] for h in rows)
+            cells.append(f"{total:+.2f} / {len(rows)}")
+        lines.append(f"| {_preset_ident(preset)} | " + " | ".join(cells) + " |")
+
+    lines += ["",
+              "> 判定口径：NaN/Inf、坐标[0.5,4.5]与推进率[0,3]越界、"
+              "推进率贴下限冻结、坐标长期贴边（末段占比）、连续 50 步坐标静止、"
+              "派生破坏不可复算。末段 = 最后 200 步。",
+              ">",
+              "> 静态角色（p0=0）的 P=0 与基线贴边是性格设定，不算退化。",
+              "> 本工具是机制影子验证：真实手感须待描述/副本 effect 语料迁移后重跑。"]
     out = out_dir / "report.md"
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
@@ -954,10 +1652,111 @@ def write_trajectory_report(results, out_dir: Path, args, profile_key: str,
     return out
 
 
+def plot_trajectory_axes(preset, events, out_dir: Path, profile: dict,
+                         pack: Optional[BehaviorPackInfo] = None) -> Path:
+    """三轴短步数轨迹：左=接触×俯视相平面，中=三轴增量，右=Δd 双轴分解。"""
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(17, 5.6),
+                                       gridspec_kw={"width_ratios": [1, 1.3, 1.3]})
+    ax1.plot([e["c"] for e in events], [e["r"] for e in events],
+             color="#bdc3c7", lw=0.8, zorder=1)
+    for source in SOURCE_COLORS:
+        pts = [(e["c"], e["r"]) for e in events if e["source"] == source]
+        if pts:
+            ax1.scatter(*zip(*pts), s=22, color=SOURCE_COLORS[source],
+                        label=SOURCE_LABELS.get(source, source), zorder=2, alpha=0.85)
+    first, last = events[0], events[-1]
+    ax1.scatter([first["c"]], [first["r"]], marker="*", s=220,
+                color="#2c3e50", zorder=3, label="起点")
+    ax1.scatter([last["c"]], [last["r"]], marker="X", s=110,
+                color="#16a085", zorder=3, label="终点")
+    ax1.add_patch(plt.Rectangle(
+        (axis_model.MIN_COORDINATE, axis_model.MIN_COORDINATE),
+        axis_model.MAX_COORDINATE - axis_model.MIN_COORDINATE,
+        axis_model.MAX_COORDINATE - axis_model.MIN_COORDINATE,
+        fill=False, ls="--", ec="gray", lw=0.9))
+    ax1.set_xlim(0, 5)
+    ax1.set_ylim(0, 5)
+    ax1.set_xlabel("接触")
+    ax1.set_ylabel("俯视")
+    pack_note = f"｜行为包 {pack.tag}" if pack else ""
+    ax1.set_title(f"{_preset_ident(preset)}（{profile['label']}{pack_note}）"
+                  f"接触×俯视路径，共 {len(events)} 个事件", fontsize=10)
+    ax1.legend(fontsize=8, loc="upper left")
+    ax1.set_aspect("equal")
+
+    idx = range(1, len(events) + 1)
+    colors = ("#c0392b", "#2471a3", "#8e44ad")
+    for i, (key, label) in enumerate(zip(("dc", "de", "dr"), AXIS_LABELS)):
+        ax2.bar(idx, [e[key] for e in events], width=0.9 - 0.25 * i,
+                color=colors[i], alpha=0.75, label=f"Δ{label}")
+    ax2.axhline(0, color="gray", lw=0.8)
+    ax2.set_xlabel("事件序号")
+    ax2.set_ylabel("坐标增量")
+    ax2.set_title("每事件三轴坐标增量（接触/示人/俯视）")
+    ax2.legend(fontsize=9)
+
+    ddc = [e["dd_contact"] for e in events]
+    ddr = [e["dd_regard"] for e in events]
+    ax3.bar(idx, ddc, width=0.9, color="#c0392b", alpha=0.7, label="接触贡献")
+    ax3.bar(idx, ddr, width=0.9, bottom=ddc, color="#8e44ad", alpha=0.7,
+            label="俯视贡献")
+    ax3.plot(idx, [e["dd"] for e in events], color="#16a085", lw=1.0,
+             marker=".", markersize=3, label="净 Δd")
+    ax3.axhline(0, color="gray", lw=0.8)
+    ax3.set_xlabel("事件序号")
+    ax3.set_ylabel("派生破坏变化 Δd")
+    ax3.set_title("每事件派生破坏变化（接触/俯视分解）")
+    ax3.legend(fontsize=8)
+    fig.tight_layout()
+    out = _savefig(fig, out_dir / f"traj_{preset['key']}.png")
+    plt.close(fig)
+    return out
+
+
+def write_trajectory_report_axes(results, out_dir: Path, args, profile_key: str,
+                                 pack: Optional[BehaviorPackInfo] = None) -> Path:
+    profile = AP_PROFILES[profile_key]
+    lines = ["# 三轴短步数坐标移动轨迹报告", "",
+             f"- 消耗习惯：{profile['label']}",
+             f"- 预设：{'、'.join(_preset_ident(p) for p, _ in results)}",
+             f"- 模拟步数：{args.trajectory}，随机种子：{args.seed}",
+             f"- 行为包：{pack.label if pack else '（未加载，走核心默认实现）'}",
+             "- 事件效果为**正负成对的占位向量**（零均值，非真实语料标注）；mode 为 natural/exclusive",
+             "- 一个模拟步 = 一次推进（副本一段占一步）",
+             "",
+             "- Δd 按「先动接触、再动俯视」拆分，两段之和严格等于净 Δd；"
+             "出射门控取自事件前 d（d 越高 out 权重越大）",
+             "",
+             "| 事件 | 角色 | 步 | 来源 | 模式 | 步进 | 效果标签 | 效果(c,e,r) | "
+             "三轴坐标(c,e,r) | Δ(c,e,r) | P→ | 破坏d→ | Δd净 | "
+             "接触贡献 | 俯视贡献 | 出射门控 | 转角 | AP |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for preset, events in results:
+        for n, e in enumerate(events, 1):
+            effect = "/".join(f"{v:g}" for v in e["effect"])
+            coords = "/".join(f"{e[k]:.2f}" for k in ("c", "e", "r"))
+            delta = "/".join(f"{e[k]:+.2f}" for k in ("dc", "de", "dr"))
+            lines.append(
+                f"| {n} | {_preset_ident(preset)} | {e['step_index']} "
+                f"| {SOURCE_LABELS.get(e['source'], e['source'])} "
+                f"| {e['mode']} | {e['step_size']:.2f} | {e['effect_label']} | {effect} "
+                f"| {coords} | {delta} | {e['p']:.2f}→{e['p'] + e['dp']:.2f} "
+                f"| {e['d']:.2f}→{e['d'] + e['dd']:.2f} "
+                f"| {e['dd']:+.4f} | {e['dd_contact']:+.4f} | {e['dd_regard']:+.4f} "
+                f"| {e['gate_out']:.3f} "
+                f"| {e['rotation_angle']:.3f} | {e['action_points']} |")
+    out = out_dir / "trajectory.md"
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(
-        description="演化模型二阶退化模拟（角点 + 默认性格表；可加载行为包）",
+        description="演化模型退化模拟（三轴 2.x / 旧两轴；角点 + 默认性格表；可加载行为包）",
         formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", type=str, default=MODEL_AXES,
+                        choices=(MODEL_AXES, MODEL_OLD),
+                        help="演化模型：axes=三轴影子验证（默认）/ old=旧两轴二阶退化")
     parser.add_argument("--steps", type=int, default=400)
     parser.add_argument("--seed", type=int, default=20260919)
     parser.add_argument("--out", type=Path, default=Path(__file__).parent /
@@ -997,17 +1796,45 @@ def main():
         print_catalog()
         return
 
-    presets = select_presets(args.group, args.table, args.only)
+    axes_mode = args.model == MODEL_AXES
+    if axes_mode:
+        bias = check_axis_effect_pool()
+        print(f"[axes] 效果池零均值校验通过，期望向量=({bias[0]:+.3f}, "
+              f"{bias[1]:+.3f}, {bias[2]:+.3f})")
+    if axes_mode:
+        presets = select_axis_presets(args.group, args.only)
+        simulate_fn, detect_fn = simulate_axes, detect_axis_degeneracy
+        plot_fn, overview_fn = plot_character_axes, plot_overview_axes
+        traj_fn, traj_report_fn = plot_trajectory_axes, write_trajectory_report_axes
+        report_fn = write_report_axes
+        delta_overview_fn = plot_destruction_delta_overview
+    else:
+        presets = select_presets(args.group, args.table, args.only)
+        simulate_fn, detect_fn = simulate, detect_degeneracy
+        plot_fn, overview_fn = plot_character, plot_overview
+        traj_fn, traj_report_fn = plot_trajectory, write_trajectory_report
+        report_fn = write_report
+
     pack = None
     if args.pack or args.world:
-        pack = activate_behavior_pack(args.pack, args.world)
+        pack = activate_behavior_pack(args.pack, args.world, args.model)
         print_pack_summary(pack)
 
     profile_keys = (list(AP_PROFILES) if args.profile == "both"
                     else [args.profile])
     out_root = args.out / pack.tag if pack else args.out
+    if axes_mode:
+        out_root = out_root / "axes"
 
-    print(f"\n预设 {len(presets)} 条：" + "、".join(_preset_ident(p) for p in presets))
+    print(f"\n[{args.model}] 预设 {len(presets)} 条："
+          + "、".join(_preset_ident(p) for p in presets))
+
+    # 三轴模式先打印手改参数的范围校验（夹取口径），让人立刻看见越界项
+    if axes_mode:
+        for preset in presets:
+            _, warnings = axis_params_for(preset)
+            if warnings:
+                print(f"[{preset['name']}] 参数越界：" + "；".join(warnings))
 
     for profile_key in profile_keys:
         profile = AP_PROFILES[profile_key]
@@ -1020,12 +1847,12 @@ def main():
             results = []
             for preset in presets:
                 events = []
-                simulate(preset, args.trajectory, args.seed, profile, events)
-                img = plot_trajectory(preset, events, out_dir, profile, pack)
+                simulate_fn(preset, args.trajectory, args.seed, profile, events)
+                img = traj_fn(preset, events, out_dir, profile, pack)
                 results.append((preset, events))
                 print(f"[{_source_tag(preset)}｜{_preset_ident(preset)}] "
                       f"{len(events)} 个事件，图: {img}")
-            report = write_trajectory_report(results, out_dir, args, profile_key, pack)
+            report = traj_report_fn(results, out_dir, args, profile_key, pack)
             print(f"\n逐步数据表: {report}")
             if not args.only:
                 warn_stale_outputs(out_dir, presets, trajectory=True)
@@ -1034,18 +1861,28 @@ def main():
         print(f"\n===== 消耗习惯：{profile['label']}（输出 {out_dir}）=====")
         results = []
         for preset in presets:
-            history = simulate(preset, args.steps, args.seed, profile)
-            issues = detect_degeneracy(history)
-            img = plot_character(preset, history, out_dir, profile, pack)
+            history = simulate_fn(preset, args.steps, args.seed, profile)
+            issues = detect_fn(history)
+            img = plot_fn(preset, history, out_dir, profile, pack)
             results.append((preset, history, issues))
             status = "未检出退化" if not issues else "；".join(issues)
             print(f"[{_source_tag(preset)}｜{_preset_ident(preset)}] "
                   f"{'✅ ' + status if not issues else '⚠️ ' + status}")
+            if axes_mode:
+                d0, d1 = history[0]["d_before"], history[-1]["destruction"]
+                dc = sum(h["dd_contact"] for h in history)
+                dr = sum(h["dd_regard"] for h in history)
+                print(f"    破坏 d: {d0:.2f}→{d1:.2f}（Δd {d1 - d0:+.2f}"
+                      f"｜接触 {dc:+.2f}，俯视 {dr:+.2f}"
+                      f"｜末出射门控 {history[-1]['gate_out']:.2f}）")
             print(f"    图: {img}")
 
-        overview = plot_overview(results, out_dir, profile, pack)
-        report = write_report(results, out_dir, args, profile_key, pack)
+        overview = overview_fn(results, out_dir, profile, pack)
+        report = report_fn(results, out_dir, args, profile_key, pack)
         print(f"\n总览图: {overview}\n报告: {report}")
+        if axes_mode:
+            delta_overview = delta_overview_fn(results, out_dir, profile, pack)
+            print(f"破坏性变化图: {delta_overview}")
         if not args.only:
             warn_stale_outputs(out_dir, presets, trajectory=False)
 
