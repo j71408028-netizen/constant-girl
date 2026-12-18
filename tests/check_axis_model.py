@@ -64,6 +64,16 @@ check("全未定轴出生在中性坐标 2.5",
 part = am.initial_state(am.AxisParams(baseline=(1.0, None, 4.0)))
 check("未定轴取 2.5、已定轴取基线",
       part.coordinates == (1.0, 2.5, 4.0), part.coordinates)
+lowest = am.initial_state(am.AxisParams(baseline=(0.0, None, 4.5)))
+check("基线 0 是合法活动下界而非未定",
+      lowest.coordinates == (0.0, 2.5, 4.5), lowest.coordinates)
+check("状态空间下界为 0、观测下界为 0.5",
+      am.MIN_COORDINATE == 0.0 and am.OBSERVATION_MIN_COORDINATE == 0.5,
+      (am.MIN_COORDINATE, am.OBSERVATION_MIN_COORDINATE))
+check("观测分档仍从 0.5 起算",
+      (am.axis_level(0.0), am.axis_level(0.5), am.axis_level(1.5),
+       am.axis_level(4.5)) == (1, 1, 2, 4),
+      tuple(am.axis_level(v) for v in (0.0, 0.5, 1.5, 4.5)))
 
 # ---------------- 2. 派生破坏 ----------------
 
@@ -84,6 +94,9 @@ check("出射反馈增益放大超出 1 的部分",
 check("出射反馈增益负向放大有 0.55 下限",
       close(am.derived_destruction(3, 2.5, 2, -5.0),
             1.0 + 1.7 * 0.55))
+check("派生破坏下限保持观测下界 0.5",
+      close(am.derived_destruction(0, 2.5, 0, 0.0), 0.5),
+      am.derived_destruction(0, 2.5, 0, 0.0))
 
 # ---------------- 3. 有界、确定、日志可复算 ----------------
 
@@ -252,6 +265,24 @@ edge_res = am.event_step(
 check("贴近上限时按余量线性减速",
       close(edge_res.state.coordinates[0] - 4.3, 0.2, 1e-12),
       edge_res.state.coordinates[0] - 4.3)
+lower_state = am.AxisState((0.2, 2.5, 2.5))
+lower_res = am.event_step(
+    lower_state, _params(), (-1.0, 0.0, 0.0), 0.2, 50.0)
+check("贴近下界时按余量线性减速",
+      close(lower_res.state.coordinates[0], 0.12, 1e-12),
+      lower_res.state.coordinates[0])
+lower_up = am.event_step(
+    am.AxisState((0.8, 2.5, 2.5)), _params(), (1.0, 0.0, 0.0),
+    0.2, 50.0)
+check("离开下界方向的位移不额外减速",
+      close(lower_up.state.coordinates[0], 1.0, 1e-12),
+      lower_up.state.coordinates[0])
+bottom = am.event_step(
+    am.AxisState((0.3, 2.5, 2.5)), _params(), (-1.0, 0.0, 0.0),
+    1.0, 50.0)
+check("下界 0 可达并被夹取",
+      close(bottom.state.coordinates[0], 0.0, 1e-12),
+      bottom.state.coordinates[0])
 
 # ---------------- 9. 闲置回落与低行动点增强 ----------------
 
@@ -259,7 +290,9 @@ idle_params = am.AxisParams(
     baseline=(1.0, None, 4.0), personality_strength=2.0)
 idle_state = am.AxisState((3.5, 1.2, 2.0))
 tick = am.idle_tick(idle_state, idle_params)
-falloff = am.idle_falloff_ratio(2.0)
+falloff = am.idle_falloff_ratio()
+check("闲置回落比例为固定常数",
+      close(falloff, am.IDLE_FALLOFF_RATIO, 1e-12), falloff)
 check("闲置按回落比例向已定基线回落",
       close(tick.state.coordinates[0],
             3.5 + (1.0 - 3.5) * falloff, 1e-12)
@@ -268,6 +301,13 @@ check("闲置按回落比例向已定基线回落",
       tick.state.coordinates)
 check("未定轴闲置不动", tick.state.coordinates[1] == 1.2,
       tick.state.coordinates[1])
+low_strength = am.AxisParams(
+    baseline=(1.0, None, 4.0), personality_strength=0.0)
+high_strength = am.AxisParams(
+    baseline=(1.0, None, 4.0), personality_strength=5.0)
+check("个性强度不改变闲置回落",
+      am.idle_tick(idle_state, low_strength).state
+      == am.idle_tick(idle_state, high_strength).state)
 settle_hi = am.settle_idle(
     idle_state, idle_params, 2, action_points=50.0)
 settle_lo = am.settle_idle(

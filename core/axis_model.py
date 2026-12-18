@@ -2,17 +2,19 @@
 """三轴状态模型（2.x）的纯数值主体。
 
 三条状态轴：接触 ``contact`` / 示人 ``exposure`` / 俯视 ``regard``，
-值域均为 ``[0.5, 4.5]``。轴基线为 ``None`` 表示作者未定（对内隐藏、
-不参与回落、对外通配），实时坐标始终是具体数值。
+状态空间均为 ``[0, 4.5]``（0 是角色活动的下界）；巨大娘视角的观测下界为
+``0.5``，分档与派生破坏显示从该值起算。轴基线为 ``None`` 表示作者未定
+（对内隐藏、不参与回落、对外通配），实时坐标始终是具体数值。
 
 破坏性不再占轴：``derived_destruction`` 由接触、俯视与出射反馈增益派生，
 只供伤亡、耐久、报告/剧本阈值读取，不反哺状态轴。
 
 每一步事件由效果向量驱动：入射反馈、出射反馈、行动点三个驱动经正向
 激活量加权得到共模，差模经对称映射成零和力矩，对方向做保 L2 的严格
-旋转；位移按 ``step_size * applied_effect * 贴边余量`` 计。``natural``
+旋转；位移按 ``step_size * applied_effect * 边界余量`` 计。``natural``
 允许差模旋转任一轴，``exclusive`` 只允许在 ``allowed_axes`` 指定的轴
-子空间内旋转（缺省为效果向量非零轴）。
+子空间内旋转（缺省为效果向量非零轴）。上下界均按余量饱和减速（越靠近
+边界越难继续向外推进）。闲置回落比例为固定常数，不由个性强度决定。
 
 RHC 启用时，``RhcParams.alpha_a`` 沿三轴对角轴注入带符号的探索深度
 （正=趋向高坐标、负=趋向低坐标），默认 0。螺旋场在基线邻域按半径淡出，
@@ -28,12 +30,13 @@ from typing import Optional, Sequence, Tuple
 
 AXIS_COUNT = 3
 AXIS_NAMES = ("contact", "exposure", "regard")
-MIN_COORDINATE = 0.5
+MIN_COORDINATE = 0.0
+OBSERVATION_MIN_COORDINATE = 0.5  # 巨大娘视角的观测下界（分档与派生破坏）
 MAX_COORDINATE = 4.5
 NEUTRAL_COORDINATE = 2.5
 
 MAX_STEP_DISPLACEMENT = 0.5
-EDGE_MARGIN = 0.5
+EDGE_MARGIN = 0.5          # 上下界饱和区间：距边界该距离内向外线性减速
 ROTATION_GAIN = 0.25
 MAX_ROTATION_ANGLE = 0.35
 
@@ -44,8 +47,7 @@ GATE_DESTRUCTION_SPAN = 2.0
 OUTBOUND_WEIGHT_MIN = 0.25
 OUTBOUND_WEIGHT_SPAN = 0.50
 
-IDLE_FALLOFF_BASE = 0.04
-IDLE_FALLOFF_STRENGTH_SCALE = 0.008
+IDLE_FALLOFF_RATIO = 0.06  # 闲置每拍向基线回落比例（固定常数）
 
 MODE_NATURAL = "natural"
 MODE_EXCLUSIVE = "exclusive"
@@ -83,8 +85,8 @@ def _norm2(vector: Sequence[float]) -> float:
 
 
 def axis_level(value: float) -> int:
-    """坐标值所属的 1~4 档。"""
-    return max(1, min(4, int(value - MIN_COORDINATE) + 1))
+    """坐标值在观测下界 0.5 起的 1~4 档。"""
+    return max(1, min(4, int(value - OBSERVATION_MIN_COORDINATE) + 1))
 
 
 @dataclass(frozen=True)
@@ -115,10 +117,11 @@ class RhcParams:
 class AxisParams:
     """角色侧的轴模型参数。
 
-    ``baseline`` 每轴为 ``[0.5, 4.5]`` 或 ``None``（未定）。
+    ``baseline`` 每轴为 ``[0, 4.5]`` 或 ``None``（未定；0 是合法的活动下界）。
     ``inbound_feedback_gain`` / ``outbound_feedback_gain`` 为入射/出射反馈增益
-    （0 表示无反馈）；``personality_strength`` 为个性强度；
-    ``action_point_strength`` 为行动点第三驱动强度（0 = AP 驱动完全不参与）。
+    （0 表示无反馈）；``personality_strength`` 为个性强度（保留给展示/迁移，
+    不参与当前无记忆动力学与闲置回落）；``action_point_strength`` 为行动点
+    第三驱动强度（0 = AP 驱动完全不参与）。
     ``rhc`` 为旋转释放 + 切向螺旋场参数，默认关闭、不改旧档。
     """
 
@@ -157,7 +160,8 @@ def derived_destruction(contact: float, exposure: float, regard: float,
             + 0.20 * (regard - 1.0))
     amplification = max(0.55, 1.0 + 0.15 * outbound_feedback_gain)
     return _clamp(
-        1.0 + (base - 1.0) * amplification, MIN_COORDINATE, MAX_COORDINATE)
+        1.0 + (base - 1.0) * amplification,
+        OBSERVATION_MIN_COORDINATE, MAX_COORDINATE)
 
 
 def gate_weights(destruction: float) -> Tuple[float, float]:
@@ -622,10 +626,9 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
     return EventResult(new_state, log)
 
 
-def idle_falloff_ratio(personality_strength: float) -> float:
-    """闲置回落比例/拍。"""
-    return (IDLE_FALLOFF_BASE
-            + IDLE_FALLOFF_STRENGTH_SCALE * personality_strength)
+def idle_falloff_ratio() -> float:
+    """闲置回落比例/拍（固定常数，与个性强度无关）。"""
+    return IDLE_FALLOFF_RATIO
 
 
 @dataclass(frozen=True)
@@ -649,7 +652,7 @@ class IdleResult:
 def idle_tick(state: AxisState, params: AxisParams,
               rule: str = "idle_tick", extra: bool = False) -> IdleResult:
     """一拍闲置回落：非 None 轴按比例向基线回落。"""
-    falloff_ratio = idle_falloff_ratio(params.personality_strength)
+    falloff_ratio = idle_falloff_ratio()
     next_coordinates = []
     for i, coordinate in enumerate(state.coordinates):
         base = params.baseline[i]

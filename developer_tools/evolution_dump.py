@@ -1385,7 +1385,10 @@ def plot_overview_axes(results, out_dir: Path, profile: dict,
 
 
 def _axis_occupancy(history) -> tuple:
-    """0.5 一格的 8×8 占用格数与 Shannon 熵（bit），用于图样诊断。"""
+    """观测口径（0.5 起、0.5 一格）的 8×8 占用格数与 Shannon 熵（bit）。
+
+    低于巨大娘观测下界 0.5 的样本并入首格。
+    """
     bins = 8
     counts = [[0] * bins for _ in range(bins)]
     for h in history:
@@ -1470,7 +1473,8 @@ def plot_destruction_delta_overview(results, out_dir: Path, profile: dict,
         a_top.plot(steps, [h["destruction"] for h in history], color="#16a085", lw=1.0)
         a_top.set_ylabel("d")
         a_top.set_ylim(0, 5)
-        for bound in (axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE):
+        for bound in (axis_model.OBSERVATION_MIN_COORDINATE,
+                      axis_model.MAX_COORDINATE):
             a_top.axhline(bound, color="gray", ls="--", lw=0.6)
         a_top.set_title(f"{_preset_ident(preset)}（{_source_tag(preset)}）", fontsize=9)
 
@@ -1670,7 +1674,7 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
         lines.append(f"| {_preset_ident(preset)} | " + " | ".join(cells) + " |")
 
     lines += ["",
-              "> 判定口径：NaN/Inf、坐标[0.5,4.5]越界、"
+              "> 判定口径：NaN/Inf、坐标[0,4.5]越界、"
               "坐标长期贴边（末段占比）、连续 50 步坐标静止、"
               "派生破坏不可复算。末段 = 最后 200 步。",
               ">",
