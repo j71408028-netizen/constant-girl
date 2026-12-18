@@ -206,6 +206,10 @@ class DirectionResult:
     torque: AxisVector
     orthogonal_component: AxisVector
     rotation_angle: float
+    # RHC 螺旋场诊断：实际注入的场方向（掩码后单位向量）、混合权重与偏角。
+    field_vector: AxisVector = (0.0, 0.0, 0.0)
+    field_weight: float = 0.0
+    field_angle: float = 0.0
 
 
 def _resolve_direction(effect: Sequence[float], params: AxisParams,
@@ -269,12 +273,14 @@ def _resolve_direction(effect: Sequence[float], params: AxisParams,
         effective_mask = None
 
     if params.rhc.enabled:
-        applied_effect, orthogonal_component, rotation_angle = _rhc_direction(
+        (applied_effect, orthogonal_component, rotation_angle,
+         field_vector, field_weight, field_angle) = _rhc_direction(
             vector, torque, l1_norm, coordinates, params, effective_mask,
             inbound_drive, outbound_drive, action_point_drive)
     else:
         applied_effect, orthogonal_component, rotation_angle = _rotate_strict(
             vector, torque, effective_mask)
+        field_vector, field_weight, field_angle = (0.0, 0.0, 0.0), 0.0, 0.0
     return DirectionResult(
         mode=mode, allowed_axes=effective_mask,
         normalized_effect=vector, effect_l1_norm=l1_norm,
@@ -289,6 +295,8 @@ def _resolve_direction(effect: Sequence[float], params: AxisParams,
         differential_mode=differential_mode, torque=torque,
         orthogonal_component=orthogonal_component,
         rotation_angle=rotation_angle,
+        field_vector=field_vector, field_weight=field_weight,
+        field_angle=field_angle,
     )
 
 
@@ -415,18 +423,19 @@ def _helix_field(coordinates: AxisVector, params: AxisParams,
 
 
 def _field_direction(base: AxisVector, target: AxisVector,
-                     allowed_arr: Tuple[float, ...]) -> AxisVector:
+                     allowed_arr: Tuple[float, ...]
+                     ) -> Tuple[AxisVector, float]:
     """把 ``base`` 方向按原长度朝 ``target`` 偏转，限幅并保持非零轴不变号。
 
-    ``base`` 是旋转释放后的方向，``target`` 是混入场后的目标方向。偏转角
-    不超过 ``RHC_FIELD_MAX_ANGLE``，且负向正交分量会进一步收紧到该轴分量
-    不反号为止；``target`` 与 ``base`` 恰好反向时没有可用的旋转平面，直接
-    保持 ``base``（等价于不注场）。
+    返回 ``(方向, 实际偏转角 rad)``。``base`` 是旋转释放后的方向，``target`` 是
+    混入场后的目标方向。偏转角不超过 ``RHC_FIELD_MAX_ANGLE``，且负向正交分量
+    会进一步收紧到该轴分量不反号为止；``target`` 与 ``base`` 恰好反向时没有
+    可用的旋转平面，直接保持 ``base``（等价于不注场）。
     """
     length = _norm2(base)
     target_norm = _norm2(target)
     if length < 1e-15 or target_norm < 1e-15:
-        return base
+        return base, 0.0
     unit_base = tuple(a / length for a in base)
     unit_target = tuple(a / target_norm for a in target)
     cos_angle = sum(unit_base[i] * unit_target[i]
@@ -437,8 +446,8 @@ def _field_direction(base: AxisVector, target: AxisVector,
     sin_angle = _norm2(perpendicular)
     if sin_angle < 1e-12:
         if cos_angle < 0.0:
-            return base
-        return tuple(length * a for a in unit_target)
+            return base, 0.0
+        return tuple(length * a for a in unit_target), 0.0
     plane_dir = tuple(a / sin_angle for a in perpendicular)
     angle = math.atan2(sin_angle, cos_angle)
     limit = RHC_FIELD_MAX_ANGLE
@@ -459,7 +468,7 @@ def _field_direction(base: AxisVector, target: AxisVector,
     cos_angle, sin_angle = math.cos(angle), math.sin(angle)
     return tuple(
         length * (cos_angle * unit_base[i] + sin_angle * plane_dir[i])
-        for i in range(AXIS_COUNT))
+        for i in range(AXIS_COUNT)), angle
 
 
 def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
@@ -467,12 +476,17 @@ def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
                    allowed_axes: Optional[AxisMask],
                    inbound_drive: float, outbound_drive: float,
                    action_point_drive: float
-                   ) -> Tuple[AxisVector, AxisVector, float]:
-    """RHC 方向：旋转释放 + 可选绝对力矩 + 切向场混合，保 L2、守 L1、守允许轴。"""
+                   ) -> Tuple[AxisVector, AxisVector, float, AxisVector,
+                              float, float]:
+    """RHC 方向：旋转释放 + 可选绝对力矩 + 切向场混合，保 L2、守 L1、守允许轴。
+
+    返回 ``(applied, orthogonal, theta, field_vector, field_weight,
+    field_angle)``；后三项是螺旋场诊断，未注场时为零。
+    """
     rhc = params.rhc
     length = _norm2(vector)
     if length < 1e-12:
-        return vector, (0.0, 0.0, 0.0), 0.0
+        return (vector, (0.0, 0.0, 0.0), 0.0, (0.0, 0.0, 0.0), 0.0, 0.0)
     allowed_arr = ((1.0,) * AXIS_COUNT if allowed_axes is None
                    else tuple(1.0 if a else 0.0 for a in allowed_axes))
     used_torque = (_abs_torque(vector, params, inbound_drive,
@@ -500,26 +514,31 @@ def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
         if l1_after > l1_before and l1_after > 1e-12:
             rotated = tuple(a * l1_before / l1_after for a in rotated)
     applied = rotated
+    field_vector, field_weight, field_angle = (0.0, 0.0, 0.0), 0.0, 0.0
     if rhc.blend > 0.0:
         h, radial_norm = _helix_field(coordinates, params, rhc)
-        h = tuple(h[i] * allowed_arr[i] for i in range(AXIS_COUNT))
-        h_norm, rotated_norm = _norm2(h), _norm2(rotated)
+        masked_h = tuple(h[i] * allowed_arr[i] for i in range(AXIS_COUNT))
+        h_norm, rotated_norm = _norm2(masked_h), _norm2(rotated)
         envelope = (min(1.0, radial_norm / RHC_FIELD_CORE_RADIUS)
                     if RHC_FIELD_CORE_RADIUS > 0.0 else 1.0)
         weight = rhc.blend * envelope
         if weight > 0.0 and h_norm > 1e-12 and rotated_norm > 1e-12:
-            h = tuple(a / h_norm * rotated_norm for a in h)
-            mixed = tuple((1.0 - weight) * rotated[i] + weight * h[i]
+            unit_field = tuple(a / h_norm for a in masked_h)
+            scaled_h = tuple(a * rotated_norm for a in unit_field)
+            mixed = tuple((1.0 - weight) * rotated[i] + weight * scaled_h[i]
                           for i in range(AXIS_COUNT))
             if _norm2(mixed) > 1e-12:
-                applied = _field_direction(rotated, mixed, allowed_arr)
+                applied, field_angle = _field_direction(
+                    rotated, mixed, allowed_arr)
+                field_vector = unit_field
+                field_weight = weight
     if allowed_axes is not None:
         applied = tuple(applied[i] * allowed_arr[i]
                         for i in range(AXIS_COUNT))
     l1_out = sum(abs(a) for a in applied)
     if l1_out > l1_norm and l1_out > 1e-12:
         applied = tuple(a * l1_norm / l1_out for a in applied)
-    return applied, orthogonal, theta
+    return applied, orthogonal, theta, field_vector, field_weight, field_angle
 
 
 @dataclass(frozen=True)
@@ -553,6 +572,10 @@ class EventLog:
     torque: AxisVector
     orthogonal_component: AxisVector
     rotation_angle: float
+    # RHC 螺旋场诊断：实际注入的场方向（掩码后单位向量）、混合权重与偏角。
+    field_vector: AxisVector = (0.0, 0.0, 0.0)
+    field_weight: float = 0.0
+    field_angle: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -622,6 +645,9 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
         torque=direction.torque,
         orthogonal_component=direction.orthogonal_component,
         rotation_angle=direction.rotation_angle,
+        field_vector=direction.field_vector,
+        field_weight=direction.field_weight,
+        field_angle=direction.field_angle,
     )
     return EventResult(new_state, log)
 

@@ -556,6 +556,50 @@ field_active = any(
     for eff in ((0.0, 0.0, 1.0), (-1.0, 0.0, 0.0)))
 check("RHC 离基线远处切向场仍改变方向", field_active)
 
+# 场诊断日志：场方向（单位）/权重/偏角随注入与淡出对应
+far_log = am.event_step(
+    am.AxisState((3.2, 1.2, 2.8)), protect_p, (0.0, 0.0, 1.0), 0.4).log
+far_norm = math.sqrt(sum(a * a for a in far_log.field_vector))
+check("RHC 日志记录场方向（单位）、权重与限幅内偏角",
+      close(far_norm, 1.0, 1e-9)
+      and 0.0 < far_log.field_weight <= 0.6 + 1e-12
+      and 0.0 < far_log.field_angle <= am.RHC_FIELD_MAX_ANGLE + 1e-12,
+      (far_log.field_vector, far_log.field_weight, far_log.field_angle))
+base_log = am.event_step(
+    am.AxisState(base_coords),
+    _params(baseline=base_coords,
+            rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
+                             alpha_t=1.0, blend=0.6)),
+    (0.0, 0.0, 1.0), 0.4).log
+check("RHC 基线淡出处日志无场权重与偏角",
+      base_log.field_weight == 0.0 and base_log.field_angle == 0.0
+      and base_log.field_vector == (0.0, 0.0, 0.0),
+      (base_log.field_vector, base_log.field_weight, base_log.field_angle))
+off_log = am.event_step(
+    am.AxisState((3.2, 1.2, 2.8)), _rhc_params(), (0.0, 0.0, 1.0), 0.4).log
+check("RHC 关闭时日志场诊断为零",
+      off_log.field_weight == 0.0 and off_log.field_angle == 0.0
+      and off_log.field_vector == (0.0, 0.0, 0.0),
+      (off_log.field_weight, off_log.field_angle))
+
+# exclusive 单轴硬断言：全轴、全符号、全位置、含反馈旋转，输出严格等于输入
+exclusive_bad = []
+exclusive_positions = probe_coords + [(0.2, 2.5, 2.5), (2.5, 2.5, 4.4)]
+for coords in exclusive_positions:
+    for axis_index in range(am.AXIS_COUNT):
+        for sign in (1.0, -1.0):
+            eff = tuple(sign if i == axis_index else 0.0
+                        for i in range(am.AXIS_COUNT))
+            for param_set in (protect_p, feedback_field_p):
+                applied = am.event_step(
+                    am.AxisState(coords), param_set, eff, 0.4, 50.0,
+                    "exclusive").log.applied_effect
+                if not _vec_close(applied, eff, 1e-12):
+                    exclusive_bad.append(
+                        (coords, axis_index, sign, applied))
+check("exclusive 单轴指令符号与输入严格一致（全轴/位置/含反馈）",
+      not exclusive_bad, str(exclusive_bad[:2]))
+
 print(f"\n通过 {total - len(failures)}/{total}")
 if failures:
     print("失败: " + ", ".join(failures))
