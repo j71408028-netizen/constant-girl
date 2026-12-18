@@ -9,9 +9,13 @@
 只供伤亡、耐久、报告/剧本阈值读取，不反哺状态轴。
 
 每一步事件由效果向量驱动：入射反馈、出射反馈、行动点三个驱动经正向
-激活量加权得到共模，用于更新共享推进率；差模经对称映射成零和力矩，
-对方向做保 L2 的严格旋转。``natural`` 允许差模旋转任一轴，``exclusive``
-只允许在 ``allowed_axes`` 指定的轴子空间内旋转（缺省为效果向量非零轴）。
+激活量加权得到共模，差模经对称映射成零和力矩，对方向做保 L2 的严格
+旋转；位移按 ``step_size * applied_effect * 贴边余量`` 计。``natural``
+允许差模旋转任一轴，``exclusive`` 只允许在 ``allowed_axes`` 指定的轴
+子空间内旋转（缺省为效果向量非零轴）。
+
+RHC 启用时，``RhcParams.alpha_a`` 沿三轴对角轴注入带符号的探索深度
+（正=趋向高坐标、负=趋向低坐标），默认 0。
 
 全程确定性，无 RNG、无隐藏朝向状态；每次调用返回完整中间量。
 常数取机制验证初值，见 ``.workbuddy/next-version/axis-model-design.md`` §4。
@@ -27,13 +31,8 @@ MIN_COORDINATE = 0.5
 MAX_COORDINATE = 4.5
 NEUTRAL_COORDINATE = 2.5
 
-MAX_PROGRESS_RATE = 3.0
 MAX_STEP_DISPLACEMENT = 0.5
 EDGE_MARGIN = 0.5
-MIN_PROGRESS_RATE_RATIO = 0.05
-FEEDBACK_GAIN = 0.45
-RECOVERY_BASE = 0.05
-RECOVERY_STRENGTH_SCALE = 0.10
 ROTATION_GAIN = 0.25
 MAX_ROTATION_ANGLE = 0.35
 
@@ -46,7 +45,6 @@ OUTBOUND_WEIGHT_SPAN = 0.50
 
 IDLE_FALLOFF_BASE = 0.04
 IDLE_FALLOFF_STRENGTH_SCALE = 0.008
-IDLE_RATE_RECOVERY = 0.20
 
 MODE_NATURAL = "natural"
 MODE_EXCLUSIVE = "exclusive"
@@ -96,6 +94,9 @@ class RhcParams:
     值刻意取旧行为等价（``release`` 对应 ``ROTATION_GAIN``、``cap_deg`` 对应
     ``MAX_ROTATION_ANGLE``、``blend=0`` 无螺旋场），使开启后若未调旋钮仍复现
     旧档。字段口径与机制影子实验的 RHC 段一致，便于行为包/角色按同一套键暴露。
+
+    ``alpha_a`` 为轴向分量，沿三轴对角轴注入带符号的探索深度（正=趋向高
+    坐标、负=趋向低坐标），默认 0；角色级取值可按同一键配置。
     """
 
     enabled: bool = False
@@ -116,7 +117,6 @@ class AxisParams:
     ``baseline`` 每轴为 ``[0.5, 4.5]`` 或 ``None``（未定）。
     ``inbound_feedback_gain`` / ``outbound_feedback_gain`` 为入射/出射反馈增益
     （0 表示无反馈）；``personality_strength`` 为个性强度；
-    ``resting_rate`` 为静息推进率（0 = 显式静态）；
     ``action_point_strength`` 为行动点第三驱动强度（0 = AP 驱动完全不参与）。
     ``rhc`` 为旋转释放 + 切向螺旋场参数，默认关闭、不改旧档。
     """
@@ -126,35 +126,31 @@ class AxisParams:
     inbound_feedback_gain: float = 0.0
     outbound_feedback_gain: float = 0.0
     personality_strength: float = 2.0
-    resting_rate: float = 1.0
     action_point_strength: float = 0.0
     rhc: RhcParams = field(default_factory=RhcParams)
 
 
 @dataclass(frozen=True)
 class AxisState:
-    """实时状态：三轴具体坐标与共享推进率。"""
+    """实时状态：三轴具体坐标。"""
 
     coordinates: AxisVector = (
         NEUTRAL_COORDINATE, NEUTRAL_COORDINATE, NEUTRAL_COORDINATE)
-    progress_rate: float = 1.0
 
 
 def initial_state(params: AxisParams) -> AxisState:
-    """出生状态：未定轴取中性坐标 2.5，已定轴取基线；推进率取静息值。"""
+    """出生状态：未定轴取中性坐标 2.5，已定轴取基线。"""
     coordinates = tuple(
         NEUTRAL_COORDINATE if base is None
         else _clamp(float(base), MIN_COORDINATE, MAX_COORDINATE)
         for base in params.baseline
     )
-    return AxisState(
-        coordinates,
-        _clamp(float(params.resting_rate), 0.0, MAX_PROGRESS_RATE))
+    return AxisState(coordinates)
 
 
 def derived_destruction(contact: float, exposure: float, regard: float,
                         outbound_feedback_gain: float) -> float:
-    """派生破坏：只读接触、俯视与出射反馈增益，与示人、瞬时推进率无关。"""
+    """派生破坏：只读接触、俯视与出射反馈增益，与示人无关。"""
     del exposure  # 不参与派生，保留参数以对应三轴状态语义
     base = (1.0 + (contact - 1.0) * (0.55 + 0.20 * (regard - 1.0))
             + 0.20 * (regard - 1.0))
@@ -476,8 +472,6 @@ class EventLog:
     action_points: float
     coordinates_before: AxisVector
     coordinates_after: AxisVector
-    progress_rate_before: float
-    progress_rate_after: float
     destruction_before: float
     destruction_after: float
     inbound_weight: float
@@ -490,7 +484,6 @@ class EventLog:
     action_point_activation: float
     positive_activation: float
     common_mode: float
-    rate_feedback: float
     differential_mode: AxisVector
     torque: AxisVector
     orthogonal_component: AxisVector
@@ -509,14 +502,13 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
                mode: str = MODE_NATURAL,
                allowed_axes: Optional[Sequence[bool]] = None,
                rule: str = "event") -> EventResult:
-    """推进一次事件：方向解析 → 位移（用步前推进率）→ 推进率反馈。"""
+    """推进一次事件：方向解析 → 位移。"""
     effect_vector = _check_axis_vector(effect, "effect")
     direction = _resolve_direction(
         effect_vector, params, state.coordinates, action_points, mode,
         allowed_axes)
 
     coordinates_before = state.coordinates
-    progress_rate_before = state.progress_rate
     moved = tuple(coordinates_before)
     for i, amount in enumerate(direction.applied_effect):
         if abs(amount) < 1e-12:
@@ -529,28 +521,14 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
             margin = min(1.0, max(
                 0.0, (coordinate - MIN_COORDINATE) / EDGE_MARGIN))
         displacement = _clamp(
-            step_size * progress_rate_before * amount * margin,
+            step_size * amount * margin,
             -MAX_STEP_DISPLACEMENT, MAX_STEP_DISPLACEMENT)
         moved = (moved[:i]
                  + (_clamp(coordinate + displacement,
                            MIN_COORDINATE, MAX_COORDINATE),)
                  + moved[i + 1:])
     coordinates_after = moved
-
-    rate_feedback = (
-        FEEDBACK_GAIN * step_size * direction.common_mode
-        * direction.positive_activation)
-    recovery_rate = (RECOVERY_BASE
-                     + RECOVERY_STRENGTH_SCALE * params.personality_strength)
-    rate_floor = (min(MAX_PROGRESS_RATE,
-                      MIN_PROGRESS_RATE_RATIO * params.resting_rate)
-                  if params.resting_rate > 0 else 0.0)
-    factor = max(0.0, 1.0 + rate_feedback)
-    progress_rate_after = max(rate_floor, min(
-        MAX_PROGRESS_RATE,
-        progress_rate_before * factor
-        + recovery_rate * (params.resting_rate - progress_rate_before)))
-    new_state = AxisState(coordinates_after, progress_rate_after)
+    new_state = AxisState(coordinates_after)
 
     log = EventLog(
         rule=rule, mode=direction.mode, allowed_axes=direction.allowed_axes,
@@ -561,8 +539,6 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
         action_points=float(action_points),
         coordinates_before=coordinates_before,
         coordinates_after=coordinates_after,
-        progress_rate_before=progress_rate_before,
-        progress_rate_after=progress_rate_after,
         destruction_before=direction.destruction_before,
         destruction_after=derived_destruction(
             coordinates_after[0], coordinates_after[1],
@@ -576,7 +552,7 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
         outbound_activation=direction.outbound_activation,
         action_point_activation=direction.action_point_activation,
         positive_activation=direction.positive_activation,
-        common_mode=direction.common_mode, rate_feedback=rate_feedback,
+        common_mode=direction.common_mode,
         differential_mode=direction.differential_mode,
         torque=direction.torque,
         orthogonal_component=direction.orthogonal_component,
@@ -598,8 +574,6 @@ class IdleLog:
     rule: str
     coordinates_before: AxisVector
     coordinates_after: AxisVector
-    progress_rate_before: float
-    progress_rate_after: float
     baseline: Tuple[Optional[float], Optional[float], Optional[float]]
     falloff_ratio: float
     extra: bool
@@ -613,7 +587,7 @@ class IdleResult:
 
 def idle_tick(state: AxisState, params: AxisParams,
               rule: str = "idle_tick", extra: bool = False) -> IdleResult:
-    """一拍闲置回落：非 None 轴按比例向基线回落，推进率向静息值恢复。"""
+    """一拍闲置回落：非 None 轴按比例向基线回落。"""
     falloff_ratio = idle_falloff_ratio(params.personality_strength)
     next_coordinates = []
     for i, coordinate in enumerate(state.coordinates):
@@ -625,16 +599,10 @@ def idle_tick(state: AxisState, params: AxisParams,
                 coordinate + (float(base) - coordinate) * falloff_ratio,
                 MIN_COORDINATE, MAX_COORDINATE))
     coordinates_after = tuple(next_coordinates)
-    progress_rate_after = _clamp(
-        state.progress_rate
-        + (params.resting_rate - state.progress_rate) * IDLE_RATE_RECOVERY,
-        0.0, MAX_PROGRESS_RATE)
-    new_state = AxisState(coordinates_after, progress_rate_after)
+    new_state = AxisState(coordinates_after)
     log = IdleLog(
         rule=rule, coordinates_before=state.coordinates,
         coordinates_after=coordinates_after,
-        progress_rate_before=state.progress_rate,
-        progress_rate_after=progress_rate_after,
         baseline=params.baseline, falloff_ratio=falloff_ratio, extra=extra,
     )
     return IdleResult(new_state, log)

@@ -18,8 +18,8 @@ class StateService:
     ``offline.recover_plan`` 产出；本类不保留恢复入口。
 
     末尾的「三轴模型」小节是 2.x 的新入口，直接委托 :mod:`core.axis_model`：
-    接触/示人/俯视三轴坐标 + 共享推进率 + 三驱动与派生破坏。它与上方旧两轴
-    方法并存，行为包 key 独立；调用侧迁移完成前，两条路径互不影响。
+    接触/示人/俯视三轴坐标 + 三驱动与派生破坏。它与上方旧两轴方法并存，
+    行为包 key 独立；调用侧迁移完成前，两条路径互不影响。
     """
 
     # ==================== 坐标：纯数值运算 ====================
@@ -315,8 +315,8 @@ class StateService:
 
         潜质为 0 视为作者未定（基线 ``None``）；入射增益取敏感值、出射增益
         取重力的相反数（旧重力正值压低破坏，新出射正值放大破坏）；个性强度
-        沿用 ``skip_base_prob``；静息推进率固定 1、行动点驱动强度固定 0，
-        旧档不引入未标定的第三驱动。``personality`` 为 None 时返回全默认参数。
+        沿用 ``skip_base_prob``；行动点驱动强度固定 0，旧档不引入未标定的
+        第三驱动。``personality`` 为 None 时返回全默认参数。
         """
         if personality is None:
             return axis_model.AxisParams()
@@ -334,14 +334,13 @@ class StateService:
             outbound_feedback_gain=-float(getattr(personality, "gravity", 0.0)),
             personality_strength=float(
                 getattr(personality, "skip_base_prob", 3.0)),
-            resting_rate=1.0,
             action_point_strength=0.0,
         )
 
     @staticmethod
     @behavior_hook("StateService", "axis_initial_state")
     def axis_initial_state(params: axis_model.AxisParams) -> axis_model.AxisState:
-        """按参数构造出生状态：未定轴取中性、已定轴取基线、推进率取静息值。"""
+        """按参数构造出生状态：未定轴取中性、已定轴取基线。"""
         return axis_model.initial_state(params)
 
     @staticmethod
@@ -352,7 +351,7 @@ class StateService:
                         action_points: float = axis_model.NEUTRAL_ACTION_POINTS,
                         mode: str = axis_model.MODE_NATURAL,
                         allowed_axes=None) -> axis_model.EventResult:
-        """三轴事件步进：方向解析 → 位移 → 推进率反馈，委托核心模型。
+        """三轴事件步进：方向解析 → 位移，委托核心模型。
 
         ``mode`` 取 ``natural`` / ``exclusive``；``exclusive`` 下 ``allowed_axes``
         指定锁定的三轴子空间（缺省为效果向量非零轴）。旋转释放 + 切向螺旋场

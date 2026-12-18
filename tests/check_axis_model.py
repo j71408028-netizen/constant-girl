@@ -50,7 +50,6 @@ def _params(**kw):
         inbound_feedback_gain=0.0,
         outbound_feedback_gain=0.0,
         personality_strength=2.0,
-        resting_rate=1.0,
         action_point_strength=0.0,
     )
     base.update(kw)
@@ -62,13 +61,9 @@ def _params(**kw):
 init = am.initial_state(am.AxisParams())
 check("全未定轴出生在中性坐标 2.5",
       init.coordinates == (2.5, 2.5, 2.5), init.coordinates)
-check("初始推进率为静息值", init.progress_rate == 1.0, init.progress_rate)
-part = am.initial_state(am.AxisParams(
-    baseline=(1.0, None, 4.0), resting_rate=0.0))
+part = am.initial_state(am.AxisParams(baseline=(1.0, None, 4.0)))
 check("未定轴取 2.5、已定轴取基线",
       part.coordinates == (1.0, 2.5, 4.0), part.coordinates)
-check("静息值为 0 的静态角色初始推进率为 0",
-      part.progress_rate == 0.0, part.progress_rate)
 
 # ---------------- 2. 派生破坏 ----------------
 
@@ -95,7 +90,6 @@ check("出射反馈增益负向放大有 0.55 下限",
 bounded = True
 deterministic = True
 recomputable = True
-worst = None
 for (inbound, outbound, ap_strength, step_size, mode) in itertools.product(
         (-3.0, 2.0), (-3.0, 2.0), (0.0, 0.6), (0.05, 1.05),
         ("natural", "exclusive")):
@@ -103,7 +97,7 @@ for (inbound, outbound, ap_strength, step_size, mode) in itertools.product(
         inbound_feedback_gain=inbound,
         outbound_feedback_gain=outbound,
         action_point_strength=ap_strength)
-    state = am.AxisState((2.5, 2.5, 2.5), 1.0)
+    state = am.AxisState((2.5, 2.5, 2.5))
     for effect in ((1, 0, 0), (0.4, -0.3, 0.3), (0, 0, 0),
                    (0.6, 0.6, 0.6)):
         r1 = am.event_step(state, params, effect, step_size, 80.0, mode)
@@ -114,69 +108,38 @@ for (inbound, outbound, ap_strength, step_size, mode) in itertools.product(
                    <= am.MAX_COORDINATE + 1e-12
                    for v in r1.state.coordinates):
             bounded = False
-        floor = (am.MIN_PROGRESS_RATE_RATIO * params.resting_rate
-                 if params.resting_rate > 0 else 0.0)
-        if not (floor - 1e-12 <= r1.state.progress_rate
-                <= am.MAX_PROGRESS_RATE + 1e-12):
-            bounded = False
-            worst = (r1.state.progress_rate, floor)
         if not close(r1.log.destruction_after, am.derived_destruction(
                 r1.state.coordinates[0], r1.state.coordinates[1],
                 r1.state.coordinates[2], outbound)):
             recomputable = False
-check("事件步进结果有界（坐标与推进率）", bounded, worst)
+check("事件步进结果有界（坐标）", bounded)
 check("同输入重放完全一致（无 RNG）", deterministic)
 check("历史行派生破坏可由坐标与出射增益复算", recomputable)
 
-# ---------------- 4. 反馈连续性（弱正向分量） ----------------
-
-cont_params = _params(
-    inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
-    action_point_strength=0.5)
-feedbacks = []
-angles = []
-for eps in (0.0, 1e-6, 1e-3, 0.1, 0.5):
-    res = am.event_step(am.AxisState((2.5, 2.5, 2.5), 1.0), cont_params,
-                        (eps, 0.0, -(1.0 - eps)), 0.55, 50.0)
-    feedbacks.append(res.log.rate_feedback)
-    angles.append(res.log.rotation_angle)
-check("ε=0 时反馈与偏转为 0",
-      feedbacks[0] == 0.0 and angles[0] == 0.0,
-      (feedbacks[0], angles[0]))
-check("ε→0 时反馈连续趋零",
-      abs(feedbacks[1]) < 1e-6 and abs(angles[1]) < 1e-6,
-      (feedbacks[1], angles[1]))
-check("反馈量随正向激活量近似线性",
-      close(feedbacks[2] / feedbacks[1], 1000.0, 1e-3),
-      feedbacks[2] / feedbacks[1])
-check("弱正向分量不触发整步反馈（ε=1e-6 远小于 ε=0.5）",
-      abs(feedbacks[1]) < abs(feedbacks[4]) * 1e-4,
-      (feedbacks[1], feedbacks[4]))
-
-# ---------------- 5. 行动点驱动关闭时的退化 ----------------
+# ---------------- 4. 行动点驱动关闭时的退化 ----------------
 
 for ap in (50.0, 80.0, 20.0):
     res = am.event_step(
-        am.AxisState((2.5, 2.5, 2.5), 1.0),
+        am.AxisState((2.5, 2.5, 2.5)),
         _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
                 action_point_strength=0.0),
         (1.0, 0.0, 0.0), 0.55, ap)
     ref0 = am.event_step(
-        am.AxisState((2.5, 2.5, 2.5), 1.0),
+        am.AxisState((2.5, 2.5, 2.5)),
         _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
                 action_point_strength=0.0),
         (1.0, 0.0, 0.0), 0.55, 50.0)
-    check(f"行动点驱动强度=0 时 AP={ap:g} 不参与反馈",
-          res.log.rate_feedback == ref0.log.rate_feedback
+    check(f"行动点驱动强度=0 时 AP={ap:g} 不参与驱动",
+          res.log.common_mode == ref0.log.common_mode
           and res.log.rotation_angle == 0.0,
-          (res.log.rate_feedback, res.log.rotation_angle))
+          (res.log.common_mode, res.log.rotation_angle))
 ap_on_50 = am.event_step(
-    am.AxisState((2.5, 2.5, 2.5), 1.0),
+    am.AxisState((2.5, 2.5, 2.5)),
     _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
             action_point_strength=0.5),
     (1.0, 0.0, 0.0), 0.55, 50.0, "natural")
 ap_off = am.event_step(
-    am.AxisState((2.5, 2.5, 2.5), 1.0),
+    am.AxisState((2.5, 2.5, 2.5)),
     _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
             action_point_strength=0.0),
     (1.0, 0.0, 0.0), 0.55, 50.0, "natural")
@@ -185,13 +148,13 @@ check("行动点驱动强度>0 时 AP=50 仍是参与驱动（产生偏转）",
       and ap_off.log.rotation_angle == 0.0,
       (ap_on_50.log.rotation_angle, ap_off.log.rotation_angle))
 
-# ---------------- 6. natural / exclusive ----------------
+# ---------------- 5. natural / exclusive ----------------
 
 nat_params = _params(
     inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
     action_point_strength=0.5)
-nat = am.AxisState((2.5, 2.5, 2.5), 1.0)
-exc = am.AxisState((2.5, 2.5, 2.5), 1.0)
+nat = am.AxisState((2.5, 2.5, 2.5))
+exc = am.AxisState((2.5, 2.5, 2.5))
 for _ in range(20):
     nat = am.event_step(nat, nat_params, (1.0, 0.0, 0.0), 0.55, 80.0,
                         "natural").state
@@ -204,7 +167,7 @@ check("exclusive 纯接触严格锁定未指定轴",
       close(exc.coordinates[1], 2.5, 1e-12)
       and close(exc.coordinates[2], 2.5, 1e-12),
       exc.coordinates)
-flip = am.AxisState((2.5, 2.5, 2.5), 1.0)
+flip = am.AxisState((2.5, 2.5, 2.5))
 for _ in range(20):
     flip = am.event_step(
         flip, _params(inbound_feedback_gain=-2.0,
@@ -215,12 +178,12 @@ check("出射增益变号翻转自然偏转方向",
       flip.coordinates[1] > 2.5 and flip.coordinates[2] < 2.5,
       flip.coordinates)
 
-# ---------------- 7. 严格旋转几何 ----------------
+# ---------------- 6. 严格旋转几何 ----------------
 
 rot_params = _params(
     inbound_feedback_gain=2.0, outbound_feedback_gain=2.0,
     action_point_strength=0.5)
-rot = am.event_step(am.AxisState((2.5, 2.5, 2.5), 1.0), rot_params,
+rot = am.event_step(am.AxisState((2.5, 2.5, 2.5)), rot_params,
                     (0.5, 0.5, 0.0), 0.55, 80.0, "exclusive",
                     (True, True, False))
 vector = (0.5, 0.5, 0.0)
@@ -245,18 +208,18 @@ check("正交分量与方向向量垂直",
               for i in range(3))) < 1e-12,
       rot.log.orthogonal_component)
 max_angle = am.event_step(
-    am.AxisState((2.5, 2.5, 2.5), 1.0),
+    am.AxisState((2.5, 2.5, 2.5)),
     _params(inbound_feedback_gain=-3.0, outbound_feedback_gain=3.0,
             action_point_strength=1.0),
     (1.0, 1.0, 1.0), 0.55, 80.0, "natural").log.rotation_angle
 check("单步旋转角不超过上限",
       max_angle <= am.MAX_ROTATION_ANGLE + 1e-12, max_angle)
 
-# ---------------- 8. 拆分不变性 ----------------
+# ---------------- 7. 拆分不变性 ----------------
 
-dir_wide = am.event_step(am.AxisState((2.5, 2.5, 2.5), 1.0), rot_params,
+dir_wide = am.event_step(am.AxisState((2.5, 2.5, 2.5)), rot_params,
                          (1.0, 0.0, 0.0), 0.4, 80.0, "natural")
-dir_split = am.event_step(am.AxisState((2.5, 2.5, 2.5), 1.0), rot_params,
+dir_split = am.event_step(am.AxisState((2.5, 2.5, 2.5)), rot_params,
                           (1.0, 0.0, 0.0), 0.1, 80.0, "natural")
 check("方向旋转角与作用方向量与步长无关",
       dir_wide.log.rotation_angle == dir_split.log.rotation_angle
@@ -264,7 +227,7 @@ check("方向旋转角与作用方向量与步长无关",
 neutral = _params()
 ends = []
 for n in (1, 2, 4):
-    st = am.AxisState((2.5, 2.5, 2.5), 1.0)
+    st = am.AxisState((2.5, 2.5, 2.5))
     for _ in range(n):
         st = am.event_step(st, neutral, (1.0, 0.0, 0.0),
                            0.4 / n, 50.0).state
@@ -273,9 +236,9 @@ check("无反馈时段落拆分位移完全一致",
       _vec_close(ends[0], ends[1], 1e-12)
       and _vec_close(ends[0], ends[2], 1e-12), ends)
 
-# ---------------- 9. 位移上限、贴边余量 ----------------
+# ---------------- 8. 位移上限、贴边余量 ----------------
 
-cap_state = am.AxisState((2.5, 2.5, 2.5), 3.0)
+cap_state = am.AxisState((2.5, 2.5, 2.5))
 cap_res = am.event_step(
     cap_state,
     _params(personality_strength=0.0, inbound_feedback_gain=-3.0),
@@ -283,35 +246,18 @@ cap_res = am.event_step(
 check("单轴单步位移受上限 0.5 限制",
       close(cap_res.state.coordinates[0] - 2.5, 0.5, 1e-12),
       cap_res.state.coordinates[0] - 2.5)
-edge_state = am.AxisState((4.3, 2.5, 2.5), 1.0)
+edge_state = am.AxisState((4.3, 2.5, 2.5))
 edge_res = am.event_step(
     edge_state, _params(), (1.0, 0.0, 0.0), 1.0, 50.0)
 check("贴近上限时按余量线性减速",
       close(edge_res.state.coordinates[0] - 4.3, 0.2, 1e-12),
       edge_res.state.coordinates[0] - 4.3)
 
-# ---------------- 10. 推进率不冻结 ----------------
-
-freeze_params = _params(
-    inbound_feedback_gain=3.0, outbound_feedback_gain=0.0,
-    personality_strength=0.0, resting_rate=1.0)
-st = am.AxisState((2.5, 2.5, 2.5), 1.0)
-min_rate = st.progress_rate
-for _ in range(200):
-    res = am.event_step(st, freeze_params, (0.0, 1.0, 1.0), 1.05, 50.0)
-    st = res.state
-    min_rate = min(min_rate, st.progress_rate)
-check("持续负反馈下推进率不冻结且守住下限",
-      min_rate >= am.MIN_PROGRESS_RATE_RATIO - 1e-12
-      and st.progress_rate > 0.0,
-      (min_rate, st.progress_rate))
-
-# ---------------- 11. 闲置回落与低行动点增强 ----------------
+# ---------------- 9. 闲置回落与低行动点增强 ----------------
 
 idle_params = am.AxisParams(
-    baseline=(1.0, None, 4.0), personality_strength=2.0,
-    resting_rate=1.0)
-idle_state = am.AxisState((3.5, 1.2, 2.0), 0.5)
+    baseline=(1.0, None, 4.0), personality_strength=2.0)
+idle_state = am.AxisState((3.5, 1.2, 2.0))
 tick = am.idle_tick(idle_state, idle_params)
 falloff = am.idle_falloff_ratio(2.0)
 check("闲置按回落比例向已定基线回落",
@@ -322,9 +268,6 @@ check("闲置按回落比例向已定基线回落",
       tick.state.coordinates)
 check("未定轴闲置不动", tick.state.coordinates[1] == 1.2,
       tick.state.coordinates[1])
-check("闲置推进率向静息值恢复 20%",
-      close(tick.state.progress_rate, 0.5 + (1.0 - 0.5) * 0.2, 1e-12),
-      tick.state.progress_rate)
 settle_hi = am.settle_idle(
     idle_state, idle_params, 2, action_points=50.0)
 settle_lo = am.settle_idle(
@@ -338,15 +281,14 @@ zero_min = am.settle_idle(
     idle_state, idle_params, 0, action_points=20.0)
 check("0 分钟且 AP<50 仍执行一次额外回落",
       len(zero_min.ticks) == 1 and zero_min.ticks[0].extra)
-static_params = am.AxisParams(
-    baseline=(None, None, None), resting_rate=0.0)
+static_params = am.AxisParams(baseline=(None, None, None))
 static_settle = am.settle_idle(
-    am.AxisState((3.0, 3.0, 3.0), 0.0), static_params, 5, 50.0)
-check("全未定且静息值为 0 的静态角色闲置不动",
-      static_settle.state == am.AxisState((3.0, 3.0, 3.0), 0.0),
+    am.AxisState((3.0, 3.0, 3.0)), static_params, 5, 50.0)
+check("全未定轴闲置不动",
+      static_settle.state == am.AxisState((3.0, 3.0, 3.0)),
       static_settle.state)
 
-# ---------------- 12. 参数校验 ----------------
+# ---------------- 10. 参数校验 ----------------
 
 bad = 0
 try:
@@ -365,7 +307,7 @@ except ValueError:
     bad += 1
 check("非法向量长度/模式/允许轴掩码均报错", bad == 3, bad)
 
-# ---------------- 13. RHC：旋转释放 + 切向螺旋场 ----------------
+# ---------------- 11. RHC：旋转释放 + 切向螺旋场 ----------------
 
 def _rhc_params(**kw):
     return _params(rhc=am.RhcParams(**kw))
@@ -373,7 +315,7 @@ def _rhc_params(**kw):
 # 默认关闭：与无 rhc 的同参数逐位一致
 base_p = _params()
 off_p = _rhc_params()
-st = am.AxisState((2.2, 3.1, 1.4), 1.2)
+st = am.AxisState((2.2, 3.1, 1.4))
 for eff, step, ap, mode, allowed in [
         ((0.5, 0.3, -0.2), 0.4, 80.0, "natural", None),
         ((-0.4, 0.7, 0.0), 0.55, 20.0, "exclusive", (True, False, True))]:
@@ -422,7 +364,7 @@ check("abs_torque 让负向事件参与旋转",
 # 切向场：启用后 applied_effect 偏离纯旋转方向，且仍守 L1 / 边界 / 独占轴
 field_p = _rhc_params(enabled=True, release=7.5, cap_deg=110.0,
                       alpha_t=1.0, alpha_a=0.15, blend=0.6)
-field_st = am.AxisState((3.6, 2.4, 1.1), 1.5)
+field_st = am.AxisState((3.6, 2.4, 1.1))
 field_res = am.event_step(field_st, field_p, torque_effect, 0.4)
 check("切向场改变作用方向",
       _angle_deg(field_res.log.applied_effect,

@@ -1,10 +1,10 @@
 """演化模型退化模拟脚本（三轴 2.x 影子验证 / 旧两轴二阶退化，``--model`` 切换）。
 
-``--model axes``（默认）——三轴状态模型（接触/示人/俯视 + 共享推进率 + 派生破坏）：
+``--model axes``（默认）——三轴状态模型（接触/示人/俯视 + 派生破坏）：
 性格读 ``developer_tools/axis_personalities.py`` 的影子表（机械迁移 + 人工微调），
 模拟走 ``StateService`` 五个三轴门面；事件效果用占位向量（非真实语料），mode 按
-25% 取 exclusive。退化口径：NaN/Inf、坐标与 P 越界、推进率冻结、坐标贴边/静止、
-派生破坏不可复算。这是设计稿 §8.1 的影子验证，**不接游戏调用侧**。
+25% 取 exclusive。退化口径：NaN/Inf、坐标越界、坐标贴边/静止、派生破坏不可复算。
+这是设计稿 §8.1 的影子验证，**不接游戏调用侧**。
 
 ``--model old``——旧两轴模型：对**角点 + 默认性格表**两套预设持续模拟各类行为
 （报告步进、地标切换、副本演化、闲置衰减、离线恢复、负向演化），追踪介入度/破坏性
@@ -36,23 +36,27 @@
     python developer_tools/evolution_dump.py --only 温柔,沉溺      # 只跑指定性格
     python developer_tools/evolution_dump.py --steps 2000 --seed 42
     python developer_tools/evolution_dump.py --trajectory 60       # 短步数逐事件轨迹
+    python developer_tools/evolution_dump.py --rhc on      # RHC + 角色级探索深度
+    python developer_tools/evolution_dump.py --rhc abs     # RHC 绝对力矩实验臂
     python developer_tools/evolution_dump.py --pack my_pack        # 带静态行为包模拟
     python developer_tools/evolution_dump.py --list-packs          # 看有哪些包 / 表
     python developer_tools/evolution_dump.py --list-hooks          # 看行为包能接管哪些 key
 
 输出：坐标跟踪图（PNG）+ 退化检测报告（report.md），写入 ``--out`` 目录
-（默认 ``developer_tools/_out/evolution/``；axes 模式嵌一层 ``axes/``，带
-``--pack`` / ``--world`` 时再嵌一层 ``pack_<名>/``）。该目录不入库。
+（默认 ``developer_tools/_out/evolution/``；axes 模式嵌 ``axes/rhc_<臂>/``，
+带 ``--pack`` / ``--world`` 时再嵌一层 ``pack_<名>/``）。该目录不入库。
 
 依赖：matplotlib（本工具私有，故意不在 requirements.txt）——缺了会提示安装命令。
 """
 
 import argparse
+import math
 import os
 import random
 import re
+import statistics as st
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Optional
 
@@ -141,6 +145,18 @@ def check_axis_effect_pool(pool=None, tol: float = 1e-12) -> tuple:
 AXIS_STEP_SIZES = (0.15, 0.35, 0.55, 0.85, 1.05)
 AXIS_EXCLUSIVE_RATIO = 0.25
 AXIS_AP_NEUTRAL = axis_model.NEUTRAL_ACTION_POINTS
+
+# RHC 臂：off 关闭；on 为采纳配置（纯切向螺旋场 + 角色 explore_depth 作为
+# 轴向分量 alpha_a）；abs 为可选实验臂（abs 激活量重算力矩）。
+RHC_PRESETS = {
+    "off": axis_model.RhcParams(),
+    "on": axis_model.RhcParams(
+        enabled=True, release=7.5, cap_deg=110.0,
+        alpha_t=1.0, blend=0.6),
+    "abs": axis_model.RhcParams(
+        enabled=True, release=7.5, cap_deg=110.0, abs_torque=True,
+        alpha_t=1.0, blend=0.6),
+}
 
 # ==================== 性格预设 ====================
 # ``Personality`` 的参数列（预设 dict 里除 key/name/source/... 之外，正好是这 7 个）。
@@ -353,8 +369,9 @@ def select_axis_presets(group: str, only: str) -> list:
 def axis_params_for(preset: dict) -> tuple:
     """把影子表的一行转成 (AxisParams, 警告列表)。
 
-    表是手改的影子数据，可能越界（例如 p0<0）。这里**夹取到合法域**并把
-    每个越界项写进警告，既不让非法值悄悄进模型，也不让它把模拟带崩。
+    表是手改的影子数据，可能越界；这里**夹取到合法域**并把每个越界项
+    写进警告。角色的 ``explore_depth`` 写入 RHC 轴向分量 ``alpha_a``；
+    RHC 臂由 preset 的 ``rhc`` 携带（默认 off）。
     """
     row = preset["axis_row"]
     warnings = []
@@ -372,13 +389,18 @@ def axis_params_for(preset: dict) -> tuple:
         clamp(f"基线[{axis_model.AXIS_NAMES[i]}]", value,
               axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE)
         for i, value in enumerate(row["baseline"]))
+    rhc = preset.get("rhc", RHC_PRESETS["off"])
+    # 探索深度（角色级）：带符号写入 RHC 轴向分量 alpha_a；RHC 关闭时该值
+    # 不参与计算。越界按 [-0.5, 0.5] 夹取并记警告。
+    depth = clamp("探索深度", row.get("explore_depth", 0.0), -0.5, 0.5)
+    rhc = replace(rhc, alpha_a=depth)
     params = axis_model.AxisParams(
         baseline=baseline,
         inbound_feedback_gain=clamp("r_in", row["r_in"], -3.0, 3.0),
         outbound_feedback_gain=clamp("r_out", row["r_out"], -3.0, 3.0),
         personality_strength=clamp("sigma", row["sigma"], 0.0, 5.0),
-        resting_rate=clamp("p0", row["p0"], 0.0, axis_model.MAX_PROGRESS_RATE),
         action_point_strength=clamp("gamma", row["gamma"], 0.0, 1.0),
+        rhc=rhc,
     )
     return params, warnings
 
@@ -417,7 +439,7 @@ EVOLUTION_UNCALLABLE = (
 # 三轴模式（--model axes）实际调用的钩子：五个新门面 + AP 三件套。
 # axis_params_from_personality 不经此路径（性格来自影子表），列入未调用说明。
 AXIS_SIMULATED_HOOKS = (
-    ("StateService.axis_initial_state", "三轴：出生坐标/推进率"),
+    ("StateService.axis_initial_state", "三轴：出生坐标"),
     ("StateService.axis_event_step", "三轴：报告/地标/副本事件步进"),
     ("StateService.axis_settle_idle", "三轴：闲置/离线回落（含低行动点额外拍）"),
     ("StateService.axis_derived_destruction", "三轴：派生破坏复算"),
@@ -830,6 +852,7 @@ def _axis_event(sim, rng, rule, events, step_index, phase,
         events.append({
             "step_index": step_index, "phase": phase, "source": rule,
             "mode": log.mode, "effect": tuple(log.normalized_effect),
+            "applied": tuple(log.applied_effect),
             "applied_effect": tuple(log.applied_effect),
             "effect_label": dict(AXIS_EFFECTS).get(effect, ""),
             "step_size": step_size, "rotation_angle": log.rotation_angle,
@@ -838,7 +861,6 @@ def _axis_event(sim, rng, rule, events, step_index, phase,
             "dc": result.state.coordinates[0] - before.coordinates[0],
             "de": result.state.coordinates[1] - before.coordinates[1],
             "dr": result.state.coordinates[2] - before.coordinates[2],
-            "p": before.progress_rate, "dp": result.state.progress_rate - before.progress_rate,
             "d": parts["d_before"], "dd": parts["dd"],
             "dd_contact": parts["dd_contact"], "dd_regard": parts["dd_regard"],
             "gate_out": parts["gate_out"],
@@ -942,13 +964,11 @@ def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
         history.append({
             "step": i, "phase": phase,
             "contact": coords[0], "exposure": coords[1], "regard": coords[2],
-            "progress_rate": sim.axis_state.progress_rate,
             "destruction": destruction,
             "d_before": parts["d_before"], "dd": parts["dd"],
             "dd_contact": parts["dd_contact"], "dd_regard": parts["dd_regard"],
             "gate_out": parts["gate_out"],
             "action_points": sim.action_points,
-            "p0": sim.params.resting_rate,
             "outbound": sim.params.outbound_feedback_gain,
             "neg_evolved": neg_evolved,
         })
@@ -1040,8 +1060,7 @@ def detect_degeneracy(history) -> list:
 def detect_axis_degeneracy(history) -> list:
     """三轴退化检测：对应设计稿 §4.5 五条自限 + 数值异常。
 
-    检查：NaN/Inf、坐标/P 越界、推进率冻结（P 贴 floor）、坐标长期贴边、
-    坐标静止、派生破坏可复算。静态角色（p0=0）的 P=0 与坐标静止不算退化。
+    检查：NaN/Inf、坐标越界、坐标长期贴边、坐标静止、派生破坏可复算。
     """
     issues = []
     tail_len = min(200, len(history))
@@ -1053,29 +1072,17 @@ def detect_axis_degeneracy(history) -> list:
 
     bads = [h["step"] for h in history
             if any(bad(h[k]) for k in ("contact", "exposure", "regard",
-                                       "progress_rate", "destruction"))]
+                                       "destruction"))]
     if bads:
         issues.append(f"出现 NaN/Inf（首次 step {bads[0]}）")
 
-    # 有界：坐标与推进率（门面已夹取，这里反查是否有漏网）
+    # 有界：坐标（门面已夹取，这里反查是否有漏网）
     out = [h["step"] for h in history
            if any(h[k] < axis_model.MIN_COORDINATE - 1e-9
                   or h[k] > axis_model.MAX_COORDINATE + 1e-9
-                  for k in ("contact", "exposure", "regard"))
-           or h["progress_rate"] < -1e-9
-           or h["progress_rate"] > axis_model.MAX_PROGRESS_RATE + 1e-9]
+                  for k in ("contact", "exposure", "regard"))]
     if out:
-        issues.append(f"坐标/推进率越界（首次 step {out[0]}）")
-
-    # 推进率冻结：非静态角色 P 长期贴 floor（<=1.05×floor）视为异常；
-    # 静态角色（p0=0）的 P 本来就该是 0，跳过
-    if history[0].get("p0", 1.0) > 0:
-        rate = [h["progress_rate"] for h in history]
-        floors = [h["p0"] * axis_model.MIN_PROGRESS_RATE_RATIO for h in history]
-        freeze = [r <= floor * 1.05 + 1e-9 for r, floor in zip(rate, floors)]
-        idx = _onset(freeze)
-        if idx is not None:
-            issues.append(f"推进率冻结：P 长期贴下限，始于 {_describe(history, idx)}")
+        issues.append(f"坐标越界（首次 step {out[0]}）")
 
     # 坐标长期贴边（三轴分别查）
     for i, label in enumerate(AXIS_LABELS):
@@ -1083,16 +1090,13 @@ def detect_axis_degeneracy(history) -> list:
         for edge in (axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE):
             onset = _onset([abs(v - edge) < 1e-6 for v in series])
             if onset is not None:
-                # 静态角色（p0=0）不参与回落，贴边由基线设定，不算退化
-                if history[-1].get("p0", 1.0) == 0.0:
-                    continue
                 ratio = sum(1 for v in series[-tail_len:]
                             if abs(v - edge) < 1e-6) / tail_len
                 issues.append(f"{label}长期贴边 {edge}（末段占比 {ratio:.0%}，"
                               f"始于 {_describe(history, onset)}）")
                 break
 
-    # 坐标静止：连续 50 步三轴完全不动（静态角色跳过）
+    # 坐标静止：连续 50 步三轴完全不动
     static = []
     for i in range(len(history)):
         if i == 0:
@@ -1101,8 +1105,8 @@ def detect_axis_degeneracy(history) -> list:
         cur, prev = history[i], history[i - 1]
         static.append(all(abs(cur[k] - prev[k]) < 1e-12 for k in AXIS_KEYS))
     onset = _onset(static)
-    if onset is not None and history[onset].get("p0", 1.0) > 0:
-        issues.append(f"坐标静止：连续 50 步三轴不变且静息推进率非零，"
+    if onset is not None:
+        issues.append(f"坐标静止：连续 50 步三轴不变，"
                       f"始于 {_describe(history, onset)}")
 
     # 派生破坏可复算：每步从坐标与出射增益重算，和历史行对比
@@ -1123,6 +1127,27 @@ def _preset_ident(preset: dict) -> str:
     if preset["key"] == preset["name"]:
         return preset["name"]
     return f"{preset['name']}·{preset['key']}"
+
+
+def _explore_depth_stats(preset: dict, history: list) -> tuple:
+    """探索深度诊断：(角色字段值, 实际 alpha_a, 有符号偏移, 三轴各有符号偏移)。
+
+    有符号偏移 = 轨迹（去前 20% 预热带）相对基线的均值，基线 None 轴取 2.5。
+    正值=整体趋向高坐标、负值=趋向低坐标；这是"探索深度"语义的直接观测量。
+    """
+    row = preset["axis_row"]
+    ed_field = float(row.get("explore_depth", 0.0))
+    alpha_a = max(-0.5, min(0.5, ed_field))
+    base = tuple(2.5 if b is None else float(b) for b in row["baseline"])
+    warm = len(history) // 5
+    series = ([], [], [])
+    for h in history[warm:]:
+        for i, key in enumerate(("contact", "exposure", "regard")):
+            series[i].append(h[key] - base[i])
+    per_axis = tuple(st.mean(s) if s else 0.0 for s in series)
+    all_vals = [v for s in series for v in s]
+    signed = st.mean(all_vals) if all_vals else 0.0
+    return ed_field, alpha_a, signed, per_axis
 
 
 def _source_tag(preset: dict) -> str:
@@ -1256,18 +1281,20 @@ def plot_overview(results, out_dir: Path, profile: dict,
 def _axis_params_title(preset: dict) -> str:
     row = preset["axis_row"]
     base = tuple("未定" if v is None else f"{v:g}" for v in row["baseline"])
+    depth = float(row.get("explore_depth", 0.0))
     return (f"基线=({base[0]},{base[1]},{base[2]}) r_in={row['r_in']:g} "
-            f"r_out={row['r_out']:g} sigma={row['sigma']:g} p0={row['p0']:g} "
-            f"gamma={row['gamma']:g}")
+            f"r_out={row['r_out']:g} sigma={row['sigma']:g} "
+            f"gamma={row['gamma']:g} 探索深度={depth:+.2f} "
+            f"RHC={preset.get('rhc_arm', 'off')}")
 
 
 def plot_character_axes(preset, history, out_dir: Path, profile: dict,
                         pack: Optional[BehaviorPackInfo] = None) -> Path:
-    """三轴角色图：三轴坐标 / 推进率 P / 派生破坏 d / Δd 双轴分解 / 行动点。"""
+    """三轴角色图：三轴坐标 / 派生破坏 d / Δd 双轴分解 / 行动点。"""
     steps = [h["step"] for h in history]
-    fig, axes = plt.subplots(5, 1, figsize=(12, 13), sharex=True,
-                             gridspec_kw={"height_ratios": [3, 1.4, 1.4, 2.0, 1.2]})
-    a1, a2, a3, a4, a5 = axes
+    fig, axes = plt.subplots(4, 1, figsize=(12, 11.5), sharex=True,
+                             gridspec_kw={"height_ratios": [3, 1.4, 2.0, 1.2]})
+    a1, a3, a4, a5 = axes
     colors = ("#c0392b", "#2471a3", "#8e44ad")
 
     _shade_phases(a1, history)
@@ -1282,15 +1309,6 @@ def plot_character_axes(preset, history, out_dir: Path, profile: dict,
     a1.set_title(f"{_preset_ident(preset)}（{_source_tag(preset)}｜{profile['label']}"
                  f"{pack_note}）三轴演化轨迹  {_axis_params_title(preset)}", fontsize=10)
     a1.legend(loc="upper right", fontsize=9, ncols=3)
-
-    _shade_phases(a2, history)
-    a2.plot(steps, [h["progress_rate"] for h in history], color="#e67e22", lw=1.1,
-            label="推进率 P")
-    a2.axhline([h["p0"] for h in history][0], color="#c0392b", ls=":", lw=0.9,
-               label="静息 P0")
-    a2.axhline(axis_model.MAX_PROGRESS_RATE, color="gray", ls="--", lw=0.8)
-    a2.set_ylabel("推进率")
-    a2.legend(loc="upper right", fontsize=9, ncols=2)
 
     _shade_phases(a3, history)
     a3.plot(steps, [h["destruction"] for h in history], color="#16a085", lw=1.1,
@@ -1362,6 +1380,76 @@ def plot_overview_axes(results, out_dir: Path, profile: dict,
     fig.suptitle(f"各性格三轴坐标总览（{profile['label']}{pack_note}，共 {n} 条）")
     fig.tight_layout()
     out = _savefig(fig, out_dir / "track_overview.png")
+    plt.close(fig)
+    return out
+
+
+def _axis_occupancy(history) -> tuple:
+    """0.5 一格的 8×8 占用格数与 Shannon 熵（bit），用于图样诊断。"""
+    bins = 8
+    counts = [[0] * bins for _ in range(bins)]
+    for h in history:
+        i = min(bins - 1, max(0, int((h["contact"] - 0.5) / 0.5)))
+        j = min(bins - 1, max(0, int((h["regard"] - 0.5) / 0.5)))
+        counts[j][i] += 1
+    total = sum(sum(row) for row in counts)
+    cells = sum(1 for row in counts for value in row if value > 0)
+    entropy = 0.0
+    for row in counts:
+        for value in row:
+            if value:
+                p = value / total
+                entropy -= p * math.log2(p)
+    return cells, entropy
+
+
+def plot_pattern_overview_axes(results, out_dir: Path, profile: dict,
+                               pack: Optional[BehaviorPackInfo] = None,
+                               ncols: int = 3) -> Path:
+    """性格图样总览：接触×俯视散点按示人着色，标注占用格数与熵。
+
+    RHC 的目标不是把同一图样平移，而是让不同角色在相平面里走出不同形状；
+    这张图与 report.md 的图样诊断表一起用来肉眼判断该目标是否达成。
+    """
+    n = len(results)
+    ncols = max(1, min(ncols, n))
+    nrows = (n + ncols - 1) // ncols
+    fig, axes_grid = plt.subplots(nrows, ncols, figsize=(4.6 * ncols, 4.0 * nrows),
+                                  squeeze=False)
+    axes = list(axes_grid.ravel())
+    for ax, (preset, history, _) in zip(axes, results):
+        cells, entropy = _axis_occupancy(history)
+        sc = ax.scatter([h["contact"] for h in history],
+                        [h["regard"] for h in history],
+                        c=[h["exposure"] for h in history], cmap="viridis",
+                        vmin=0.5, vmax=4.5, s=5, alpha=0.45)
+        base = preset["axis_row"]["baseline"]
+        bc = 2.5 if base[0] is None else float(base[0])
+        br = 2.5 if base[2] is None else float(base[2])
+        ax.scatter([bc], [br], marker="*", s=130, color="#e74c3c",
+                   edgecolor="white", zorder=3, label="基线锚点")
+        ax.set_xlim(0.5, 4.5)
+        ax.set_ylim(0.5, 4.5)
+        ax.set_aspect("equal")
+        ax.set_xticks((0.5, 1.5, 2.5, 3.5, 4.5))
+        ax.set_yticks((0.5, 1.5, 2.5, 3.5, 4.5))
+        ax.grid(color="#dfe4e6", lw=0.6)
+        ax.set_xlabel("接触")
+        ax.set_ylabel("俯视")
+        ax.set_title(f"{_preset_ident(preset)}｜格 {cells} 熵 {entropy:.2f}bit",
+                     fontsize=9)
+        ax.legend(loc="upper left", fontsize=7)
+    for ax in axes[n:]:
+        ax.axis("off")
+    if results:
+        cax = fig.add_axes([0.925, 0.12, 0.016, 0.74])
+        fig.colorbar(sc, cax=cax, label="示人（颜色）")
+    pack_note = f"｜行为包 {pack.tag}" if pack else ""
+    arm = results[0][0].get("rhc_arm", "off") if results else "off"
+    fig.suptitle(f"性格图样：接触×俯视（RHC={arm}，{profile['label']}{pack_note}）",
+                 y=0.995)
+    fig.tight_layout(rect=(0.0, 0.0, 0.91, 0.96))
+    out = _savefig(fig, out_dir / "pattern_overview.png")
     plt.close(fig)
     return out
 
@@ -1472,7 +1560,13 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
             warned.append(f"- {preset['name']}：" + "；".join(warnings))
     warn_block = (["## 参数校验提示", ""] + warned + [""] ) if warned else []
 
+    ed_note = ("角色 explore_depth 写入 RHC 轴向分量 alpha_a，"
+               "正值趋向高坐标、负值趋向低坐标（仅 RHC 启用臂生效）"
+               if getattr(args, "rhc", "off") != "off" else
+               "RHC 关闭，alpha_a 不参与计算（角色表仍保留 explore_depth 字段）")
     lines = ["# 三轴状态模型影子模拟报告", "",
+             f"- RHC 臂：`{args.rhc}`（默认 off 与旧行为逐位一致）",
+             f"- 探索深度：{ed_note}",
              "- 性格数据来源：`developer_tools/axis_personalities.py`（影子表，非游戏 CSV），"
              "参数经 `StateService.axis_params_from_personality` 机械迁移后人工微调",
              "- 事件效果：**正负成对占位向量**（零均值；单轴/双轴推拉，非真实语料标注），"
@@ -1491,9 +1585,9 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
     lines += pack_report_lines(pack)
     lines += warn_block
     lines += [
-        "| 角色 | 来源 | 末段接触 | 末段示人 | 末段俯视 | 末段P | 末段破坏d | "
+        "| 角色 | 来源 | 末段接触 | 末段示人 | 末段俯视 | 末段破坏d | "
         "Δd净 | 接触贡献 | 俯视贡献 | 出射门控 | 参数 | 结论 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for preset, history, issues in results:
         last = history[-1]
         verdict = "✅ 未检出退化" if not issues else "⚠️ " + "；".join(issues)
@@ -1504,9 +1598,40 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
         lines.append(
             f"| {_preset_ident(preset)} | {_source_tag(preset)} "
             f"| {last['contact']:.2f} | {last['exposure']:.2f} | {last['regard']:.2f} "
-            f"| {last['progress_rate']:.2f} | {last['destruction']:.2f} "
+            f"| {last['destruction']:.2f} "
             f"| {net:+.2f} | {dc:+.2f} | {dr:+.2f} | {gate:.2f} "
             f"| {_axis_params_title(preset)} | {verdict} |")
+
+    # 图样诊断：RHC 的目标是让角色走出不同形状，而不是只平移同一图样
+    lines += ["", "## 图样诊断（接触×俯视）", "",
+              "| 角色 | 占用格 | 熵(bit) | 末段贴边率 |",
+              "|---|---|---|---|"]
+    for preset, history, _ in results:
+        cells, entropy = _axis_occupancy(history)
+        tail = history[-min(200, len(history)):]
+        edge_hits = sum(
+            1 for h in tail
+            for key in ("contact", "regard")
+            if abs(h[key] - axis_model.MIN_COORDINATE) < 1e-6
+            or abs(h[key] - axis_model.MAX_COORDINATE) < 1e-6)
+        edge_ratio = edge_hits / (2 * len(tail))
+        lines.append(
+            f"| {_preset_ident(preset)} | {cells} | {entropy:.3f} "
+            f"| {edge_ratio:.1%} |")
+
+    # 探索深度诊断：坐标相对基线的有符号偏移，正值=趋向高坐标、负值=趋向低坐标
+    lines += ["", "## 探索深度诊断（坐标相对基线偏移）", "",
+              "> 有符号偏移 = 轨迹（去预热带）减基线的均值；正=越探越高、负=越探越抽离。"
+              "角色 explore_depth 写入 RHC 轴向分量 alpha_a（仅 RHC 启用时生效）。",
+              "",
+              "| 角色 | 探索深度字段 | 实际alpha_a | 有符号偏移 | 接触偏移 | 示人偏移 | 俯视偏移 |",
+              "|---|---|---|---|---|---|---|"]
+    for preset, history, _ in results:
+        ed_field, alpha_a, signed, per_axis = _explore_depth_stats(preset, history)
+        lines.append(
+            f"| {_preset_ident(preset)} | {ed_field:+.2f} | {alpha_a:+.2f} "
+            f"| {signed:+.3f} | {per_axis[0]:+.3f} | {per_axis[1]:+.3f} "
+            f"| {per_axis[2]:+.3f} |")
 
     # 破坏性变化分解：按阶段归因，看 d 的变化究竟由谁带来、往哪个方向走
     lines += ["", "## 破坏性变化分解（Δd）", "",
@@ -1545,11 +1670,10 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
         lines.append(f"| {_preset_ident(preset)} | " + " | ".join(cells) + " |")
 
     lines += ["",
-              "> 判定口径：NaN/Inf、坐标[0.5,4.5]与推进率[0,3]越界、"
-              "推进率贴下限冻结、坐标长期贴边（末段占比）、连续 50 步坐标静止、"
+              "> 判定口径：NaN/Inf、坐标[0.5,4.5]越界、"
+              "坐标长期贴边（末段占比）、连续 50 步坐标静止、"
               "派生破坏不可复算。末段 = 最后 200 步。",
               ">",
-              "> 静态角色（p0=0）的 P=0 与基线贴边是性格设定，不算退化。",
               "> 本工具是机制影子验证：真实手感须待描述/副本 effect 语料迁移后重跑。"]
     out = out_dir / "report.md"
     out.write_text("\n".join(lines), encoding="utf-8")
@@ -1654,9 +1778,10 @@ def write_trajectory_report(results, out_dir: Path, args, profile_key: str,
 
 def plot_trajectory_axes(preset, events, out_dir: Path, profile: dict,
                          pack: Optional[BehaviorPackInfo] = None) -> Path:
-    """三轴短步数轨迹：左=接触×俯视相平面，中=三轴增量，右=Δd 双轴分解。"""
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(17, 5.6),
-                                       gridspec_kw={"width_ratios": [1, 1.3, 1.3]})
+    """三轴短步数轨迹：相平面 / 坐标增量 / Δd 分解 / 输入与实际作用效果。"""
+    fig, (ax1, ax2, ax3, ax4) = plt.subplots(
+        1, 4, figsize=(21, 5.6),
+        gridspec_kw={"width_ratios": [1, 1.3, 1.3, 1.4]})
     ax1.plot([e["c"] for e in events], [e["r"] for e in events],
              color="#bdc3c7", lw=0.8, zorder=1)
     for source in SOURCE_COLORS:
@@ -1707,6 +1832,18 @@ def plot_trajectory_axes(preset, events, out_dir: Path, profile: dict,
     ax3.set_ylabel("派生破坏变化 Δd")
     ax3.set_title("每事件派生破坏变化（接触/俯视分解）")
     ax3.legend(fontsize=8)
+
+    # 输入 effect（虚线）与 RHC 改写后的实际作用（实线）：看事件是否被角色改写
+    for i, label in enumerate(AXIS_LABELS):
+        ax4.plot(idx, [e["effect"][i] for e in events], color=colors[i],
+                 ls="--", lw=0.9, alpha=0.45)
+        ax4.plot(idx, [e["applied"][i] for e in events], color=colors[i],
+                 lw=1.4, label=f"{label} 作用")
+    ax4.axhline(0, color="gray", lw=0.8)
+    ax4.set_xlabel("事件序号")
+    ax4.set_ylabel("效果分量")
+    ax4.set_title("输入 effect（虚） vs 实际作用（实）")
+    ax4.legend(fontsize=8)
     fig.tight_layout()
     out = _savefig(fig, out_dir / f"traj_{preset['key']}.png")
     plt.close(fig)
@@ -1727,24 +1864,50 @@ def write_trajectory_report_axes(results, out_dir: Path, args, profile_key: str,
              "- Δd 按「先动接触、再动俯视」拆分，两段之和严格等于净 Δd；"
              "出射门控取自事件前 d（d 越高 out 权重越大）",
              "",
-             "| 事件 | 角色 | 步 | 来源 | 模式 | 步进 | 效果标签 | 效果(c,e,r) | "
-             "三轴坐标(c,e,r) | Δ(c,e,r) | P→ | 破坏d→ | Δd净 | "
+             "| 事件 | 角色 | 步 | 来源 | 模式 | 步进 | 效果标签 | 输入(c,e,r) | "
+             "作用(c,e,r) | 三轴坐标(c,e,r) | Δ(c,e,r) | 破坏d→ | Δd净 | "
              "接触贡献 | 俯视贡献 | 出射门控 | 转角 | AP |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for preset, events in results:
         for n, e in enumerate(events, 1):
             effect = "/".join(f"{v:g}" for v in e["effect"])
+            applied = "/".join(f"{v:g}" for v in e["applied"])
             coords = "/".join(f"{e[k]:.2f}" for k in ("c", "e", "r"))
             delta = "/".join(f"{e[k]:+.2f}" for k in ("dc", "de", "dr"))
             lines.append(
                 f"| {n} | {_preset_ident(preset)} | {e['step_index']} "
                 f"| {SOURCE_LABELS.get(e['source'], e['source'])} "
                 f"| {e['mode']} | {e['step_size']:.2f} | {e['effect_label']} | {effect} "
-                f"| {coords} | {delta} | {e['p']:.2f}→{e['p'] + e['dp']:.2f} "
+                f"| {applied} | {coords} | {delta} "
                 f"| {e['d']:.2f}→{e['d'] + e['dd']:.2f} "
                 f"| {e['dd']:+.4f} | {e['dd_contact']:+.4f} | {e['dd_regard']:+.4f} "
                 f"| {e['gate_out']:.3f} "
                 f"| {e['rotation_angle']:.3f} | {e['action_points']} |")
+
+    lines += ["", "## 事件响应汇总", "",
+              "> 转角与 cos 对比输入 effect 与 RHC 改写后的作用向量；"
+              "cos 越低说明事件方向被角色/场改写越多（off 下应接近 1）。", "",
+              "| 角色 | 事件数 | 平均转角（度） | 最大转角（度） | 转角>1°占比 | "
+              "cos(输入,作用)均值 | exclusive占比 |",
+              "|---|---|---|---|---|---|---|"]
+    for preset, events in results:
+        angles = [math.degrees(e["rotation_angle"]) for e in events]
+        cosines = []
+        for e in events:
+            inp, applied = e["effect"], e["applied"]
+            norm_in = math.sqrt(sum(a * a for a in inp))
+            norm_ap = math.sqrt(sum(a * a for a in applied))
+            if norm_in < 1e-12 or norm_ap < 1e-12:
+                cosines.append(1.0)
+            else:
+                cosines.append(
+                    sum(a * b for a, b in zip(inp, applied)) / (norm_in * norm_ap))
+        lines.append(
+            f"| {_preset_ident(preset)} | {len(events)} "
+            f"| {sum(angles) / len(angles):.2f} | {max(angles):.2f} "
+            f"| {sum(1 for a in angles if a > 1.0) / len(angles):.0%} "
+            f"| {sum(cosines) / len(cosines):.3f} "
+            f"| {sum(1 for e in events if e['mode'] == 'exclusive') / len(events):.0%} |")
     out = out_dir / "trajectory.md"
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
@@ -1774,6 +1937,11 @@ def main():
     parser.add_argument("--trajectory", type=int, default=0,
                         help="短步数轨迹模式：每角色模拟指定步数，逐事件输出"
                              "坐标移动路径图与逐步数据表（0=关闭）")
+    parser.add_argument("--rhc", type=str, default="off",
+                        choices=tuple(RHC_PRESETS),
+                        help="RHC 臂：off 关闭；on 采纳配置（纯切向螺旋场 + "
+                             "角色 explore_depth 作 alpha_a）；abs 为绝对力矩"
+                             "实验臂（仅 axes 模式生效，默认 off 不改旧档）")
     pack_group = parser.add_mutually_exclusive_group()
     pack_group.add_argument("--pack", type=str, default="",
                             help="先加载行为包再模拟：给 data/packs/behaviors/<名> 下的包名，"
@@ -1803,11 +1971,17 @@ def main():
               f"{bias[1]:+.3f}, {bias[2]:+.3f})")
     if axes_mode:
         presets = select_axis_presets(args.group, args.only)
+        for preset in presets:
+            preset["rhc_arm"] = args.rhc
+            preset["rhc"] = RHC_PRESETS[args.rhc]
+        print(f"[axes] RHC={args.rhc}；角色 explore_depth 写入 alpha_a"
+              "（RHC 关闭时不参与计算）")
         simulate_fn, detect_fn = simulate_axes, detect_axis_degeneracy
         plot_fn, overview_fn = plot_character_axes, plot_overview_axes
         traj_fn, traj_report_fn = plot_trajectory_axes, write_trajectory_report_axes
         report_fn = write_report_axes
         delta_overview_fn = plot_destruction_delta_overview
+        pattern_overview_fn = plot_pattern_overview_axes
     else:
         presets = select_presets(args.group, args.table, args.only)
         simulate_fn, detect_fn = simulate, detect_degeneracy
@@ -1824,7 +1998,7 @@ def main():
                     else [args.profile])
     out_root = args.out / pack.tag if pack else args.out
     if axes_mode:
-        out_root = out_root / "axes"
+        out_root = out_root / "axes" / f"rhc_{args.rhc}"
 
     print(f"\n[{args.model}] 预设 {len(presets)} 条："
           + "、".join(_preset_ident(p) for p in presets))
@@ -1883,6 +2057,8 @@ def main():
         if axes_mode:
             delta_overview = delta_overview_fn(results, out_dir, profile, pack)
             print(f"破坏性变化图: {delta_overview}")
+            pattern_overview = pattern_overview_fn(results, out_dir, profile, pack)
+            print(f"性格图样图: {pattern_overview}")
         if not args.only:
             warn_stale_outputs(out_dir, presets, trajectory=False)
 

@@ -48,9 +48,8 @@ check("入射增益=敏感值、出射增益=-重力",
       close(migrated.inbound_feedback_gain, -1.5)
       and close(migrated.outbound_feedback_gain, -2.0),
       (migrated.inbound_feedback_gain, migrated.outbound_feedback_gain))
-check("个性强度沿用 skip_base_prob、P0=1、γ=0",
+check("个性强度沿用 skip_base_prob、γ=0",
       close(migrated.personality_strength, 4.0)
-      and migrated.resting_rate == 1.0
       and migrated.action_point_strength == 0.0)
 check("None 性格返回全默认参数",
       SS.axis_params_from_personality(None) == am.AxisParams())
@@ -63,14 +62,14 @@ check("潜质为 0 迁移为未定基线 None",
 
 # ---------------- 2. 初始状态委托 ----------------
 
-params = am.AxisParams(baseline=(1.0, None, 4.0), resting_rate=0.5)
+params = am.AxisParams(baseline=(1.0, None, 4.0))
 check("axis_initial_state 与核心模型一致",
       SS.axis_initial_state(params) == am.initial_state(params),
       SS.axis_initial_state(params))
 
 # ---------------- 3. 事件步进逐项委托 ----------------
 
-state = am.AxisState((2.5, 2.5, 2.5), 1.0)
+state = am.AxisState((2.5, 2.5, 2.5))
 effect = (0.5, 0.3, -0.2)
 step = 0.55
 ap = 80.0
@@ -106,15 +105,12 @@ for (rin, rout) in [(-3.0, 3.0), (3.0, -3.0), (0.0, 0.0)]:
         if not (am.MIN_COORDINATE - 1e-12 <= st.coordinates[0]
                 <= am.MAX_COORDINATE + 1e-12):
             bounded = False
-        if not (0.0 - 1e-12 <= st.progress_rate
-                <= am.MAX_PROGRESS_RATE + 1e-12):
-            bounded = False
-check("门面长程步进保持坐标与推进率有界", bounded)
+check("门面长程步进保持坐标有界", bounded)
 
 # ---------------- 4. 闲置结算委托 ----------------
 
-idle_params = am.AxisParams(baseline=(1.0, None, 4.0), resting_rate=1.0)
-idle_state = am.AxisState((3.5, 1.2, 2.0), 0.5)
+idle_params = am.AxisParams(baseline=(1.0, None, 4.0))
+idle_state = am.AxisState((3.5, 1.2, 2.0))
 check("axis_settle_idle 与核心模型逐项相等（AP≥50）",
       SS.axis_settle_idle(idle_state, idle_params, 2, 50.0)
       == am.settle_idle(idle_state, idle_params, 2, 50.0))
@@ -155,7 +151,7 @@ try:
     check("五个新 key 覆盖注册后 resolve 命中", covered)
 
     # 覆盖实现确实被调用：拦截 axis_initial_state 返回固定状态
-    sentinel = am.AxisState((4.0, 4.0, 4.0), 3.0)
+    sentinel = am.AxisState((4.0, 4.0, 4.0))
     rt.override("StateService.axis_initial_state",
                 lambda params: sentinel)
     check("门面调用命中行为包覆盖实现",
