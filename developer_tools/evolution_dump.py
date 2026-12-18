@@ -6,16 +6,15 @@
 25% 取 exclusive。退化口径：NaN/Inf、坐标越界、坐标贴边/静止、派生破坏不可复算。
 这是设计稿 §8.1 的影子验证，**不接游戏调用侧**。
 
-``--model old``——旧两轴模型：对**角点 + 默认性格表**两套预设持续模拟各类行为
+``--model old``——旧两轴模型：对**默认性格表**预设持续模拟各类行为
 （报告步进、地标切换、副本演化、闲置衰减、离线恢复、负向演化），追踪介入度/破坏性
 与二阶量（步长、策略值），检测步长发散/坍缩、坐标贴边、步长符号振荡、坐标静止、NaN/Inf。
 
-预设来源两套，用 ``--group`` 选择：
+预设只取性格表：
 
-- **角点**（``--group corners``）：UI 可设定范围内的极值组合，每条压测单一机制；
-  axes 模式角点来自影子表（旧深度机制退役，note 记录语义漂移）；
-- **默认性格表**（``--group table``）：old 模式读材表组的 ``personalities.csv``
-  （默认内置组 ``data/packs/materials/default``）；axes 模式读影子表性格部分。
+- old 模式读取材表组的 ``personalities.csv``（``--table``，默认内置组
+  ``data/packs/materials/default``）；
+- axes 模式读 ``developer_tools/axis_personalities.py`` 的影子表默认性格部分。
 
 用 ``--pack`` / ``--world`` 可把**行为包**加载进进程内行为运行时后再模拟，用来直接查看
 行为包对演化的覆盖效果（不必开局、不必先建世界包）：
@@ -30,9 +29,8 @@
 ``StateService`` 坐标/步长方法则全部可被覆盖。
 
 用法：
-    python developer_tools/evolution_dump.py                      # 三轴，角点+性格表，400 步
+    python developer_tools/evolution_dump.py                      # 三轴，默认性格表，400 步
     python developer_tools/evolution_dump.py --model old          # 切回旧两轴二阶退化模拟
-    python developer_tools/evolution_dump.py --group corners       # 只跑角点
     python developer_tools/evolution_dump.py --only 温柔,沉溺      # 只跑指定性格
     python developer_tools/evolution_dump.py --steps 2000 --seed 42
     python developer_tools/evolution_dump.py --trajectory 60       # 短步数逐事件轨迹
@@ -164,42 +162,7 @@ PERSONALITY_FIELDS = ("init_intrusion", "init_destruction",
                       "depth_intrusion", "depth_destruction",
                       "sensitivity", "gravity", "skip_base_prob")
 
-SOURCE_CORNER = "角点"
 SOURCE_TABLE = "默认性格表"
-
-# UI 可设定范围的角点（ui/exploration/creation_params_dlg.py 的可设定范围）：
-# 步长 / 敏感 / 重力 ∈ [-3, 3]，个性强度 ∈ [0, 5]，初始坐标 ∈ [0.4, 4.5]。
-# 每条只压一个机制，避免多个极值互相掩盖；``note`` 写清它压的是什么。
-CORNER_PRESETS = [
-    dict(key="corner_all_pos", name="全正角点", note="上界全正 + 满个性强度（恢复最快、衰减为 0）",
-         init_intrusion=2.5, init_destruction=2.5,
-         depth_intrusion=3.0, depth_destruction=3.0, sensitivity=3.0, gravity=3.0,
-         skip_base_prob=5.0),
-    dict(key="corner_all_neg", name="全负角点", note="下界全负 + 近零个性强度（衰减最强）",
-         init_intrusion=3.5, init_destruction=3.5,
-         depth_intrusion=-3.0, depth_destruction=-3.0, sensitivity=-3.0, gravity=-3.0,
-         skip_base_prob=0.5),
-    dict(key="corner_zero_step", name="零步长角点", note="二阶量从 0 起步（敏感/重力照常踢），坐标静止检测的对照",
-         init_intrusion=2.5, init_destruction=2.5,
-         depth_intrusion=0.0, depth_destruction=0.0, sensitivity=3.0, gravity=3.0,
-         skip_base_prob=3.0),
-    dict(key="corner_max_strength", name="满个性强度", note="衰减率 1-1=0：贴边也不衰减",
-         init_intrusion=2.5, init_destruction=2.5,
-         depth_intrusion=1.5, depth_destruction=1.5, sensitivity=3.0, gravity=-3.0,
-         skip_base_prob=5.0),
-    dict(key="corner_min_strength", name="零个性强度", note="衰减率最强：贴边步长几何收敛",
-         init_intrusion=2.5, init_destruction=2.5,
-         depth_intrusion=3.0, depth_destruction=3.0, sensitivity=-3.0, gravity=-3.0,
-         skip_base_prob=0.0),
-    dict(key="corner_opposite_sg", name="敏感重力反号", note="介入度与破坏性反向漂移",
-         init_intrusion=2.5, init_destruction=2.5,
-         depth_intrusion=3.0, depth_destruction=3.0, sensitivity=3.0, gravity=-3.0,
-         skip_base_prob=5.0),
-    dict(key="corner_edge_init", name="初始坐标贴边", note="开局即贴 4.5 / 0.5，立刻进入衰减路径",
-         init_intrusion=4.5, init_destruction=0.5,
-         depth_intrusion=3.0, depth_destruction=-3.0, sensitivity=3.0, gravity=-3.0,
-         skip_base_prob=5.0),
-]
 
 # 行为阶段（权重为每步抽样概率；offline 为周期性整块插入）
 PHASE_REPORT = "报告步进"
@@ -242,18 +205,12 @@ def make_snapshot(preset: dict) -> CharacterSnapshot:
     return state
 
 
-# ==================== 预设集合：角点 + 默认性格表 ====================
-
-def build_corner_presets() -> list:
-    """返回 UI 范围角点预设（拷贝一份，避免调用方就地改写模块常量）。"""
-    return [dict(p, source=SOURCE_CORNER) for p in CORNER_PRESETS]
-
+# ==================== 预设集合：默认性格表 ====================
 
 def build_table_presets(table: str) -> list:
     """从取材表组（data/packs/materials/<table>/personalities.csv）逐条构造预设。
 
-    读不到表时返回空列表——由调用方决定是报错还是跳过（--group table 显式要求时
-    会在 select_presets 里报错并列出可用组名）。
+    读不到表时返回空列表，由 select_presets 报错并列出可用组名。
     """
     repo = PersonalityRepo(group=table)
     presets = []
@@ -280,22 +237,14 @@ def available_personality_tables() -> list:
     return PersonalityRepo(group=DEFAULT_MATERIAL_TABLE).get_groups()
 
 
-def select_presets(group: str, table: str, only: str) -> list:
-    """按来源（角点 / 性格表 / 两者）与 --only 挑出本次要跑的预设。"""
-    presets = []
-    if group in ("corners", "all"):
-        presets += build_corner_presets()
-    if group in ("table", "all"):
-        table_presets = build_table_presets(table)
-        if not table_presets:
-            message = (f"取材表组 '{table}' 读不到或为空"
-                       f"（目录 {os.path.dirname(PersonalityRepo(group=table).resolve())}），"
-                       f"可用组：{available_personality_tables() or '（无）'}")
-            if group == "table":
-                raise SystemExit(message)
-            print(f"⚠️  {message}\n    本次只跑角点。")
-        presets += table_presets
-    presets = _dedupe_keys(presets)
+def select_presets(table: str, only: str) -> list:
+    """挑出本次要跑的取材表性格预设（--only 可按性格名筛选）。"""
+    presets = _dedupe_keys(build_table_presets(table))
+    if not presets:
+        raise SystemExit(
+            f"取材表组 '{table}' 读不到或为空"
+            f"（目录 {os.path.dirname(PersonalityRepo(group=table).resolve())}），"
+            f"可用组：{available_personality_tables() or '（无）'}")
 
     if only:
         wanted = [k.strip() for k in only.split(",") if k.strip()]
@@ -317,29 +266,23 @@ def select_presets(group: str, table: str, only: str) -> list:
         presets = picked
 
     if not presets:
-        raise SystemExit("没有可模拟的预设（--group / --only 组合过窄）")
+        raise SystemExit("没有可模拟的性格预设（--only 组合过窄）")
     return presets
 
 
 # ==================== 三轴预设（影子表 + 参数校验） ====================
 
-def select_axis_presets(group: str, only: str) -> list:
-    """从 developer_tools/axis_personalities.py 的影子表挑三轴预设。
+def select_axis_presets(only: str) -> list:
+    """从 developer_tools/axis_personalities.py 的影子表挑三轴性格预设。
 
     preset 形状与旧路径一致（key/name/source/note），额外带 ``axis_row`` 存
-    三轴参数行；``--table`` 在三轴模式无意义（影子表只有一份）。
+    三轴参数行。
     """
     presets = []
-    if group in ("corners", "all"):
-        for key in axis_table.corner_keys():
-            row = axis_table.AXIS_PRESETS[key]
-            presets.append(dict(key=key, name=key, source=SOURCE_CORNER,
-                                note=row.get("note", ""), axis_row=row))
-    if group in ("table", "all"):
-        for name in axis_table.table_names():
-            row = axis_table.AXIS_PRESETS[name]
-            presets.append(dict(key=name, name=name, source=SOURCE_TABLE,
-                                note=row.get("note", ""), axis_row=row))
+    for name in axis_table.table_names():
+        row = axis_table.AXIS_PRESETS[name]
+        presets.append(dict(key=name, name=name, source=SOURCE_TABLE,
+                            note=row.get("note", ""), axis_row=row))
     presets = _dedupe_keys(presets)
 
     if only:
@@ -362,7 +305,7 @@ def select_axis_presets(group: str, only: str) -> list:
         presets = picked
 
     if not presets:
-        raise SystemExit("没有可模拟的三轴预设（--group / --only 组合过窄）")
+        raise SystemExit("没有可模拟的三轴性格预设（--only 组合过窄）")
     return presets
 
 
@@ -1919,7 +1862,7 @@ def write_trajectory_report_axes(results, out_dir: Path, args, profile_key: str,
 
 def main():
     parser = argparse.ArgumentParser(
-        description="演化模型退化模拟（三轴 2.x / 旧两轴；角点 + 默认性格表；可加载行为包）",
+        description="演化模型退化模拟（三轴 2.x / 旧两轴；默认性格表；可加载行为包）",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", type=str, default=MODEL_AXES,
                         choices=(MODEL_AXES, MODEL_OLD),
@@ -1929,12 +1872,9 @@ def main():
     parser.add_argument("--out", type=Path, default=Path(__file__).parent /
                         "_out" / "evolution")
     parser.add_argument("--only", type=str, default="",
-                        help="仅模拟指定预设（逗号分隔；角点用其 key，性格表用性格名）")
-    parser.add_argument("--group", type=str, default="all",
-                        choices=("all", "corners", "table"),
-                        help="预设来源：角点 / 默认性格表 / 两者（默认）")
+                        help="仅模拟指定性格（逗号分隔；用性格名）")
     parser.add_argument("--table", type=str, default=DEFAULT_MATERIAL_TABLE,
-                        help="取材表组名（data/packs/materials/<名>/personalities.csv）")
+                        help="old 模式取材表组名（data/packs/materials/<名>/personalities.csv）")
     parser.add_argument("--profile", type=str, default="both",
                         choices=list(AP_PROFILES) + ["both"],
                         help="行动点消耗习惯（both=两种都跑并分目录输出）")
@@ -1974,7 +1914,7 @@ def main():
         print(f"[axes] 效果池零均值校验通过，期望向量=({bias[0]:+.3f}, "
               f"{bias[1]:+.3f}, {bias[2]:+.3f})")
     if axes_mode:
-        presets = select_axis_presets(args.group, args.only)
+        presets = select_axis_presets(args.only)
         for preset in presets:
             preset["rhc_arm"] = args.rhc
             preset["rhc"] = RHC_PRESETS[args.rhc]
@@ -1987,7 +1927,7 @@ def main():
         delta_overview_fn = plot_destruction_delta_overview
         pattern_overview_fn = plot_pattern_overview_axes
     else:
-        presets = select_presets(args.group, args.table, args.only)
+        presets = select_presets(args.table, args.only)
         simulate_fn, detect_fn = simulate, detect_degeneracy
         plot_fn, overview_fn = plot_character, plot_overview
         traj_fn, traj_report_fn = plot_trajectory, write_trajectory_report

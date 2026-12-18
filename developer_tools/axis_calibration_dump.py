@@ -306,9 +306,7 @@ def main():
         description="三轴标定探针：去预热均值 + 基线代表事件 + 方向保真双指标")
     parser.add_argument("--rhc", choices=tuple(ed.RHC_PRESETS), default="on",
                         help="RHC 臂（默认 on，与现有采纳配置一致）")
-    parser.add_argument("--group", choices=("table", "corners", "all"),
-                        default="table", help="角色来源（默认性格表）")
-    parser.add_argument("--only", default="", help="逗号分隔的角色名/键")
+    parser.add_argument("--only", default="", help="逗号分隔的角色名")
     parser.add_argument("--steps", type=int, default=400)
     parser.add_argument("--seeds", default="20260919,1,2",
                         help="逗号分隔的随机种子（默认 20260919,1,2）")
@@ -321,7 +319,7 @@ def main():
                         / "_out" / "axis_calibration_dump")
     args = parser.parse_args()
 
-    presets = ed.select_axis_presets(args.group, args.only)
+    presets = ed.select_axis_presets(args.only)
     for preset in presets:
         preset["rhc_arm"] = args.rhc
         preset["rhc"] = ed.RHC_PRESETS[args.rhc]

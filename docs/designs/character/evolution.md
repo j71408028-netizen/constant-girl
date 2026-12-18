@@ -101,21 +101,20 @@
 <details>
 <summary>模拟已验证的动态特性（调参前先读，免得把正常现象当 bug 查）</summary>
 
-以下结论来自 `developer_tools/evolution_dump.py` 的批量模拟：UI 参数范围内（含角点）加上 `data/packs/materials/default/personalities.csv` 的全部性格，对比「长期点数不足」与「点数适中」两种消耗习惯。
+以下结论来自 `developer_tools/evolution_dump.py` 的批量模拟：对 `data/packs/materials/default/personalities.csv` 的全部性格，对比「长期点数不足」与「点数适中」两种消耗习惯。
 
 1. **深度平衡点**：无边界干涉时约为 `初始深度 - 步进 × 敏感值 / 恢复率`。敏感值为正 → 介入深度往下漂 → 介入度偏低；为负则反过来。
-2. **不适应性衰减有效**：贴边时深度几何收敛，配合统一夹取，UI 参数范围内深度峰值实测 ≤ 10，无发散、无 NaN / Inf。
-3. **已知边界**：个性强度 5 时衰减为 0，全正角点在「长期点数不足」档会贴着 0.5 驻留（负向演化常态化）。要消除可以给强度 5 留一个最小衰减率。
+2. **不适应性衰减有效**：贴边时深度几何收敛，配合统一夹取，深度峰值有界，无发散、无 NaN / Inf。
+3. **已知边界**：个性强度 5 时衰减为 0；若表里写到该极值，在「长期点数不足」档会贴着 0.5 驻留（负向演化常态化）。要消除可以给强度 5 留一个最小衰减率。
 4. **点数适中档**（负向演化触发率 < 1%）：无贴边死锁；深度在 0 附近有一个有界极限环（恢复 ↔ 衰减 ↔ 扣除互相拉锯，幅度 ≤ 几个深度单位），介入度正常游走。
 5. **副本写回无越界**：介入度与破坏性统一夹取后，副本结束时的角色数值必然在 0.5~4.5 内。
 
 模拟命令：
 
 ```
-python developer_tools/evolution_dump.py                      # 角点 + 默认性格表，两种消耗习惯
-python developer_tools/evolution_dump.py --group corners       # 只跑角点
-python developer_tools/evolution_dump.py --group table --table default
-python developer_tools/evolution_dump.py --only corner_all_pos,温柔
+python developer_tools/evolution_dump.py                      # 默认性格表，两种消耗习惯
+python developer_tools/evolution_dump.py --model old --table default  # 旧两轴模型指定取材表组
+python developer_tools/evolution_dump.py --only 温柔,沉溺
 python developer_tools/evolution_dump.py --steps 2000 --profile ap_moderate
 python developer_tools/evolution_dump.py --pack my_pack        # 带行为包（也可给目录 / .py 路径）
 python developer_tools/evolution_dump.py --list-packs          # 有哪些行为包与性格表
@@ -127,7 +126,7 @@ python developer_tools/evolution_dump.py --list-packs          # 有哪些行为
 
 ## 9. 官方资源
 
-内置性格表在 `data/packs/materials/default/`，`personalities.csv` 是默认表，模拟工具的 `--group table` 会逐条跑这张表里的真实性格。出身烙印的参数登记在 [time.md](time.md) §1，两者合起来才是「她为什么这样动」的完整来源。
+内置性格表在 `data/packs/materials/default/`，`personalities.csv` 是默认表，模拟工具（`evolution_dump.py --model old`）会逐条跑这张表里的真实性格。出身烙印的参数登记在 [time.md](time.md) §1，两者合起来才是「她为什么这样动」的完整来源。
 
 ## 10. 作者须知
 
