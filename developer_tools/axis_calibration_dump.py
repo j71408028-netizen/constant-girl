@@ -80,12 +80,12 @@ def _event_pool():
             if any(abs(a) > 1e-12 for a in eff)]
 
 
-def _role_probe(preset: dict, params: am.AxisParams,
-                events, extra_positions=()) -> tuple:
-    """在基线处跑代表事件并输出明细；方向指标在基线 + 轨迹抽样点聚合。
+def probe_role_reactions(params: am.AxisParams, events,
+                         extra_positions=()) -> tuple:
+    """在基线与额外坐标上跑代表事件，返回 (基线明细, 方向指标, 单轴一致性)。
 
     基线处螺旋场按设计淡出为零，只看基线无法反映场注入；因此指标另取
-    去预热轨迹上的若干实际坐标点一起统计，明细表仍只列基线。
+    传入坐标（如去预热轨迹抽样点）一起聚合，明细表仍只列基线。
     """
     center = tuple(
         am.NEUTRAL_COORDINATE if b is None else float(b)
@@ -189,8 +189,7 @@ def build_results(presets: list, args) -> dict:
         params, warnings = ed.axis_params_for(preset)
         means, samples = _simulate_means(
             preset, args.steps, warmup, seeds, profile)
-        detail, metrics, single = _role_probe(
-            preset, params, events, samples)
+        detail, metrics, single = probe_role_reactions(params, events, samples)
         row = preset.get("axis_row", {})
         roles[preset["name"]] = {
             "key": preset["key"],

@@ -1349,6 +1349,84 @@ def _axis_occupancy(history) -> tuple:
     return cells, entropy
 
 
+def _axis_tail_positions(history, count: int = 5) -> list:
+    """去预热轨迹上的等距代表坐标（供微观反应探针采样场作用）。"""
+    tail = history[len(history) // 5:]
+    if not tail:
+        return []
+    count = min(count, len(tail))
+    if count == 1:
+        indexes = [0]
+    else:
+        indexes = sorted({round(k * (len(tail) - 1) / (count - 1))
+                          for k in range(count)})
+    return [tuple(tail[i][axis] for axis in AXIS_KEYS) for i in indexes]
+
+
+def axis_distribution_summary(preset: dict, history: list) -> dict:
+    """单角色长时分布结论（与 evolution_dump 报告同口径）。
+
+    包含去预热三轴均值、相对基线的有符号偏移（总/分轴）、探索深度字段与
+    实际 alpha_a、观测占用格与熵、末段贴边率、末段破坏与 Δd 归因、退化检测。
+    供性格体检工具直接取用，避免另立一套长时口径。
+    """
+    steps = len(history)
+    if not steps:
+        raise ValueError("空轨迹，无法给出长时分布结论")
+    warm = steps // 5
+    tail = history[warm:] or history[-1:]
+    means = {axis: st.mean(h[axis] for h in tail) for axis in AXIS_KEYS}
+    ed_field, alpha_a, signed, per_axis = _explore_depth_stats(preset, history)
+    cells, entropy = _axis_occupancy(history)
+    recent = history[-min(200, steps):]
+    edge_hits = sum(
+        1 for h in recent
+        for key in ("contact", "regard")
+        if abs(h[key] - axis_model.MIN_COORDINATE) < 1e-6
+        or abs(h[key] - axis_model.MAX_COORDINATE) < 1e-6)
+    last = history[-1]
+    return {
+        "steps": steps,
+        "warmup": warm,
+        "means": means,
+        "signed_offset": signed,
+        "per_axis_offset": list(per_axis),
+        "explore_depth": ed_field,
+        "alpha_a": alpha_a,
+        "occupancy_cells": cells,
+        "entropy_bits": entropy,
+        "edge_ratio": edge_hits / (2 * len(recent)),
+        "last": {
+            "contact": last["contact"], "exposure": last["exposure"],
+            "regard": last["regard"], "destruction": last["destruction"],
+            "gate_out": last["gate_out"],
+        },
+        "destruction": {
+            "start": history[0]["d_before"], "end": last["destruction"],
+            "net_delta": sum(h["dd"] for h in history),
+            "contact_contrib": sum(h["dd_contact"] for h in history),
+            "regard_contrib": sum(h["dd_regard"] for h in history),
+        },
+        "issues": detect_axis_degeneracy(history),
+    }
+
+
+def axis_long_run_distribution(preset: dict, steps: int = 400,
+                               seed: int = 20260919,
+                               profile_key: str = "ap_moderate") -> dict:
+    """按 evolution_dump 口径跑一次长时模拟，返回分布结论与微观探针抽样坐标。
+
+    体检工具只调用本函数取长时结论，不在自己那里另写模拟或口径。
+    返回的 ``samples`` 是去预热轨迹上的代表坐标，供微观反应探针复用。
+    """
+    if profile_key not in AP_PROFILES:
+        raise KeyError(f"未知 AP 档：{profile_key}")
+    history = simulate_axes(preset, steps, seed, AP_PROFILES[profile_key])
+    summary = axis_distribution_summary(preset, history)
+    summary["samples"] = _axis_tail_positions(history)
+    return summary
+
+
 def plot_pattern_overview_axes(results, out_dir: Path, profile: dict,
                                pack: Optional[BehaviorPackInfo] = None,
                                ncols: int = 3) -> Path:
@@ -1536,17 +1614,16 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
         "Δd净 | 接触贡献 | 俯视贡献 | 出射门控 | 参数 | 结论 |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for preset, history, issues in results:
-        last = history[-1]
+        summary = axis_distribution_summary(preset, history)
+        last = summary["last"]
+        dest = summary["destruction"]
         verdict = "✅ 未检出退化" if not issues else "⚠️ " + "；".join(issues)
-        net = sum(h["dd"] for h in history)
-        dc = sum(h["dd_contact"] for h in history)
-        dr = sum(h["dd_regard"] for h in history)
-        gate = last["gate_out"]
         lines.append(
             f"| {_preset_ident(preset)} | {_source_tag(preset)} "
             f"| {last['contact']:.2f} | {last['exposure']:.2f} | {last['regard']:.2f} "
             f"| {last['destruction']:.2f} "
-            f"| {net:+.2f} | {dc:+.2f} | {dr:+.2f} | {gate:.2f} "
+            f"| {dest['net_delta']:+.2f} | {dest['contact_contrib']:+.2f} "
+            f"| {dest['regard_contrib']:+.2f} | {last['gate_out']:.2f} "
             f"| {_axis_params_title(preset)} | {verdict} |")
 
     # 图样诊断：RHC 的目标是让角色走出不同形状，而不是只平移同一图样
@@ -1554,17 +1631,10 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
               "| 角色 | 占用格 | 熵(bit) | 末段贴边率 |",
               "|---|---|---|---|"]
     for preset, history, _ in results:
-        cells, entropy = _axis_occupancy(history)
-        tail = history[-min(200, len(history)):]
-        edge_hits = sum(
-            1 for h in tail
-            for key in ("contact", "regard")
-            if abs(h[key] - axis_model.MIN_COORDINATE) < 1e-6
-            or abs(h[key] - axis_model.MAX_COORDINATE) < 1e-6)
-        edge_ratio = edge_hits / (2 * len(tail))
+        summary = axis_distribution_summary(preset, history)
         lines.append(
-            f"| {_preset_ident(preset)} | {cells} | {entropy:.3f} "
-            f"| {edge_ratio:.1%} |")
+            f"| {_preset_ident(preset)} | {summary['occupancy_cells']} "
+            f"| {summary['entropy_bits']:.3f} | {summary['edge_ratio']:.1%} |")
 
     # 探索深度诊断：坐标相对基线的有符号偏移，正值=趋向高坐标、负值=趋向低坐标
     lines += ["", "## 探索深度诊断（坐标相对基线偏移）", "",
@@ -1574,10 +1644,12 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
               "| 角色 | 探索深度字段 | 实际alpha_a | 有符号偏移 | 接触偏移 | 示人偏移 | 俯视偏移 |",
               "|---|---|---|---|---|---|---|"]
     for preset, history, _ in results:
-        ed_field, alpha_a, signed, per_axis = _explore_depth_stats(preset, history)
+        summary = axis_distribution_summary(preset, history)
+        per_axis = summary["per_axis_offset"]
         lines.append(
-            f"| {_preset_ident(preset)} | {ed_field:+.2f} | {alpha_a:+.2f} "
-            f"| {signed:+.3f} | {per_axis[0]:+.3f} | {per_axis[1]:+.3f} "
+            f"| {_preset_ident(preset)} | {summary['explore_depth']:+.2f} "
+            f"| {summary['alpha_a']:+.2f} | {summary['signed_offset']:+.3f} "
+            f"| {per_axis[0]:+.3f} | {per_axis[1]:+.3f} "
             f"| {per_axis[2]:+.3f} |")
 
     # 破坏性变化分解：按阶段归因，看 d 的变化究竟由谁带来、往哪个方向走
