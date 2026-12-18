@@ -401,6 +401,121 @@ check("chir=role 与 fixed 方向不同",
 again = am.event_step(field_st, field_p, torque_effect, 0.4)
 check("RHC 确定性（同输入逐位一致）", again == field_res)
 
+# ---------------- 12. RHC 场注入：基线淡出与方向保真 ----------------
+
+protect_p = _rhc_params(enabled=True, release=7.5, cap_deg=110.0,
+                        alpha_t=1.0, blend=0.6)
+no_field_p = _rhc_params(enabled=True, release=7.5, cap_deg=110.0)
+base_coords = (2.0, 1.6, 2.2)
+
+# 基线处投影半径为零：场强淡出，结果与 blend=0（纯反馈旋转）一致
+same_at_base = True
+for eff in ((0.0, 0.0, 1.0), (-1.0, 0.0, 0.0), (1.0, 0.0, 0.5)):
+    for feedback in ((0.0, 0.0), (1.5, -1.0)):
+        p_field = _params(baseline=base_coords,
+                          inbound_feedback_gain=feedback[0],
+                          outbound_feedback_gain=feedback[1],
+                          rhc=am.RhcParams(enabled=True, release=7.5,
+                                           cap_deg=110.0, alpha_t=1.0,
+                                           blend=0.6))
+        p_none = _params(baseline=base_coords,
+                         inbound_feedback_gain=feedback[0],
+                         outbound_feedback_gain=feedback[1],
+                         rhc=am.RhcParams(enabled=True, release=7.5,
+                                          cap_deg=110.0))
+        if am.event_step(am.AxisState(base_coords), p_field, eff, 0.4) \
+                != am.event_step(am.AxisState(base_coords), p_none, eff, 0.4):
+            same_at_base = False
+check("RHC 基线处场强淡出为零（等价无场旋转）", same_at_base)
+
+# 同侧/异侧/对角轴附近：单轴与双轴事件各轴不变号，偏角不超场限幅
+sign_bad = []
+angle_over = 0.0
+probe_coords = [
+    base_coords, (3.2, 1.2, 2.8), (1.2, 2.4, 1.4),
+    (4.0, 4.0, 4.0), (0.8, 3.0, 1.5),
+]
+probe_effects = [
+    (1.0, 0.0, 0.0), (-1.0, 0.0, 0.0),
+    (0.0, 1.0, 0.0), (0.0, -1.0, 0.0),
+    (0.0, 0.0, 1.0), (0.0, 0.0, -1.0),
+    (0.5, 0.5, 0.0), (1.0, 0.0, 0.5),
+]
+for coords in probe_coords:
+    for eff in probe_effects:
+        for mode in ("natural", "exclusive"):
+            res = am.event_step(
+                am.AxisState(coords), protect_p, eff, 0.4, 50.0, mode)
+            applied = res.log.applied_effect
+            source = res.log.normalized_effect
+            for i in range(am.AXIS_COUNT):
+                if abs(source[i]) > 1e-12 \
+                        and applied[i] * source[i] < -1e-12:
+                    sign_bad.append((coords, eff, mode, i, applied))
+            if mode == "natural":
+                angle = _angle_deg(applied, source)
+                if angle > angle_over:
+                    angle_over = angle
+check("RHC 场混合后非零轴分量不翻号",
+      not sign_bad, str(sign_bad[:2]))
+check("RHC 场偏转角不超过限幅",
+      angle_over <= math.degrees(am.RHC_FIELD_MAX_ANGLE) + 1e-6,
+      angle_over)
+
+# exclusive 单轴事件：严格只动该轴，且保持原符号与幅度
+excl_single = []
+for coords in probe_coords:
+    for axis_index, sign in ((0, 1.0), (0, -1.0), (2, 1.0), (2, -1.0)):
+        eff = tuple(sign if i == axis_index else 0.0
+                    for i in range(am.AXIS_COUNT))
+        res = am.event_step(
+            am.AxisState(coords), protect_p, eff, 0.4, 50.0, "exclusive")
+        if not _vec_close(res.log.applied_effect, eff, 1e-9):
+            excl_single.append((coords, eff, res.log.applied_effect))
+check("RHC exclusive 单轴事件保持方向与符号",
+      not excl_single, str(excl_single[:2]))
+
+# 反馈通道与场通道分离：有反馈旋转时，场只在旋转后方向上偏转，不再翻号
+feedback_field_p = _params(
+    baseline=base_coords, inbound_feedback_gain=1.5,
+    outbound_feedback_gain=-1.0,
+    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
+                     alpha_t=1.0, blend=0.6))
+feedback_ref_p = _params(
+    baseline=base_coords, inbound_feedback_gain=1.5,
+    outbound_feedback_gain=-1.0,
+    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0))
+feedback_bad = []
+feedback_angle = 0.0
+for coords in probe_coords:
+    for eff in ((0.0, 0.0, 1.0), (-1.0, 0.0, 0.0), (0.5, 0.4, 0.3)):
+        ref = am.event_step(
+            am.AxisState(coords), feedback_ref_p, eff, 0.4
+        ).log.applied_effect
+        out = am.event_step(
+            am.AxisState(coords), feedback_field_p, eff, 0.4
+        ).log.applied_effect
+        for i in range(am.AXIS_COUNT):
+            if abs(ref[i]) > 1e-12 and out[i] * ref[i] < -1e-12:
+                feedback_bad.append((coords, eff, i, ref, out))
+        feedback_angle = max(feedback_angle, _angle_deg(out, ref))
+check("RHC 有反馈旋转时场不再翻号",
+      not feedback_bad, str(feedback_bad[:2]))
+check("RHC 有反馈旋转时场偏角仍受限幅",
+      feedback_angle <= math.degrees(am.RHC_FIELD_MAX_ANGLE) + 1e-6,
+      feedback_angle)
+
+# 切向场在离轴足够远处仍然生效（保留环流机制本身）
+field_active = any(
+    _angle_deg(am.event_step(
+        am.AxisState(coords), protect_p, eff, 0.4).log.applied_effect,
+        am.event_step(
+            am.AxisState(coords), no_field_p, eff, 0.4
+        ).log.applied_effect) > 1.0
+    for coords in ((3.2, 1.2, 2.8), (1.2, 2.4, 1.4))
+    for eff in ((0.0, 0.0, 1.0), (-1.0, 0.0, 0.0)))
+check("RHC 离基线远处切向场仍改变方向", field_active)
+
 print(f"\n通过 {total - len(failures)}/{total}")
 if failures:
     print("失败: " + ", ".join(failures))

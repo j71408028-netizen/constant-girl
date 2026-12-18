@@ -15,7 +15,8 @@
 子空间内旋转（缺省为效果向量非零轴）。
 
 RHC 启用时，``RhcParams.alpha_a`` 沿三轴对角轴注入带符号的探索深度
-（正=趋向高坐标、负=趋向低坐标），默认 0。
+（正=趋向高坐标、负=趋向低坐标），默认 0。螺旋场在基线邻域按半径淡出，
+混合后的偏转限幅并保持旋转释放后非零轴分量不变号。
 
 全程确定性，无 RNG、无隐藏朝向状态；每次调用返回完整中间量。
 常数取机制验证初值，见 ``.workbuddy/next-version/axis-model-design.md`` §4。
@@ -327,6 +328,12 @@ def _rotate_strict(vector: AxisVector, torque: AxisVector,
 _RHC_AXIS = tuple(1.0 / math.sqrt(3.0) for _ in range(AXIS_COUNT))
 _RHC_T0 = (1.0 / math.sqrt(2.0), -1.0 / math.sqrt(2.0), 0.0)
 
+# 螺旋场注入口：在离对角轴 RHC_FIELD_CORE_RADIUS 以内按半径线性淡出（基线上
+# 场为零，避免闲置回落把角色拉到退化点后仍被任意方位改写）；混合后相对旋转
+# 释放方向的偏转不超过 RHC_FIELD_MAX_ANGLE，并保持非零轴分量不变号。
+RHC_FIELD_CORE_RADIUS = 0.15
+RHC_FIELD_MAX_ANGLE = math.radians(60.0)
+
 
 def _unit3(vector: Sequence[float]) -> Tuple[AxisVector, float]:
     norm = _norm2(vector)
@@ -369,8 +376,12 @@ def _role_torque_sign(params: AxisParams) -> float:
 
 
 def _helix_field(coordinates: AxisVector, params: AxisParams,
-                 rhc: RhcParams) -> AxisVector:
-    """以基线为锚、绕对角轴的切向场 h=αa·a+αt·chir·t̂(+αr·r̂)，已归一。"""
+                 rhc: RhcParams) -> Tuple[AxisVector, float]:
+    """以基线为锚、绕对角轴的切向场 h=αa·a+αt·chir·t̂(+αr·r̂)，已归一。
+
+    返回 ``(单位场方向, 相对对角轴的投影半径)``；投影半径供注入口
+    做基线邻域淡出。场分量全零时返回零向量。
+    """
     center = tuple(
         float(b) if b is not None else NEUTRAL_COORDINATE
         for b in params.baseline)
@@ -395,8 +406,56 @@ def _helix_field(coordinates: AxisVector, params: AxisParams,
               + rhc.alpha_r * radial[i] for i in range(AXIS_COUNT))
     unit_h, unit_h_norm = _unit3(h)
     if unit_h_norm < 1e-12:
-        return a, 0.0
-    return unit_h, 1.0
+        return (0.0, 0.0, 0.0), radial_norm
+    return unit_h, radial_norm
+
+
+def _field_direction(base: AxisVector, target: AxisVector,
+                     allowed_arr: Tuple[float, ...]) -> AxisVector:
+    """把 ``base`` 方向按原长度朝 ``target`` 偏转，限幅并保持非零轴不变号。
+
+    ``base`` 是旋转释放后的方向，``target`` 是混入场后的目标方向。偏转角
+    不超过 ``RHC_FIELD_MAX_ANGLE``，且负向正交分量会进一步收紧到该轴分量
+    不反号为止；``target`` 与 ``base`` 恰好反向时没有可用的旋转平面，直接
+    保持 ``base``（等价于不注场）。
+    """
+    length = _norm2(base)
+    target_norm = _norm2(target)
+    if length < 1e-15 or target_norm < 1e-15:
+        return base
+    unit_base = tuple(a / length for a in base)
+    unit_target = tuple(a / target_norm for a in target)
+    cos_angle = sum(unit_base[i] * unit_target[i]
+                    for i in range(AXIS_COUNT))
+    cos_angle = _clamp(cos_angle, -1.0, 1.0)
+    perpendicular = tuple(unit_target[i] - cos_angle * unit_base[i]
+                          for i in range(AXIS_COUNT))
+    sin_angle = _norm2(perpendicular)
+    if sin_angle < 1e-12:
+        if cos_angle < 0.0:
+            return base
+        return tuple(length * a for a in unit_target)
+    plane_dir = tuple(a / sin_angle for a in perpendicular)
+    angle = math.atan2(sin_angle, cos_angle)
+    limit = RHC_FIELD_MAX_ANGLE
+    for i in range(AXIS_COUNT):
+        if allowed_arr[i] <= 0.0:
+            continue
+        base_component = unit_base[i]
+        turn_component = plane_dir[i]
+        if abs(base_component) < 1e-12:
+            continue
+        if base_component * turn_component < 0.0:
+            axis_limit = math.atan2(abs(base_component),
+                                    abs(turn_component))
+            if axis_limit < limit:
+                limit = axis_limit
+    if angle > limit:
+        angle = limit * (1.0 - 1e-12)
+    cos_angle, sin_angle = math.cos(angle), math.sin(angle)
+    return tuple(
+        length * (cos_angle * unit_base[i] + sin_angle * plane_dir[i])
+        for i in range(AXIS_COUNT))
 
 
 def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
@@ -438,22 +497,24 @@ def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
             rotated = tuple(a * l1_before / l1_after for a in rotated)
     applied = rotated
     if rhc.blend > 0.0:
-        h, _ = _helix_field(coordinates, params, rhc)
+        h, radial_norm = _helix_field(coordinates, params, rhc)
         h = tuple(h[i] * allowed_arr[i] for i in range(AXIS_COUNT))
         h_norm, rotated_norm = _norm2(h), _norm2(rotated)
-        if h_norm > 1e-12 and rotated_norm > 1e-12:
+        envelope = (min(1.0, radial_norm / RHC_FIELD_CORE_RADIUS)
+                    if RHC_FIELD_CORE_RADIUS > 0.0 else 1.0)
+        weight = rhc.blend * envelope
+        if weight > 0.0 and h_norm > 1e-12 and rotated_norm > 1e-12:
             h = tuple(a / h_norm * rotated_norm for a in h)
-            mixed = tuple((1.0 - rhc.blend) * rotated[i] + rhc.blend * h[i]
+            mixed = tuple((1.0 - weight) * rotated[i] + weight * h[i]
                           for i in range(AXIS_COUNT))
-            mixed_norm = _norm2(mixed)
-            if mixed_norm > 1e-12:
-                applied = tuple(a / mixed_norm * rotated_norm for a in mixed)
-                if allowed_axes is not None:
-                    applied = tuple(applied[i] * allowed_arr[i]
-                                    for i in range(AXIS_COUNT))
-                l1_out = sum(abs(a) for a in applied)
-                if l1_out > l1_norm and l1_out > 1e-12:
-                    applied = tuple(a * l1_norm / l1_out for a in applied)
+            if _norm2(mixed) > 1e-12:
+                applied = _field_direction(rotated, mixed, allowed_arr)
+    if allowed_axes is not None:
+        applied = tuple(applied[i] * allowed_arr[i]
+                        for i in range(AXIS_COUNT))
+    l1_out = sum(abs(a) for a in applied)
+    if l1_out > l1_norm and l1_out > 1e-12:
+        applied = tuple(a * l1_norm / l1_out for a in applied)
     return applied, orthogonal, theta
 
 
