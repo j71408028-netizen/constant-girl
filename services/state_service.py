@@ -1,8 +1,41 @@
-from typing import Optional, Tuple
+import datetime
+import math
+from typing import Any, Dict, Optional, Tuple
 
 from core import axis_model, shallow_layer
 from core.models import CharacterSnapshot
 from core.behavior_runtime import behavior_hook
+
+
+def _legacy_coordinate(value: Any) -> float:
+    """旧状态坐标清洗：0 / 非数值 → 中性 2.5，其余夹到 [0, 4.5]。"""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return axis_model.NEUTRAL_COORDINATE
+    if not math.isfinite(number) or number == 0.0:
+        return axis_model.NEUTRAL_COORDINATE
+    return max(axis_model.MIN_COORDINATE, min(axis_model.MAX_COORDINATE, number))
+
+
+def _parse_log_time(value: Any) -> Optional[datetime.datetime]:
+    """日志时间戳解析：ISO 字符串 → 无时区 datetime；非法值返回 None。
+
+    带时区的输入按 UTC 折算后去掉时区标记，避免与 ``now()`` 的朴素时间
+    相减时抛 TypeError。
+    """
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        try:
+            value = datetime.datetime.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    if not isinstance(value, datetime.datetime):
+        return None
+    if value.tzinfo is not None:
+        value = value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+    return value
 
 
 class StateService:
@@ -417,3 +450,67 @@ class StateService:
         return axis_model.derived_destruction(
             coordinates[0], coordinates[1], coordinates[2],
             params.outbound_feedback_gain)
+
+    # ==================== 运行态形状与迁移（B1） ====================
+
+    @staticmethod
+    def axis_runtime_from_legacy(snapshot: CharacterSnapshot) -> Dict[str, Any]:
+        """旧档角色卡 → 三轴运行态字段（坐标 / 参数快照 / 空日志）。
+
+        迁移口径：接触 = 示人 = 旧介入度，俯视 = 旧破坏性；旧状态 0 值
+        （历史 bug：无有效演化行）清洗为中性 2.5；参数快照走
+        :meth:`axis_params_from_personality`（旧潜质 0 → 未定基线、r_in =
+        敏感值、r_out = −重力、γ = 0、explore_depth = 0）。旧深度与旧推进
+        不映射，旧两轴字段保持原样（双轨回退仍读它们）。本方法只算不写，
+        由调用方在双轨切换时一次性写入并落盘。
+        """
+        params = StateService.axis_params_from_personality(snapshot.personality)
+        coords = tuple(
+            _legacy_coordinate(value)
+            for value in (snapshot.intrusion, snapshot.intrusion,
+                          snapshot.destruction))
+        return {
+            "axis_coordinates": coords,
+            "axis_params": axis_model.params_to_snapshot(params),
+            "axis_event_log": [],
+        }
+
+    @staticmethod
+    def axis_log_entry(result: shallow_layer.ShallowEventResult, *,
+                       at: Optional[str] = None) -> Dict[str, Any]:
+        """一次浅层事件结果 → 可落盘日志条目。
+
+        字段只从 ``ShallowEventResult.log_fields()`` 取（它已合成
+        ``ResolvedEvent.log_fields()``），这里只补时间戳，不在多处另拼字段。
+        """
+        entry: Dict[str, Any] = dict(result.log_fields())
+        entry["at"] = at or datetime.datetime.now().isoformat()
+        return entry
+
+    @staticmethod
+    def axis_prior_same_type_count(
+            log: Any, event_type: str, *,
+            at: Optional[str] = None,
+            window_hours: Optional[float] = None) -> int:
+        """从既有事件日志按时间与 ``event_type`` 派生同类型历史次数。
+
+        纯派生，不新增习惯化 / 冷却状态；窗口默认 24h。``at`` 为本次事件
+        时间（ISO 字符串），缺省取当前时间；窗口端点按 ``[at−window, at]``
+        计。无时间戳、时间不可解析或 event_type 不符的条目不计入。
+        """
+        reference = _parse_log_time(at) if at else datetime.datetime.now()
+        hours = (shallow_layer.REPEAT_WINDOW_HOURS_DEFAULT
+                 if window_hours is None else float(window_hours))
+        if not math.isfinite(hours) or hours <= 0.0:
+            raise ValueError("window_hours 须 > 0 的有限值")
+        cutoff = reference - datetime.timedelta(hours=hours)
+        count = 0
+        for entry in (log or ()):
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("event_type") != event_type:
+                continue
+            stamp = _parse_log_time(entry.get("at"))
+            if stamp is not None and cutoff <= stamp <= reference:
+                count += 1
+        return count

@@ -1,4 +1,4 @@
-from typing import Any, ClassVar, List, Dict, Optional
+from typing import Any, ClassVar, List, Dict, Optional, Tuple
 from dataclasses import dataclass, field, fields, replace
 import datetime
 import math
@@ -478,6 +478,16 @@ class CharacterSnapshot:
     # 控制展示/导出读取，不影响写入）。与地址 / 学习层正交：不产生地址、
     # 不改写演化表已有行。
     world_history: List[Dict[str, Any]] = field(default_factory=list)
+    # 三轴运行态（2.x 新轨）：旧档缺字段时三者留空，等双轨切换时一次性映射写入；
+    # 坐标来自 AxisState.coordinates，参数快照来自 AxisParams（数值字典），
+    # 事件日志条目由 ShallowEventResult.log_fields() 统一提供。旧两轴字段继续
+    # 保留，供双轨与回退；三轴字段不参与相等比较，避免旧档比较形状变化。
+    axis_coordinates: Optional[Tuple[float, float, float]] = field(
+        default=None, compare=False, repr=False)
+    axis_params: Optional[Dict[str, Any]] = field(
+        default=None, compare=False, repr=False)
+    axis_event_log: List[Dict[str, Any]] = field(
+        default_factory=list, compare=False, repr=False)
 
     def __post_init__(self):
         # 允许以字典列表构造（从 JSON 加载），统一规范化为 EvolutionRecord
@@ -493,6 +503,18 @@ class CharacterSnapshot:
             self.model_tuning = ModelTuning.from_dict(self.model_tuning)
         self.world_history = [e for e in (self.world_history or [])
                               if isinstance(e, dict)]
+        coords = self.axis_coordinates
+        if isinstance(coords, (list, tuple)) and len(coords) == 3:
+            try:
+                self.axis_coordinates = tuple(float(v) for v in coords)
+            except (TypeError, ValueError):
+                self.axis_coordinates = None
+        else:
+            self.axis_coordinates = None
+        self.axis_params = (self.axis_params
+                            if isinstance(self.axis_params, dict) else None)
+        self.axis_event_log = [e for e in (self.axis_event_log or [])
+                               if isinstance(e, dict)]
 
     @classmethod
     def from_dict(cls, data: dict) -> "CharacterSnapshot":

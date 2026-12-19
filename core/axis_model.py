@@ -26,8 +26,8 @@
 """
 
 import math
-from dataclasses import dataclass, field
-from typing import Optional, Sequence, Tuple
+from dataclasses import asdict, dataclass, field, fields, replace
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 AXIS_COUNT = 3
 AXIS_NAMES = ("contact", "exposure", "regard")
@@ -138,6 +138,63 @@ class AxisState:
 
     coordinates: AxisVector = (
         NEUTRAL_COORDINATE, NEUTRAL_COORDINATE, NEUTRAL_COORDINATE)
+
+
+def params_to_snapshot(params: AxisParams) -> Dict[str, Any]:
+    """把角色侧轴参数落成可 JSON 化的快照字典。
+
+    只存数值，不存 RHC 采纳配置常量；读回时缺失字段由 :func:`params_from_snapshot`
+    按内核默认补齐。``baseline`` 中的 ``None`` 原样保留（未定基线）。
+    """
+    return asdict(params)
+
+
+def params_from_snapshot(data: Any) -> AxisParams:
+    """从快照字典还原轴参数；旧档缺字段按内核默认补齐。
+
+    ``baseline`` 允许列表（JSON 往返会把元组变列表）；长度不符或非数值项
+    按未定处理。未知键忽略，坏值不抛异常，避免脏档阻断读档。
+    """
+    raw = data if isinstance(data, dict) else {}
+    base = AxisParams()
+    source = raw.get("baseline")
+    if isinstance(source, (list, tuple)) and len(source) == AXIS_COUNT:
+        baseline = tuple(
+            None if item is None else _safe_float(item, default)
+            for item, default in zip(source, base.baseline))
+    else:
+        baseline = base.baseline
+    number_fields = ("inbound_feedback_gain", "outbound_feedback_gain",
+                     "action_point_strength")
+    numbers = {key: _safe_float(raw.get(key, getattr(base, key)),
+                                getattr(base, key)) for key in number_fields}
+    rhc_raw = raw.get("rhc") if isinstance(raw.get("rhc"), dict) else {}
+    rhc_default = base.rhc
+    rhc = replace(rhc_default, **{
+        key: value for key, value in (
+            (f.name, _safe_float(rhc_raw.get(f.name, getattr(rhc_default, f.name)),
+                                 getattr(rhc_default, f.name)))
+            for f in fields(rhc_default)
+            if f.name not in ("abs_torque", "chir"))
+    })
+    if "abs_torque" in rhc_raw:
+        rhc = replace(rhc, abs_torque=bool(rhc_raw["abs_torque"]))
+    if "chir" in rhc_raw:
+        chir = str(rhc_raw["chir"])
+        if chir in (CHIRAL_FIXED, CHIRAL_ROLE):
+            rhc = replace(rhc, chir=chir)
+    return AxisParams(baseline=baseline, rhc=rhc, **numbers)
+
+
+def _safe_float(value: Any, default: float) -> float:
+    """脏档数值兜底：非有限值按默认，None 按默认。"""
+    if value is None:
+        return default
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
 
 
 def initial_state(params: AxisParams) -> AxisState:
