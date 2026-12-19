@@ -24,6 +24,15 @@
 改动的来源不只有核心开发者：**描述风格与小游戏的改动都可能来自资源开发者**，他们改完也要
 有个地方立刻看效果。这些工具当前的开放程度并不一致：
 
+**三轴工具的口径**：内核已收敛为唯一采纳配置（RHC），`evolution_dump.py` /
+`axis_calibration_dump.py` / `axis_personality_report.py` 对外一律固定走该配置，
+命令行不提供 `off` / `abs` 对照臂开关——那是对外造成认知负担的调参实验分支。
+内核开发期需要同口径对照时，直接在 Python 里引用 `evolution_dump.RHC_PRESETS`
+字典（`on` / `off` / `abs`），证据链保留在代码里但不进 `--help`。三轴工具目前
+整体偏向**内核调参**而非资源创作：`axis_personality_report.py` 面向取材表性格
+创作勉强可作资源侧入口，另两个是内核探针；模型尚未证明稳定前先按此定位，不把
+调参臂当作对外能力宣发。
+
 | 工具 | 对应的改动 | 现状 |
 |---|---|---|
 | `quip_report.py` | 描述风格（quip 语料） | ✅ 描述风格改动可能来自资源开发者，直接可用；判据与主程序描述管理页的「校验」按钮是同一套（`services/exploration/quip_lint.py`）。人改语料用界面更快，脚本与本机 Agent 走 `--json` |
@@ -56,9 +65,9 @@
 | `behavior_hooks_report.py` | 行为包钩子 | 简略报告 | 把 `runtime.catalog()` 按 scope 分组打到 stdout（细度 / 层级 / 签名 / 常量默认值），可 `--scope` 过滤、`--json` 机器可读 |
 | `lens_preview.py` | 聊天话题视角 | 简略报告 | 改完 `services/chat/topic_kinds.py`（类型定义）或 `topic_lens.py`（字段目录）后，对真实存档逐类型打印"此刻给 AI 的信息"，附取用/挡掉账本；`--kind X --full` 可看整份系统提示词，`--out` 另存到 `_out/lens_preview/` |
 | `chat_session_preview.py` | 聊天会话 | 打开预览（控制台） | 在控制台里跟角色**实际聊天**，每轮打印视角账本（取用/挡掉/预算）、话题变化、属性与原始 JSON；`/topic` 锁定类型、`/attitude` 验证隐藏介绍门槛、`/reroll` 同前提重掷。默认在 `_out/` 沙盒里聊，**不写 `data/`** |
-| `evolution_dump.py` | 演化模型 | 详细产物 | 演化模型二阶退化模拟（**默认性格表**，可 `--pack` / `--world` 加载行为包），出 PNG 与 `report.md`；需要 matplotlib |
-| `axis_calibration_dump.py` | 三轴标定探针 | 详细产物 | 每角色输出三轴去预热均值、基线处代表事件在 natural / exclusive 下的 `applied_effect`、符号保真率 / 余弦 / 综合偏角 / 场偏角 / 反馈偏角，以及 `exclusive` 单轴一致性；`--rhc off|on|abs`、`--only`、`--seeds` 可选；写 `_out/axis_calibration_dump/` 的 `report.md` 与 `metrics.json` |
-| `axis_personality_report.py` | 三轴性格表 | 简略报告 | 面向取材表性格创作的三轴体检：① 参数体检（合法域、语义提示、基线静态读数、重复行、取材表角色介绍对照）；② 角色**微观反应**——在基线与长时轨迹抽样坐标上逐条跑代表事件（`AXIS_EFFECTS` 去零池），输出基线处 natural / exclusive 的 `applied_effect` 与翻号标记，以及符号保真 / 综合偏角 / 场偏角 / 反馈偏角 / `exclusive` 单轴一致性（探针同 `axis_calibration_dump.probe_role_reactions`）；③ **长时分布结论**直接调用 `evolution_dump.axis_long_run_distribution`（默认 400 步、种子 20260919、AP 档 `ap_moderate`、RHC 臂 `on`；`--rhc/--steps/--seed/--profile` 可调），取去预热均值、有符号偏移、占用格/熵、末段贴边率、破坏变化与退化检测，不另立长时指标。只读影子表（`axis_personalities.get_row`）与取材表描述、不写盘；逐行写回接口 `axis_personalities.save_row` 已预留（不接 CLI）；`--json` 机器可读，`--strict` 有警告即退出 1；缺 matplotlib 时仍输出参数体检并提示微观/长时未运行 |
+| `evolution_dump.py` | 演化模型 | 详细产物 | 演化模型二阶退化模拟（**默认性格表**，可 `--pack` / `--world` 加载行为包），出 PNG 与 `report.md`；需要 matplotlib。三轴模式固定走内核采纳配置（无对照臂开关） |
+| `axis_calibration_dump.py` | 三轴标定探针 | 详细产物 | 每角色输出三轴去预热均值、基线处代表事件在 natural / exclusive 下的 `applied_effect`、符号保真率 / 余弦 / 综合偏角 / 场偏角 / 反馈偏角，以及 `exclusive` 单轴一致性；固定走内核采纳配置；`--only`、`--seeds`、`--steps`、`--warmup`、`--profile` 可选；写 `_out/axis_calibration_dump/` 的 `report.md` 与 `metrics.json` |
+| `axis_personality_report.py` | 三轴性格表 | 简略报告 | 面向取材表性格创作的三轴体检：① 参数体检（合法域、语义提示、基线静态读数、重复行、取材表角色介绍对照）；② 角色**微观反应**——在基线与长时轨迹抽样坐标上逐条跑代表事件（`AXIS_EFFECTS` 去零池），输出基线处 natural / exclusive 的 `applied_effect` 与翻号标记，以及符号保真 / 综合偏角 / 场偏角 / 反馈偏角 / `exclusive` 单轴一致性（探针同 `axis_calibration_dump.probe_role_reactions`）；③ **长时分布结论**直接调用 `evolution_dump.axis_long_run_distribution`（默认 400 步、种子 20260919、AP 档 `ap_moderate`、固定 RHC 采纳配置；`--steps/--seed/--profile` 可调），取去预热均值、有符号偏移、占用格/熵、末段贴边率、破坏变化与退化检测，不另立长时指标。只读影子表（`axis_personalities.get_row`）与取材表描述、不写盘；逐行写回接口 `axis_personalities.save_row` 已预留（不接 CLI）；`--json` 机器可读，`--strict` 有警告即退出 1；缺 matplotlib 时仍输出参数体检并提示微观/长时未运行 |
 | `nickname_report.py` | 昵称表 | 简略报告 | 三个昵称工具合一，共用 `NameRepo` / `CreationService` 口径（按 `nick_weight` 加权有放回抽行 + 填槽）。不带子命令时按旧行为跑 `collision`：行级 / 文本级 / 归一化有效池、生日曲线（理论 + 蒙特卡洛）、归一化与序列相似度近似对，`--json` 机器可读。`buckets` 按调性 / 用心度 / 族统计权重配比与供水比，`--appellation` 附称呼池报告；`preview` 连抽看真实昵称与重复标记（`-c` 只抽一次出统计）。缺省只打 stdout，不落盘。`nickname_buckets.py` 是 `buckets` 的兼容入口，命令名被 `tone.md` 等正式文档引用 |
 | `address_registry_preview.py` | 地址注册表 | 打开预览 | imgui 节点编辑器按两级视图展示：`--depth 2`（默认）一级地域作彩色框、二级地域作节点，`--depth 3` 二级作框、三级作节点，`--depth 1` 只画一级；维度不画、父子不连线，只留节点级声明（蓝=`adjacent`、绿=`same`、暗红=未生效）。二 / 三级只画邻域：以中心框为起点沿该层生效声明图走两跳（与距离计算同口径），可达的框及其子节点才进画布；一级画全图。侧栏「邻域中心」或 `--center RW-CN1-Shanghai` 切中心，侧栏单选可切换层级，节点与框可拖、坐标按地址共享中心点存 `_out/address_registry_preview/layout.json`（`_format=4`：`points` 规范中心 + `sizes` 用户拖宽的框尺寸；三个视图按 1 / 3 / 9 缩放，框按自身宽高反算左上角，子对象随之重排），便于手动对齐真实地理；旧版坐标会自动迁移。默认读缓存，`--registry` 可指向 Gist body；`--style` 聚焦某风格的注册地址及其祖先框；`--check` 不开窗，打印节点 / 声明 / 风格注册统计与同址组 |
 

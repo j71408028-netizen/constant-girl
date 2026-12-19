@@ -16,7 +16,7 @@
 - gamma：行动点第三驱动强度（新增，机械迁移固定 0；标定后可开）。
 - explore_depth：探索深度（带符号）。正值=探索中趋向高坐标（越探越深入），
   负值=趋向低坐标（越探越抽离），0=无方向偏好。载体是 RHC 螺旋场的轴向
-  分量 alpha_a（沿三轴对角轴），RHC 启用时按角色写入 RhcParams.alpha_a。
+  分量 alpha_a（沿三轴对角轴），按角色写入 RhcParams.alpha_a 常驻生效。
   这是影子实验赋值，非游戏字段，取值参考角色语义（扩张/抽离倾向）。
 
 微调提示：gamma / baseline / explore_depth 是待标定项；r_in / r_out 的

@@ -34,14 +34,16 @@
     python developer_tools/evolution_dump.py --only 温柔,沉溺      # 只跑指定性格
     python developer_tools/evolution_dump.py --steps 2000 --seed 42
     python developer_tools/evolution_dump.py --trajectory 60       # 短步数逐事件轨迹
-    python developer_tools/evolution_dump.py --rhc on      # RHC + 角色级探索深度
-    python developer_tools/evolution_dump.py --rhc abs     # RHC 绝对力矩实验臂
     python developer_tools/evolution_dump.py --pack my_pack        # 带静态行为包模拟
     python developer_tools/evolution_dump.py --list-packs          # 看有哪些包 / 表
     python developer_tools/evolution_dump.py --list-hooks          # 看行为包能接管哪些 key
 
+三轴模式固定走内核采纳配置（RHC + 角色级探索深度），不再提供对照臂的命令行
+开关；内核开发期的 off / abs 对照参数留在 ``RHC_PRESETS`` 字典里，供需要在
+Python 里做同口径对照的开发者直接引用，不进 ``--help``。
+
 输出：坐标跟踪图（PNG）+ 退化检测报告（report.md），写入 ``--out`` 目录
-（默认 ``developer_tools/_out/evolution/``；axes 模式嵌 ``axes/rhc_<臂>/``，
+（默认 ``developer_tools/_out/evolution/``；axes 模式嵌 ``axes/``，
 带 ``--pack`` / ``--world`` 时再嵌一层 ``pack_<名>/``）。该目录不入库。
 
 依赖：matplotlib（本工具私有，故意不在 requirements.txt）——缺了会提示安装命令。
@@ -144,16 +146,17 @@ AXIS_STEP_SIZES = (0.15, 0.35, 0.55, 0.85, 1.05)
 AXIS_EXCLUSIVE_RATIO = 0.25
 AXIS_AP_NEUTRAL = axis_model.NEUTRAL_ACTION_POINTS
 
-# RHC 臂：off 关闭；on 为采纳配置（纯切向螺旋场 + 角色 explore_depth 作为
-# 轴向分量 alpha_a）；abs 为可选实验臂（abs 激活量重算力矩）。
+# RHC 对照参数：内核已移除开关、默认即采纳配置。本字典供内核开发期在 Python 里
+# 做同口径对照（证据链保留），不通过命令行暴露——对外的三个工具一律固定走 on。
+# on 为采纳配置（纯切向螺旋场 + 角色 explore_depth 作为轴向分量 alpha_a）；
+# off 为无场对照（保留旧旋钮、无螺旋场，不是"关闭内核"）；abs 为力矩实验臂。
 RHC_PRESETS = {
-    "off": axis_model.RhcParams(),
-    "on": axis_model.RhcParams(
-        enabled=True, release=7.5, cap_deg=110.0,
-        alpha_t=1.0, blend=0.6),
-    "abs": axis_model.RhcParams(
-        enabled=True, release=7.5, cap_deg=110.0, abs_torque=True,
-        alpha_t=1.0, blend=0.6),
+    "off": axis_model.RhcParams(
+        release=axis_model.ROTATION_GAIN,
+        cap_deg=math.degrees(axis_model.MAX_ROTATION_ANGLE),
+        alpha_t=0.0, alpha_a=0.0, blend=0.0),
+    "on": axis_model.RhcParams(),
+    "abs": axis_model.RhcParams(abs_torque=True),
 }
 
 # ==================== 性格预设 ====================
@@ -314,7 +317,7 @@ def axis_params_for(preset: dict) -> tuple:
 
     表是手改的影子数据，可能越界；这里**夹取到合法域**并把每个越界项
     写进警告。角色的 ``explore_depth`` 写入 RHC 轴向分量 ``alpha_a``；
-    RHC 臂由 preset 的 ``rhc`` 携带（默认 off）。
+    RHC 臂由 preset 的 ``rhc`` 携带（默认 on，即内核采纳配置）。
     """
     row = preset["axis_row"]
     warnings = []
@@ -332,9 +335,9 @@ def axis_params_for(preset: dict) -> tuple:
         clamp(f"基线[{axis_model.AXIS_NAMES[i]}]", value,
               axis_model.MIN_COORDINATE, axis_model.MAX_COORDINATE)
         for i, value in enumerate(row["baseline"]))
-    rhc = preset.get("rhc", RHC_PRESETS["off"])
-    # 探索深度（角色级）：带符号写入 RHC 轴向分量 alpha_a；RHC 关闭时该值
-    # 不参与计算。越界按 [-0.5, 0.5] 夹取并记警告。
+    rhc = preset.get("rhc", RHC_PRESETS["on"])
+    # 探索深度（角色级）：带符号写入 RHC 轴向分量 alpha_a，常驻生效。
+    # 越界按 [-0.5, 0.5] 夹取并记警告。
     depth = clamp("探索深度", row.get("explore_depth", 0.0), -0.5, 0.5)
     rhc = replace(rhc, alpha_a=depth)
     params = axis_model.AxisParams(
@@ -1258,7 +1261,7 @@ def _axis_params_title(preset: dict) -> str:
     return (f"基线=({base[0]},{base[1]},{base[2]}) r_in={row['r_in']:g} "
             f"r_out={row['r_out']:g} sigma={row['sigma']:g} "
             f"gamma={row['gamma']:g} 探索深度={depth:+.2f} "
-            f"RHC={preset.get('rhc_arm', 'off')}")
+            f"RHC={preset.get('rhc_arm', 'on')}")
 
 
 def plot_character_axes(preset, history, out_dir: Path, profile: dict,
@@ -1499,7 +1502,7 @@ def plot_pattern_overview_axes(results, out_dir: Path, profile: dict,
         cax = fig.add_axes([0.925, 0.12, 0.016, 0.74])
         fig.colorbar(sc, cax=cax, label="示人（颜色）")
     pack_note = f"｜行为包 {pack.tag}" if pack else ""
-    arm = results[0][0].get("rhc_arm", "off") if results else "off"
+    arm = results[0][0].get("rhc_arm", "on") if results else "on"
     fig.suptitle(f"性格图样：接触×俯视（RHC={arm}，{profile['label']}{pack_note}）",
                  y=0.995)
     fig.tight_layout(rect=(0.0, 0.0, 0.91, 0.96))
@@ -1618,11 +1621,10 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
     warn_block = (["## 参数校验提示", ""] + warned + [""] ) if warned else []
 
     ed_note = ("角色 explore_depth 写入 RHC 轴向分量 alpha_a，"
-               "正值趋向高坐标、负值趋向低坐标（仅 RHC 启用臂生效）"
-               if getattr(args, "rhc", "off") != "off" else
-               "RHC 关闭，alpha_a 不参与计算（角色表仍保留 explore_depth 字段）")
+               "正值趋向高坐标、负值趋向低坐标")
     lines = ["# 三轴状态模型影子模拟报告", "",
-             f"- RHC 臂：`{args.rhc}`（默认 off 与旧行为逐位一致）",
+             "- 内核模型：RHC 采纳配置（唯一口径，无对照臂命令行开关；"
+             "off / abs 对照参数仅供内核开发期 Python 引用）",
              f"- 探索深度：{ed_note}",
              "- 性格数据来源：`developer_tools/axis_personalities.py`（影子表，非游戏 CSV），"
              "参数经 `StateService.axis_params_from_personality` 机械迁移后人工微调",
@@ -1671,7 +1673,7 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
     # 探索深度诊断：坐标相对基线的有符号偏移，正值=趋向高坐标、负值=趋向低坐标
     lines += ["", "## 探索深度诊断（坐标相对基线偏移）", "",
               "> 有符号偏移 = 轨迹（去预热带）减基线的均值；正=越探越高、负=越探越抽离。"
-              "角色 explore_depth 写入 RHC 轴向分量 alpha_a（仅 RHC 启用时生效）。",
+              "角色 explore_depth 写入 RHC 轴向分量 alpha_a。",
               "",
               "| 角色 | 探索深度字段 | 实际alpha_a | 有符号偏移 | 接触偏移 | 示人偏移 | 俯视偏移 |",
               "|---|---|---|---|---|---|---|"]
@@ -1985,11 +1987,6 @@ def main():
     parser.add_argument("--trajectory", type=int, default=0,
                         help="短步数轨迹模式：每角色模拟指定步数，逐事件输出"
                              "坐标移动路径图与逐步数据表（0=关闭）")
-    parser.add_argument("--rhc", type=str, default="off",
-                        choices=tuple(RHC_PRESETS),
-                        help="RHC 臂：off 关闭；on 采纳配置（纯切向螺旋场 + "
-                             "角色 explore_depth 作 alpha_a）；abs 为绝对力矩"
-                             "实验臂（仅 axes 模式生效，默认 off 不改旧档）")
     pack_group = parser.add_mutually_exclusive_group()
     pack_group.add_argument("--pack", type=str, default="",
                             help="先加载行为包再模拟：给 data/packs/behaviors/<名> 下的包名，"
@@ -2020,10 +2017,9 @@ def main():
     if axes_mode:
         presets = select_axis_presets(args.only)
         for preset in presets:
-            preset["rhc_arm"] = args.rhc
-            preset["rhc"] = RHC_PRESETS[args.rhc]
-        print(f"[axes] RHC={args.rhc}；角色 explore_depth 写入 alpha_a"
-              "（RHC 关闭时不参与计算）")
+            preset["rhc_arm"] = "on"
+            preset["rhc"] = RHC_PRESETS["on"]
+        print("[axes] 固定走内核采纳配置（RHC + 角色级 explore_depth → alpha_a）")
         simulate_fn, detect_fn = simulate_axes, detect_axis_degeneracy
         plot_fn, overview_fn = plot_character_axes, plot_overview_axes
         traj_fn, traj_report_fn = plot_trajectory_axes, write_trajectory_report_axes
@@ -2046,7 +2042,7 @@ def main():
                     else [args.profile])
     out_root = args.out / pack.tag if pack else args.out
     if axes_mode:
-        out_root = out_root / "axes" / f"rhc_{args.rhc}"
+        out_root = out_root / "axes"
 
     print(f"\n[{args.model}] 预设 {len(presets)} 条："
           + "、".join(_preset_ident(p) for p in presets))

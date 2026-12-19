@@ -44,12 +44,31 @@ def _angle_deg(a, b):
     return math.degrees(math.acos(cosv))
 
 
+def _plain_rhc():
+    """无场基准夹具：旧旋转旋钮、无螺旋场，供内核不变量断言隔离方向改写。
+
+    内核默认已是 RHC 采纳配置（带场），方向会随坐标被螺旋场改写；第 1–10 节
+    验证的是内核的数学不变量（保 L2、守 L1、贴边、拆分一致等），须在无场条件下测。
+    """
+    return am.RhcParams(release=am.ROTATION_GAIN,
+                        cap_deg=math.degrees(am.MAX_ROTATION_ANGLE),
+                        alpha_t=0.0, alpha_a=0.0, blend=0.0)
+
+
+def _release_only_rhc(**kw):
+    """采纳旋转旋钮但无螺旋场：隔离「场注入」单项作用时的对照夹具。"""
+    base = dict(release=7.5, cap_deg=110.0, alpha_t=0.0, blend=0.0)
+    base.update(kw)
+    return am.RhcParams(**base)
+
+
 def _params(**kw):
     base = dict(
         baseline=(2.5, 2.5, 2.5),
         inbound_feedback_gain=0.0,
         outbound_feedback_gain=0.0,
         action_point_strength=0.0,
+        rhc=_plain_rhc(),
     )
     base.update(kw)
     return am.AxisParams(**base)
@@ -366,30 +385,31 @@ check("非法向量长度/模式/允许轴掩码均报错", bad == 3, bad)
 # ---------------- 11. RHC：旋转释放 + 切向螺旋场 ----------------
 
 def _rhc_params(**kw):
+    """基于内核采纳配置构造 RHC 参数（无 enabled 开关）。"""
     return _params(rhc=am.RhcParams(**kw))
 
-# 默认关闭：与无 rhc 的同参数逐位一致
-base_p = _params()
-off_p = _rhc_params()
+# 内核默认即采纳配置：RHC 是唯一方向解析，无关闭开关
+default_rhc = am.RhcParams()
 st = am.AxisState((2.2, 3.1, 1.4))
-for eff, step, ap, mode, allowed in [
-        ((0.5, 0.3, -0.2), 0.4, 80.0, "natural", None),
-        ((-0.4, 0.7, 0.0), 0.55, 20.0, "exclusive", (True, False, True))]:
-    check("rhc 默认关闭时事件步逐位恒等",
-          am.event_step(st, base_p, eff, step, ap, mode, allowed)
-          == am.event_step(st, off_p, eff, step, ap, mode, allowed))
-check("rhc 关闭态参数取旧行为等价",
-      (not off_p.rhc.enabled) and close(off_p.rhc.release, am.ROTATION_GAIN)
-      and close(math.radians(off_p.rhc.cap_deg), am.MAX_ROTATION_ANGLE, 1e-2)
-      and off_p.rhc.blend == 0.0)
+check("RhcParams 默认即采纳配置",
+      close(default_rhc.release, 7.5) and close(default_rhc.cap_deg, 110.0)
+      and close(default_rhc.alpha_t, 1.0) and close(default_rhc.blend, 0.6)
+      and not hasattr(default_rhc, "enabled"),
+      default_rhc)
+check("内核默认(AxisParams)走 RHC：离基线处与无场夹具方向不同",
+      am.event_step(am.AxisState((3.6, 2.4, 1.1)), am.AxisParams(),
+                    (0.5, 0.4, 0.3), 0.4).log.applied_effect
+      != am.event_step(am.AxisState((3.6, 2.4, 1.1)),
+                       am.AxisParams(rhc=_plain_rhc()),
+                       (0.5, 0.4, 0.3), 0.4).log.applied_effect)
 
-# 旋转释放：非零反馈增益产生力矩，同输入下启用后旋转角严格大于旧档
+# 旋转释放：非零反馈增益产生力矩，同输入下采纳配置旋转角严格大于无场基准
 torque_p = _params(inbound_feedback_gain=1.0)
 torque_effect = (0.5, 0.4, 0.3)
 plain = am.event_step(st, torque_p, torque_effect, 0.4)
 released = am.event_step(st, _params(
     inbound_feedback_gain=1.0,
-    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0)),
+    rhc=_release_only_rhc()),
     torque_effect, 0.4)
 check("旋转释放放大正交旋转角",
       released.log.rotation_angle > plain.log.rotation_angle + 1e-6,
@@ -397,36 +417,33 @@ check("旋转释放放大正交旋转角",
 # cap 封顶：release 极大时旋转角不超 cap
 capped = am.event_step(st, _params(
     inbound_feedback_gain=1.0,
-    rhc=am.RhcParams(enabled=True, release=1e6, cap_deg=110.0)),
+    rhc=_release_only_rhc(release=1e6)),
     torque_effect, 0.4)
 check("旋转角被 cap_deg 封顶",
       capped.log.rotation_angle <= math.radians(110.0) + 1e-9,
       capped.log.rotation_angle)
 
-# abs_torque：负向事件在关闭时不旋转、启用 abs 后参与旋转
+# abs_torque：负向事件在无场基准下不旋转、启用 abs 后参与旋转
 neg_effect = (-0.5, -0.4, -0.3)
 no_abs = am.event_step(st, _params(
     inbound_feedback_gain=1.0,
-    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0)),
+    rhc=_release_only_rhc()),
     neg_effect, 0.4)
 with_abs = am.event_step(st, _params(
     inbound_feedback_gain=1.0,
-    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
-                     abs_torque=True)), neg_effect, 0.4)
+    rhc=_release_only_rhc(abs_torque=True)), neg_effect, 0.4)
 check("abs_torque 让负向事件参与旋转",
       with_abs.log.rotation_angle > no_abs.log.rotation_angle + 1e-6,
       (no_abs.log.rotation_angle, with_abs.log.rotation_angle))
 
-# 切向场：启用后 applied_effect 偏离纯旋转方向，且仍守 L1 / 边界 / 独占轴
-field_p = _rhc_params(enabled=True, release=7.5, cap_deg=110.0,
-                      alpha_t=1.0, alpha_a=0.15, blend=0.6)
+# 切向场：注入后 applied_effect 偏离纯旋转方向，且仍守 L1 / 边界 / 独占轴
+field_p = _params(rhc=am.RhcParams(alpha_t=1.0, alpha_a=0.15, blend=0.6))
 field_st = am.AxisState((3.6, 2.4, 1.1))
 field_res = am.event_step(field_st, field_p, torque_effect, 0.4)
 check("切向场改变作用方向",
       _angle_deg(field_res.log.applied_effect,
-                 am.event_step(field_st, _rhc_params(enabled=True,
-                     release=7.5, cap_deg=110.0), torque_effect, 0.4
-                     ).log.applied_effect) > 1.0)
+                 am.event_step(field_st, _params(rhc=_release_only_rhc()),
+                               torque_effect, 0.4).log.applied_effect) > 1.0)
 check("RHC 守 L1 预算",
       sum(abs(a) for a in field_res.log.applied_effect)
       <= field_res.log.effect_l1_norm + 1e-9)
@@ -442,11 +459,9 @@ check("RHC exclusive 下允许轴外分量为零",
 
 # role 手性：反馈不对称符号为负时 chir=role 与 fixed 产生不同方向
 role_p = _params(inbound_feedback_gain=1.0, outbound_feedback_gain=-2.0,
-                 rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
-                                  alpha_t=1.0, blend=0.6, chir="role"))
+                 rhc=am.RhcParams(alpha_t=1.0, blend=0.6, chir="role"))
 fixed_p = _params(inbound_feedback_gain=1.0, outbound_feedback_gain=-2.0,
-                  rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
-                                   alpha_t=1.0, blend=0.6, chir="fixed"))
+                  rhc=am.RhcParams(alpha_t=1.0, blend=0.6, chir="fixed"))
 check("chir=role 与 fixed 方向不同",
       _angle_deg(am.event_step(field_st, role_p, torque_effect, 0.4
                  ).log.applied_effect,
@@ -459,9 +474,8 @@ check("RHC 确定性（同输入逐位一致）", again == field_res)
 
 # ---------------- 12. RHC 场注入：基线淡出与方向保真 ----------------
 
-protect_p = _rhc_params(enabled=True, release=7.5, cap_deg=110.0,
-                        alpha_t=1.0, blend=0.6)
-no_field_p = _rhc_params(enabled=True, release=7.5, cap_deg=110.0)
+protect_p = _rhc_params(alpha_t=1.0, blend=0.6)
+no_field_p = _params(rhc=_release_only_rhc())
 base_coords = (2.0, 1.6, 2.2)
 
 # 基线处投影半径为零：场强淡出，结果与 blend=0（纯反馈旋转）一致
@@ -471,14 +485,11 @@ for eff in ((0.0, 0.0, 1.0), (-1.0, 0.0, 0.0), (1.0, 0.0, 0.5)):
         p_field = _params(baseline=base_coords,
                           inbound_feedback_gain=feedback[0],
                           outbound_feedback_gain=feedback[1],
-                          rhc=am.RhcParams(enabled=True, release=7.5,
-                                           cap_deg=110.0, alpha_t=1.0,
-                                           blend=0.6))
+                          rhc=am.RhcParams(alpha_t=1.0, blend=0.6))
         p_none = _params(baseline=base_coords,
                          inbound_feedback_gain=feedback[0],
                          outbound_feedback_gain=feedback[1],
-                         rhc=am.RhcParams(enabled=True, release=7.5,
-                                          cap_deg=110.0))
+                         rhc=_release_only_rhc())
         if am.event_step(am.AxisState(base_coords), p_field, eff, 0.4) \
                 != am.event_step(am.AxisState(base_coords), p_none, eff, 0.4):
             same_at_base = False
@@ -535,12 +546,11 @@ check("RHC exclusive 单轴事件保持方向与符号",
 feedback_field_p = _params(
     baseline=base_coords, inbound_feedback_gain=1.5,
     outbound_feedback_gain=-1.0,
-    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
-                     alpha_t=1.0, blend=0.6))
+    rhc=am.RhcParams(alpha_t=1.0, blend=0.6))
 feedback_ref_p = _params(
     baseline=base_coords, inbound_feedback_gain=1.5,
     outbound_feedback_gain=-1.0,
-    rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0))
+    rhc=_release_only_rhc())
 feedback_bad = []
 feedback_angle = 0.0
 for coords in probe_coords:
@@ -584,16 +594,16 @@ check("RHC 日志记录场方向（单位）、权重与限幅内偏角",
 base_log = am.event_step(
     am.AxisState(base_coords),
     _params(baseline=base_coords,
-            rhc=am.RhcParams(enabled=True, release=7.5, cap_deg=110.0,
-                             alpha_t=1.0, blend=0.6)),
+            rhc=am.RhcParams(alpha_t=1.0, blend=0.6)),
     (0.0, 0.0, 1.0), 0.4).log
 check("RHC 基线淡出处日志无场权重与偏角",
       base_log.field_weight == 0.0 and base_log.field_angle == 0.0
       and base_log.field_vector == (0.0, 0.0, 0.0),
       (base_log.field_vector, base_log.field_weight, base_log.field_angle))
 off_log = am.event_step(
-    am.AxisState((3.2, 1.2, 2.8)), _rhc_params(), (0.0, 0.0, 1.0), 0.4).log
-check("RHC 关闭时日志场诊断为零",
+    am.AxisState((3.2, 1.2, 2.8)), _params(rhc=_release_only_rhc()),
+    (0.0, 0.0, 1.0), 0.4).log
+check("RHC 无场夹具时日志场诊断为零",
       off_log.field_weight == 0.0 and off_log.field_angle == 0.0
       and off_log.field_vector == (0.0, 0.0, 0.0),
       (off_log.field_weight, off_log.field_angle))

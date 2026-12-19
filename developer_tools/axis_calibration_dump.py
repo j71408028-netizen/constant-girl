@@ -2,9 +2,11 @@
 
 用法:
     python developer_tools/axis_calibration_dump.py
-    python developer_tools/axis_calibration_dump.py --rhc off
     python developer_tools/axis_calibration_dump.py --only 温柔,疏离 --steps 400
     python developer_tools/axis_calibration_dump.py --seeds 20260919,1,2 --warmup 100
+
+固定走内核采纳配置（RHC on），不提供对照臂命令行开关；内核开发期需要 off / abs
+对照时，在 Python 里直接引用 ``evolution_dump.RHC_PRESETS``。
 
 每个角色做两件事：
 1. 按 ``evolution_dump`` 的同一套模拟跑多随机种子，统计**去预热**后的三轴均值；
@@ -91,9 +93,10 @@ def probe_role_reactions(params: am.AxisParams, events,
         am.NEUTRAL_COORDINATE if b is None else float(b)
         for b in params.baseline)
     probe_positions = [center] + list(extra_positions)
-    no_field_params = (replace(params,
-                               rhc=replace(params.rhc, blend=0.0))
-                       if params.rhc.enabled else params)
+    # 内核恒走 RHC；仅当参数确带螺旋场（blend>0）时才构造关场对照。
+    has_field = params.rhc.blend > 0.0
+    no_field_params = (replace(params, rhc=replace(params.rhc, blend=0.0))
+                       if has_field else params)
 
     buckets = {mode: {"ok": 0, "total": 0, "cos": [], "total_angle": [],
                       "field_angle": [], "feedback_angle": []}
@@ -106,7 +109,7 @@ def probe_role_reactions(params: am.AxisParams, events,
         for mode in _MODES:
             full = _resolve(effect, params, center, mode)
             ref = (_resolve(effect, no_field_params, center, mode)
-                   if no_field_params is not params else full)
+                   if has_field else full)
             item[mode] = [round(v, 6) for v in full.applied_effect]
             item[f"{mode}_field_weight"] = round(full.field_weight, 4)
         detail.append(item)
@@ -116,7 +119,7 @@ def probe_role_reactions(params: am.AxisParams, events,
             for mode in _MODES:
                 full = _resolve(effect, params, position, mode)
                 ref = (_resolve(effect, no_field_params, position, mode)
-                       if no_field_params is not params else full)
+                       if has_field else full)
                 applied = full.applied_effect
                 source = full.normalized_effect
                 bucket = buckets[mode]
@@ -213,7 +216,7 @@ def build_results(presets: list, args) -> dict:
         }
     return {
         "meta": {
-            "rhc": args.rhc,
+            "rhc": "on",
             "steps": args.steps,
             "seeds": seeds,
             "warmup_requested": args.warmup,
@@ -232,9 +235,9 @@ def render_report(results: dict) -> str:
     lines = [
         "# 三轴标定探针报告",
         "",
-        f"- RHC 臂：`{meta['rhc']}`；模拟 {meta['steps']} 步，"
-        f"种子 {meta['seeds']}，预热 {meta['warmup_used']} 步，"
-        f"AP 档 `{meta['profile']}`",
+        f"- 内核模型：RHC 采纳配置（唯一口径，无对照臂开关）；"
+        f"模拟 {meta['steps']} 步，种子 {meta['seeds']}，"
+        f"预热 {meta['warmup_used']} 步，AP 档 `{meta['profile']}`",
         f"- 探针事件池：{meta['event_count']} 条零均值代表事件；"
         "基线处明细取各角色基线（未定轴取 2.5），"
         "方向指标另叠加去预热轨迹抽样点",
@@ -303,8 +306,6 @@ def render_report(results: dict) -> str:
 def main():
     parser = argparse.ArgumentParser(
         description="三轴标定探针：去预热均值 + 基线代表事件 + 方向保真双指标")
-    parser.add_argument("--rhc", choices=tuple(ed.RHC_PRESETS), default="on",
-                        help="RHC 臂（默认 on，与现有采纳配置一致）")
     parser.add_argument("--only", default="", help="逗号分隔的角色名")
     parser.add_argument("--steps", type=int, default=400)
     parser.add_argument("--seeds", default="20260919,1,2",
@@ -320,8 +321,8 @@ def main():
 
     presets = ed.select_axis_presets(args.only)
     for preset in presets:
-        preset["rhc_arm"] = args.rhc
-        preset["rhc"] = ed.RHC_PRESETS[args.rhc]
+        preset["rhc_arm"] = "on"
+        preset["rhc"] = ed.RHC_PRESETS["on"]
 
     results = build_results(presets, args)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -334,7 +335,7 @@ def main():
     bad = [name for name, info in results["roles"].items()
            if info["exclusive_single_axis"]["passed"]
            != info["exclusive_single_axis"]["total"]]
-    print(f"RHC={args.rhc}，角色 {len(results['roles'])} 个；"
+    print(f"RHC 采纳配置，角色 {len(results['roles'])} 个；"
           f"exclusive 单轴断言："
           + ("全部通过" if not bad else f"失败 {', '.join(bad)}"))
     print(f"报告: {report}")

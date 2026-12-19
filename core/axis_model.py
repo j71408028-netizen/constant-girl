@@ -17,9 +17,9 @@
 边界越难继续向外推进）。闲置回落比例默认取中性参考常数，调用方可经
 ``falloff_ratio`` 传入由浅层日常性格特质锚定派生的速率。
 
-RHC 启用时，``RhcParams.alpha_a`` 沿三轴对角轴注入带符号的探索深度
-（正=趋向高坐标、负=趋向低坐标），默认 0。螺旋场在基线邻域按半径淡出，
-混合后的偏转限幅并保持旋转释放后非零轴分量不变号。
+方向解析统一走 RHC（旋转释放 + 切向螺旋场，采纳配置为默认）；``RhcParams.alpha_a``
+沿三轴对角轴注入带符号的探索深度（正=趋向高坐标、负=趋向低坐标），默认 0。
+螺旋场在基线邻域按半径淡出，混合后的偏转限幅并保持旋转释放后非零轴分量不变号。
 
 全程确定性，无 RNG、无隐藏朝向状态；每次调用返回完整中间量。
 常数取机制验证初值，见 ``.workbuddy/next-version/axis-model-design.md`` §4。
@@ -38,6 +38,7 @@ NEUTRAL_COORDINATE = 2.5
 
 MAX_STEP_DISPLACEMENT = 0.5
 EDGE_MARGIN = 0.5          # 上下界饱和区间：距边界该距离内向外线性减速
+# 旧旋转参考值：RHC 内核默认取采纳配置，这两个常量只供自检构造无场对照夹具。
 ROTATION_GAIN = 0.25
 MAX_ROTATION_ANGLE = 0.35
 
@@ -92,25 +93,23 @@ def axis_level(value: float) -> int:
 
 @dataclass(frozen=True)
 class RhcParams:
-    """旋转释放 + 切向螺旋场（RHC）参数。
+    """旋转释放 + 切向螺旋场（RHC）参数——三轴内核的唯一方向解析机制。
 
-    ``enabled=False`` 时整套机制关闭、事件步沿用初版方向解析。关闭态的参数
-    值刻意取旧行为等价（``release`` 对应 ``ROTATION_GAIN``、``cap_deg`` 对应
-    ``MAX_ROTATION_ANGLE``、``blend=0`` 无螺旋场），使开启后若未调旋钮仍复现
-    旧档。字段口径与机制影子实验的 RHC 段一致，便于行为包/角色按同一套键暴露。
+    默认即采纳配置（``release=7.5``、``cap_deg=110``、``alpha_t=1``、
+    ``blend=0.6``），初版三轴的关闭态已移除：事件步无条件走 RHC 解析。
+    字段口径与机制影子实验的 RHC 段一致，便于行为包/角色按同一套键暴露。
 
     ``alpha_a`` 为轴向分量，沿三轴对角轴注入带符号的探索深度（正=趋向高
     坐标、负=趋向低坐标），默认 0；角色级取值可按同一键配置。
     """
 
-    enabled: bool = False
-    release: float = 0.25
-    cap_deg: float = 20.0
+    release: float = 7.5
+    cap_deg: float = 110.0
     abs_torque: bool = False
     alpha_a: float = 0.0
-    alpha_t: float = 0.0
+    alpha_t: float = 1.0
     alpha_r: float = 0.0
-    blend: float = 0.0
+    blend: float = 0.6
     chir: str = CHIRAL_FIXED
 
 
@@ -122,7 +121,7 @@ class AxisParams:
     ``inbound_feedback_gain`` / ``outbound_feedback_gain`` 为入射/出射反馈增益
     （0 表示无反馈）；``action_point_strength`` 为行动点第三驱动强度
     （0 = AP 驱动完全不参与）。``rhc`` 为旋转释放 + 切向螺旋场参数，默认
-    关闭、不改旧档。特质锚定（``skip_base_prob``）归浅层日常性格，不进内核。
+    即采纳配置，是唯一的方向解析机制。特质锚定（``skip_base_prob``）归浅层日常性格，不进内核。
     """
 
     baseline: Tuple[Optional[float], Optional[float], Optional[float]] = (
@@ -271,15 +270,10 @@ def _resolve_direction(effect: Sequence[float], params: AxisParams,
     else:
         effective_mask = None
 
-    if params.rhc.enabled:
-        (applied_effect, orthogonal_component, rotation_angle,
-         field_vector, field_weight, field_angle) = _rhc_direction(
-            vector, torque, l1_norm, coordinates, params, effective_mask,
-            inbound_drive, outbound_drive, action_point_drive)
-    else:
-        applied_effect, orthogonal_component, rotation_angle = _rotate_strict(
-            vector, torque, effective_mask)
-        field_vector, field_weight, field_angle = (0.0, 0.0, 0.0), 0.0, 0.0
+    (applied_effect, orthogonal_component, rotation_angle,
+     field_vector, field_weight, field_angle) = _rhc_direction(
+        vector, torque, l1_norm, coordinates, params, effective_mask,
+        inbound_drive, outbound_drive, action_point_drive)
     return DirectionResult(
         mode=mode, allowed_axes=effective_mask,
         normalized_effect=vector, effect_l1_norm=l1_norm,
@@ -299,41 +293,7 @@ def _resolve_direction(effect: Sequence[float], params: AxisParams,
     )
 
 
-def _rotate_strict(vector: AxisVector, torque: AxisVector,
-                   allowed_axes: Optional[AxisMask]
-                   ) -> Tuple[AxisVector, AxisVector, float]:
-    """在方向与力矩正交分量张成的平面内旋转，保 L2、守 L1 预算。"""
-    length = _norm2(vector)
-    if length < 1e-12:
-        return vector, (0.0, 0.0, 0.0), 0.0
-    unit_vector = tuple(a / length for a in vector)
-    masked_torque = torque if allowed_axes is None else tuple(
-        torque[i] if allowed_axes[i] else 0.0 for i in range(AXIS_COUNT))
-    projection = sum(masked_torque[i] * unit_vector[i]
-                     for i in range(AXIS_COUNT))
-    orthogonal = tuple(
-        masked_torque[i] - projection * unit_vector[i]
-        for i in range(AXIS_COUNT))
-    orthogonal_norm = _norm2(orthogonal)
-    if orthogonal_norm < 1e-12:
-        return vector, (0.0, 0.0, 0.0), 0.0
-    rotation_angle = min(
-        MAX_ROTATION_ANGLE, ROTATION_GAIN * orthogonal_norm)
-    unit_orthogonal = tuple(a / orthogonal_norm for a in orthogonal)
-    cos_angle, sin_angle = (
-        math.cos(rotation_angle), math.sin(rotation_angle))
-    rotated = tuple(
-        length * (cos_angle * unit_vector[i]
-                  + sin_angle * unit_orthogonal[i])
-        for i in range(AXIS_COUNT))
-    l1_before = sum(abs(a) for a in vector)
-    l1_after = sum(abs(a) for a in rotated)
-    if l1_after > l1_before and l1_after > 1e-12:
-        rotated = tuple(a * l1_before / l1_after for a in rotated)
-    return rotated, orthogonal, rotation_angle
-
-
-# ---- RHC：旋转释放 + 切向螺旋场（enabled=False 时下列函数不被调用）----
+# ---- RHC：旋转释放 + 切向螺旋场（内核唯一方向解析机制）----
 
 # 过基线的固定对角轴与一个与之正交的备用切向；坐标偏离在垂直平面内绕 a 环流。
 _RHC_AXIS = tuple(1.0 / math.sqrt(3.0) for _ in range(AXIS_COUNT))

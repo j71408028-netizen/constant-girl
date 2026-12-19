@@ -4,9 +4,11 @@
 用法:
     python developer_tools/axis_personality_report.py
     python developer_tools/axis_personality_report.py --only 温柔,好奇
-    python developer_tools/axis_personality_report.py --rhc off
     python developer_tools/axis_personality_report.py --strict
     python developer_tools/axis_personality_report.py --json
+
+长时分布固定走内核采纳配置（RHC on），不提供对照臂命令行开关；内核开发期需要
+off / abs 对照时，在 Python 里直接引用 ``evolution_dump.RHC_PRESETS``。
 
 三块内容：
 
@@ -18,7 +20,7 @@
   ``exclusive`` 单轴一致性（探针口径同 ``axis_calibration_dump.py``）。
 - **长时分布结论**：不在本工具另立模拟或指标，直接调用 ``evolution_dump`` 的
   ``axis_long_run_distribution``（默认 400 步、单种子 20260919、AP 档
-  ``ap_moderate``、RHC 臂 ``on``，可调），取去预热三轴均值、有符号偏移、
+  ``ap_moderate``，固定 RHC 采纳配置），取去预热三轴均值、有符号偏移、
   占用格/熵、末段贴边率、破坏变化与退化检测。
 
 逐行读写：本工具只读影子表（经 ``axis_personalities.get_row``）；逐行写回接口
@@ -58,7 +60,8 @@ _EDGE_WARN_MARGIN = 0.25
 _EXTREME_GAIN = 2.5
 _GAMMA_WARN = 0.5
 
-# 模拟配置默认值：采纳的 RHC 臂 + evolution_dump 默认步数/种子/AP 档。
+# 模拟配置默认值：RHC 固定采纳配置 + evolution_dump 默认步数/种子/AP 档。
+# rhc 保留为内部固定值（长时分布经 preset 透传），不再是命令行可调项。
 _SIM_DEFAULTS = {
     "rhc": "on",
     "steps": 400,
@@ -75,8 +78,8 @@ _SEMANTICS = (
     "出生坐标取 2.5；0.5 是巨大娘视角的观测下界，不是角色活动下界。",
     "sigma 属浅层日常性格「特质锚定」（来自角色卡）：不入三轴 AxisParams，"
     "不参与方向/位移动力学；只决定归性回落速率与既有 AP/适应力读取。",
-    "explore_depth 沿三轴对角一起推（正=趋向高坐标、负=趋向低坐标），只在 RHC 启用时"
-    "生效；建议留在 [-0.35, 0.35]，硬域为 [-0.5, 0.5]。",
+    "explore_depth 沿三轴对角一起推（正=趋向高坐标、负=趋向低坐标），作为 RHC "
+    "螺旋场轴向分量 alpha_a 常驻生效；建议留在 [-0.35, 0.35]，硬域为 [-0.5, 0.5]。",
     "越界参数会被轴模型的参数换算静默夹取；本报告把越界直接列为错误，应在表里写对。",
 )
 
@@ -93,8 +96,8 @@ _MICRO_LEGEND = (
 
 _LONG_RUN_LEGEND = (
     "长时分布结论直接调用 evolution_dump.py 的 axis_long_run_distribution（同口径，"
-    "不在本工具另算）：默认 400 步、单种子 20260919、AP 档 ap_moderate、RHC 臂 on，"
-    "可 --rhc / --steps / --seed / --profile 调整。",
+    "不在本工具另算）：默认 400 步、单种子 20260919、AP 档 ap_moderate，"
+    "固定 RHC 采纳配置；可 --steps / --seed / --profile 调整。",
     "去预热均值 = 去掉前 1/5 步后的三轴均值；有符号偏移 = 去预热轨迹相对基线的"
     "有符号均值（正=趋向高坐标、负=趋向低坐标）。",
     "占用格/熵 = 接触×俯视 8×8 观测格（0.5 起、0.5 一格）的占用格数与 Shannon 熵；"
@@ -438,7 +441,7 @@ def build_report(only: str, table_group: str, sim_config=None) -> dict:
                     f"（可选：{', '.join(ed.AP_PROFILES)}）")
             if config["rhc"] not in ed.RHC_PRESETS:
                 raise SystemExit(
-                    f"未知 --rhc：{config['rhc']}"
+                    f"内部 RHC 配置无效：{config['rhc']}"
                     f"（可选：{', '.join(ed.RHC_PRESETS)}）")
             if int(config["steps"]) <= 0:
                 raise SystemExit("--steps 须为正整数")
@@ -623,7 +626,7 @@ def _render_role(profile: dict, meta: dict) -> list:
         issues = long_run["issues"]
         lines.append(
             f"- 长时分布（evolution_dump.py 口径，{long_run['steps']} 步、"
-            f"种子 {sim.get('seed', '—')}、RHC 臂 {sim.get('rhc', '—')}、"
+            f"种子 {sim.get('seed', '—')}、RHC 采纳配置（{sim.get('rhc', '—')}）、"
             f"AP 档 {sim.get('profile', '—')}）：")
         lines.append(
             f"  - 去预热均值（接触, 示人, 俯视）= "
@@ -665,7 +668,7 @@ def render_text(report: dict) -> str:
     if meta.get("sim"):
         sim = meta["sim"]
         lines.append(
-            f"> 检查配置：RHC 臂 {sim['rhc']}；长时 {sim['steps']} 步 × "
+            f"> 检查配置：RHC 采纳配置（{sim['rhc']}）；长时 {sim['steps']} 步 × "
             f"种子 {sim['seed']}，AP 档 {sim['profile']}")
     elif meta.get("sim_error"):
         lines.append(f"> 模拟部分未运行：{meta['sim_error']}")
@@ -789,9 +792,6 @@ def main():
                         help="有警告也返回退出码 1")
     parser.add_argument("--json", action="store_true",
                         help="输出机器可读 JSON（不打印文本报告）")
-    parser.add_argument("--rhc", choices=("off", "on", "abs"),
-                        default=_SIM_DEFAULTS["rhc"],
-                        help="RHC 臂（默认 %(default)s，采纳配置）")
     parser.add_argument("--steps", type=int, default=_SIM_DEFAULTS["steps"],
                         help="长时分布模拟步数（默认 %(default)s，口径同 evolution_dump）")
     parser.add_argument("--seed", type=int, default=_SIM_DEFAULTS["seed"],
@@ -802,7 +802,7 @@ def main():
 
     sim_config = {
         "enabled": True,
-        "rhc": args.rhc,
+        "rhc": _SIM_DEFAULTS["rhc"],
         "steps": args.steps,
         "seed": args.seed,
         "profile": args.profile,
