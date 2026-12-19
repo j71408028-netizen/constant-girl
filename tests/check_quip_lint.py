@@ -244,9 +244,29 @@ def case_empty_data():
     check("空档位仍有 meta 相关结论（不是静默通过）", bool(report.findings))
 
 
+def case_event_metadata():
+    """工作包 A：未登记事件类型与未分级条目告警，缺省不打扰。"""
+    good = _item("她看着[e:1:远处的塔]。[summary:s]")
+    good.update({"type": "general", "rating": "general"})
+    report = lint_style("Meta", {"small": {"1_1": [good]}, "_meta": _meta()})
+    check("已登记类型与分级的条目不新增元数据告警",
+          not any(f.kind in ("event_type", "content_rating")
+                  for f in report.findings))
+
+    bad = dict(good)
+    bad.update({"type": "not.registered", "rating": "xxx"})
+    report = lint_style("Meta", {"small": {"1_1": [bad]}, "_meta": _meta()})
+    kinds = {f.kind for f in report.findings}
+    check("未登记事件类型告警", "event_type" in kinds, repr(sorted(kinds)))
+    check("未登记分级告警", "content_rating" in kinds, repr(sorted(kinds)))
+    check("元数据告警均为 warn 级别",
+          all(f.level == "warn" for f in report.findings
+              if f.kind in ("event_type", "content_rating")))
+
+
 for _case in (case_grammar_rules, case_no_false_positive, case_size_filter,
               case_text_style, case_tuple_coords, case_report_contract, case_meta_view,
-              case_feature_cache, case_empty_data):
+              case_feature_cache, case_empty_data, case_event_metadata):
     print(f"-- {_case.__name__}")
     _case()
 

@@ -13,7 +13,10 @@ import os
 import shutil
 from typing import Dict, List, Optional, Tuple
 
-from core.resource_spec import spec_of
+from core.resource_spec import (
+    DEFAULT_CONTENT_RATING, check_content_rating, spec_of,
+)
+from core.shallow_layer import DEFAULT_EVENT_TYPE
 from .json_store import (BACKUP_SUFFIX, TEMP_SUFFIX, load_json_with_backup,
                          write_json_atomic, write_text_atomic)
 from .resources.envelope import ENVELOPE_SUFFIX
@@ -124,6 +127,10 @@ def read_quips_csv(path: str, style_name: str) -> dict:
             "text": text,
             "style": str(row.get("style") or "").strip() or style_name,
         }
+        # 事件元数据：旧表缺列按 general 补齐；未登记类型不猜方向，交给 lint 告警。
+        event_type = str(row.get("type") or "").strip() or DEFAULT_EVENT_TYPE
+        item["type"] = event_type
+        item["rating"] = check_content_rating(row.get("rating"), "rating", [])
         step = _as_float(row.get("step"))
         item["step"] = (step if step is not None
                         else _safe_default_step(intrusion, destruction))
@@ -166,6 +173,8 @@ def csv_rows(quips_data: dict, style_name: str) -> list:
                     "style": str(item.get("style") or style_name),
                     "step": step_text,
                     "summary": str(item.get("summary") or ""),
+                    "type": str(item.get("type") or DEFAULT_EVENT_TYPE),
+                    "rating": str(item.get("rating") or DEFAULT_CONTENT_RATING),
                 })
     return rows
 

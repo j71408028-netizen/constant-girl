@@ -24,7 +24,7 @@
 | 层 | 位置 | 内容 | 可以依赖 |
 |---|---|---|---|
 | `infra` | `paths.py` | 路径解析 | 无 |
-| `core` | `core/` | 领域模型与共享基础：`models` `address_model` `logic`（子包） `personality_tags` `behavior_runtime` `ai` `appearance` `imaging` `scale_reference` | `infra` |
+| `core` | `core/` | 领域模型与共享基础：`models` `address_model` `logic`（子包） `axis_model`（三轴内核） `shallow_layer`（事件类型 / 日常性格四格登记处） `personality_tags` `behavior_runtime` `ai` `appearance` `imaging` `scale_reference` | `infra` |
 | `dungeon` | `dungeon/*.py` | 副本引擎核心：方案定义、运行规则与 Run 状态（schema / terms / chapters / rules / validate / models …） | `infra` `core` |
 | `persistence` | `persistence/` | 仓库层 | + `dungeon` |
 | `services` | `services/` | 服务层；按子域分包（`exploration` 探索编排 / `chat` 聊天 / `worlds` 世界包 / `challenges` 挑战包 / `character` 角色长时行为 / `news` 近况 / `preview` 剪影渲染），顶层只留行为包契约服务 `creation_service` / `state_service` 与 `ui_mode`（§2.5） | + `persistence` |
@@ -201,6 +201,12 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
 五个成员。身材 / 性格 / 新闻三张表共用一套角色状态坐标系——新闻表的索引列正是
 身材表算出的尺寸等级与性格表演化的介入度/破坏性——所以只能整组替换，资源设置里
 也只占一个键（`material_table`）。
+
+新轨的三轴心智模型不另起资源表，直接在 `personalities.csv` 追加七列
+（`baseline_c/e/r` / `r_in` / `r_out` / `gamma` / `explore_depth`），旧两轴列保留给旧路径；
+RHC 采纳配置是内核常量，不进表。事件类型与日常性格四格的唯一登记处在
+`core/shallow_layer.py`（`EVENT_TYPES` / `TRAIT_FIELD_SPECS`），资源侧只写 id 引用；
+内容分级 `rating` 的取值域在 `core/resource_spec.py`，只用于展示边界，不进仿真层。
 
 **姓名与昵称是两张表**：`names.csv` 只管姓（`surname` / `ppm`）、名（`name` /
 `name_ppm`）与末段（`last` / `last_ppm`），`sep` 决定三段怎么拼；`nicks.csv` 只管昵称

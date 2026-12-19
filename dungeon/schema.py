@@ -17,6 +17,8 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
+from core.resource_spec import CONTENT_RATINGS, DEFAULT_CONTENT_RATING
+from core.shallow_layer import DEFAULT_EVENT_TYPE
 from dungeon.actions import VISUAL_FILTER_KEYS
 from dungeon.audio import buses
 from dungeon.audio.chapters import (DEFAULT_BGM_FADE_SECONDS, DEFAULT_BGM_LEVEL)
@@ -32,6 +34,9 @@ from dungeon.audio.voice_fx import (ALL_PRESET_KEYS, DEFAULT_INTENSITY, INT_PARA
                               PARAM_LABELS, PARAM_RANGES, PRESET_NONE)
 
 TEXT_TYPE_KEYS = tuple(t.value for t in DungeonTextType)
+
+EVENT_DEFAULT = DEFAULT_EVENT_TYPE
+RATING_DEFAULT = DEFAULT_CONTENT_RATING
 
 # 文本显示组件：主组件层三选一（区别于 components 列表里的普通组件）。
 # 三者都声明 owns_text_display 接管窗口文本显示，见 dungeon/window/component_registry。
@@ -278,6 +283,10 @@ CHAPTER_FIELDS = (
 # 固定文本：只有 ``path``；逻辑段落与指令行的语义见 ``dungeon/script_text``
 FIXED_TEXT_FIELDS = (
     FieldSpec("path", "str", "文本文件（相对方案目录）", ""),
+    FieldSpec("type", "str", "事件类型", EVENT_DEFAULT,
+              note="按事件类型登记 id 引用；只影响表现，不参与结算"),
+    FieldSpec("rating", "str", "内容分级", RATING_DEFAULT,
+              choices=CONTENT_RATINGS, note="仅展示分级，不改变触发与结算"),
 )
 
 BACKGROUND_FIELDS = (
@@ -332,6 +341,10 @@ TRIGGER_FIELDS = (
     FieldSpec("repeatable", "bool", "可重复触发", True),
     FieldSpec("action_type", "enum", "动作"),
     FieldSpec("action_data", "dict", "动作参数"),
+    FieldSpec("type", "str", "事件类型", EVENT_DEFAULT,
+              note="按事件类型登记 id 引用；终局解锁只由 will / 剧本规则控制"),
+    FieldSpec("rating", "str", "内容分级", RATING_DEFAULT,
+              choices=CONTENT_RATINGS, note="仅展示分级，不改变触发与结算"),
 )
 
 # 迁移前遗留的触发器键（``_migrate`` 会转换/移除）

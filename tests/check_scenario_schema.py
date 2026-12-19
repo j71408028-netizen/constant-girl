@@ -526,13 +526,15 @@ check("未配固定文本归一为空 dict（运行时按 AI 生成处理）",
       normalize_fixed_text(None) == {} and normalize_fixed_text({}) == {}
       and normalize_fixed_text({"path": "  "}) == {})
 check("fixed_text 路径归一（去空白、反斜杠转正斜杠）",
-      normalize_fixed_text({"path": " texts\\a.txt "}) == {"path": "texts/a.txt"})
+      normalize_fixed_text({"path": " texts\\a.txt "})
+      == {"path": "texts/a.txt", "type": "general", "rating": "general"})
 check("fixed_text 键与 schema 声明一致",
       set(normalize_fixed_text({"path": "x.txt"}))
       == set(schema.field_map(schema.FIXED_TEXT_FIELDS)),
       set(normalize_fixed_text({"path": "x.txt"})))
 check("chapter_fixed_text 读章节的固定文本",
-      chapter_fixed_text({"fixed_text": {"path": "p.txt"}}) == {"path": "p.txt"}
+      chapter_fixed_text({"fixed_text": {"path": "p.txt"}})
+      == {"path": "p.txt", "type": "general", "rating": "general"}
       and chapter_fixed_text({}) == {} and chapter_fixed_text(None) == {})
 
 _ft_tmp = tempfile.mkdtemp(prefix="scenario_fixed_")

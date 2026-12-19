@@ -221,6 +221,8 @@ AI 生成**（`normalize_fixed_text` 把缺路径的配置归一成空 dict，�
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `path` | str | `""` | 文本文件，相对方案目录；空串 = 本章不是固定文本章节 |
+| `type` | str | `general` | 事件类型 id，引用 `core/shallow_layer.py::EVENT_TYPES`；只影响表现，不参与演化 |
+| `rating` | str | `general` | 内容分级（`general` / `suggestive` / `adult`），只决定展示边界，不改变触发与结算 |
 
 **文本怎么读**（解析器 `dungeon/script_text.py`，纯函数、无 IO / UI / AI）：
 
@@ -346,6 +348,8 @@ AI 生成**（`normalize_fixed_text` 把缺路径的配置归一成空 dict，�
 | `repeatable` | bool | `true` | 可重复触发 |
 | `action_type` | enum | — | 动作类型，见 §6（旧配置键 `action` / `action_data["type"]` 兼容） |
 | `action_data` | dict | — | 动作参数 |
+| `type` | str | `general` | 事件类型 id，引用 `core/shallow_layer.py::EVENT_TYPES`；只影响表现，不参与结算 |
+| `rating` | str | `general` | 内容分级（`general` / `suggestive` / `adult`），只决定展示边界 |
 
 判定顺序见 `TriggerHandler.check_triggers`：**所在章节 → 前置触发器 → 条件规则**，任何一项不满足即跳过。
 动作类型的读法只有一处：`actions.trigger_action_type`，依次看 `action_type` → `action` →

@@ -120,6 +120,57 @@ check("序列化 → 解析往返保持三格与 σ",
       == (parsed_new.interpersonal_need, parsed_new.tolerance,
           parsed_new.public_restraint, parsed_new.skip_base_prob))
 
+# ---------------- 3. 心智模型三轴列（工作包 A 口径冻结） ----------------
+
+from core.resource_spec import (  # noqa: E402
+    AXIS_BASELINE_SENTINEL, check_axis_columns, check_content_rating,
+)
+
+axis_keys = ("baseline_c", "baseline_e", "baseline_r", "r_in", "r_out",
+             "gamma", "explore_depth")
+check("资源声明包含七列三轴列",
+      all(key in keys and key in PERSONALITY_COLUMNS for key in axis_keys))
+old_axis = PersonalityRepo._row_to_personality(old_row)
+check("旧表缺三轴列时基线未定、增益/深度为 0",
+      old_axis is not None and (old_axis.baseline_c, old_axis.baseline_e,
+                               old_axis.baseline_r) == (None, None, None)
+      and (old_axis.r_in, old_axis.r_out, old_axis.gamma,
+           old_axis.explore_depth) == (0.0, 0.0, 0.0, 0.0))
+axis_row = dict(old_row)
+axis_row.update({
+    "baseline_c": "2", "baseline_e": AXIS_BASELINE_SENTINEL, "baseline_r": "3.5",
+    "r_in": "-1", "r_out": "0.5", "gamma": "0.2", "explore_depth": "-0.3",
+})
+parsed_axis = PersonalityRepo._row_to_personality(axis_row)
+check("三轴列按取值域解析，none 为未定基线",
+      parsed_axis is not None
+      and (parsed_axis.baseline_c, parsed_axis.baseline_e,
+           parsed_axis.baseline_r) == (2.0, None, 3.5)
+      and (parsed_axis.r_in, parsed_axis.r_out,
+           parsed_axis.gamma, parsed_axis.explore_depth)
+      == (-1.0, 0.5, 0.2, -0.3))
+axis_out = PersonalityRepo._to_row(parsed_axis)
+axis_csv_row = {key: str(value) for key, value in axis_out.items()}
+check("三轴列往返：未定基线写显式哨兵",
+      axis_out["baseline_e"] == AXIS_BASELINE_SENTINEL
+      and PersonalityRepo._row_to_personality(axis_csv_row) == parsed_axis)
+check("内置性格表七列均通过 lint",
+      len(check_axis_columns({
+          "baseline_c": "1", "baseline_e": "none", "baseline_r": "4.5",
+          "r_in": "-3", "r_out": "3", "gamma": "0", "explore_depth": "-0.5",
+      })) == 0)
+check("lint 报出越界与非数值三轴列",
+      len(check_axis_columns({"baseline_c": "5", "gamma": "2",
+                              "r_in": "abc"})) == 3)
+_problems = []
+check("lint 报出未登记分级并回落 general",
+      check_content_rating("xxx", "rating", _problems) == "general"
+      and len(_problems) == 1
+      and check_content_rating("", "rating", []) == "general")
+check("旧档字典缺三轴字段时按模型缺省补齐",
+      (loaded.baseline_c, loaded.r_in, loaded.explore_depth)
+      == (None, 0.0, 0.0))
+
 print(f"\n日常性格持久化自检：{total - len(failures)}/{total} 通过")
 if failures:
     print("失败项：" + "；".join(failures))

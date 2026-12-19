@@ -66,6 +66,17 @@ CONTAINERS = (
 #: 字段取值种类。CSV 的列与 JSON 的键共用同一套。
 FIELD_KINDS = ("str", "text", "int", "float", "number", "bool", "list", "dict")
 
+# 三轴资源列的取值域（心智模型，冻结口径）。0 是合法基线；未定基线写 none。
+AXIS_BASELINE_SENTINEL = "none"
+AXIS_BASELINE_RANGE = (0.0, 4.5)
+AXIS_GAIN_RANGE = (-3.0, 3.0)
+AXIS_GAMMA_RANGE = (0.0, 1.0)
+AXIS_EXPLORE_DEPTH_RANGE = (-0.5, 0.5)
+
+#: 内容分级：仅描述展示边界，不参与方向、强度、重复策略或任何仿真计算。
+CONTENT_RATINGS = ("general", "suggestive", "adult")
+DEFAULT_CONTENT_RATING = "general"
+
 #: 界面一次可选数量：``multi`` = 多选列表，``single`` = 单选下拉。
 #: 只是界面提示，不参与世界包清单校验（校验看 ``max_items``）。
 PICK_MODES = ("multi", "single")
@@ -287,6 +298,8 @@ _QUIP_FIELDS = _csv_fields(
     ("style", "str", "风格"),
     ("step", "number", "步进"),
     ("summary", "str", "摘要"),
+    ("type", "str", "事件类型"),
+    ("rating", "str", "内容分级"),
     required=("size_category", "intrusion", "destruction", "text"),
 )
 
@@ -339,7 +352,12 @@ _PERSONALITY_FIELDS = _csv_fields(
     ("sensitivity", "number"), ("gravity", "number"),
     ("interpersonal_need", "number"), ("tolerance", "number"),
     ("public_restraint", "number"),
-    ("skip_base_prob", "number"), ("description", "text"),
+    ("skip_base_prob", "number"),
+    # 三轴新轨：基线未定写 none；r_in/r_out/gamma/explore_depth 缺省 0。
+    ("baseline_c", "number"), ("baseline_e", "number"), ("baseline_r", "number"),
+    ("r_in", "number"), ("r_out", "number"), ("gamma", "number"),
+    ("explore_depth", "number"),
+    ("description", "text"),
     required=("name",),
 )
 
@@ -351,6 +369,7 @@ _NEWS_FIELDS = _csv_fields(
     ("text", "text", "正文"),
     ("substitute_1", "str", "替换队列1"),
     ("substitute_2", "str", "替换队列2"),
+    ("rating", "str", "内容分级"),
     required=("text",),
 )
 
@@ -391,6 +410,51 @@ TRAIT_LABELS: Dict[str, str] = {
 def trait_label(value: str) -> str:
     """特色 slug 的中文显示名；未知值原样返回。"""
     return TRAIT_LABELS.get(str(value or ""), str(value or ""))
+
+
+def _axis_number(value, bounds, label, problems):
+    lo, hi = bounds
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        problems.append(f"{label} 不是数值：{value!r}")
+        return
+    if not lo <= number <= hi:
+        problems.append(f"{label} 超出 [{lo}, {hi}]：{value!r}")
+
+
+def check_axis_columns(row: dict) -> list:
+    """性格表三轴列的静态校验，返回问题列表（空 = 通过）。
+
+    只校验声明的取值域与哨兵；缺列视为旧表，不报错（读取侧按未定 / 0 补齐）。
+    """
+    problems = []
+    for key in ("baseline_c", "baseline_e", "baseline_r"):
+        if key not in row:
+            continue
+        text = str(row[key] or "").strip()
+        if not text or text.lower() == AXIS_BASELINE_SENTINEL:
+            continue
+        _axis_number(text, AXIS_BASELINE_RANGE, key, problems)
+    for key, bounds in (
+            ("r_in", AXIS_GAIN_RANGE), ("r_out", AXIS_GAIN_RANGE),
+            ("gamma", AXIS_GAMMA_RANGE),
+            ("explore_depth", AXIS_EXPLORE_DEPTH_RANGE)):
+        if key not in row or not str(row[key] or "").strip():
+            continue
+        _axis_number(row[key], bounds, key, problems)
+    return problems
+
+
+def check_content_rating(value, label: str, problems: list) -> str:
+    """分级列校验：空值按 general 补齐；未知分级告警但不改值。返回有效分级。"""
+    text = str(value or "").strip()
+    if not text:
+        return DEFAULT_CONTENT_RATING
+    if text not in CONTENT_RATINGS:
+        problems.append(f"{label} 分级未登记：{text!r}")
+        return DEFAULT_CONTENT_RATING
+    return text
 
 
 # ---------------------------------------------------------------------------

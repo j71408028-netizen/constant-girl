@@ -123,6 +123,15 @@ class Personality:
     interpersonal_need: float = 0.5
     tolerance: float = 0.5
     public_restraint: float = 0.5
+    # 心智模型三轴列（新轨数据来源）：基线 None = 作者未定，0 是合法的活动下界；
+    # 增益 / gamma / explore_depth 缺省 0。旧档缺列时按上述缺省补齐，不重映射旧深度。
+    baseline_c: Optional[float] = None
+    baseline_e: Optional[float] = None
+    baseline_r: Optional[float] = None
+    r_in: float = 0.0
+    r_out: float = 0.0
+    gamma: float = 0.0
+    explore_depth: float = 0.0
     weight: float = field(default=1.0, compare=False, repr=False)
     parameter_ranges: Dict[str, float] = field(default_factory=dict, compare=False,
                                                 repr=False)

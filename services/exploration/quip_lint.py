@@ -45,6 +45,8 @@ import re
 from collections import Counter, defaultdict
 
 from core.logic.sizing import SIZE_CATEGORIES
+from core.resource_spec import CONTENT_RATINGS, check_content_rating
+from core.shallow_layer import DEFAULT_EVENT_TYPE, EVENT_TYPES
 
 # 内置类型细分（与 ui/quip/dialogs.py::QuipDialog._build_type_list 一致）
 BUILTIN_SUBTYPES = {
@@ -575,6 +577,26 @@ def _read_coord(coord_key):
     return (i, d), coord_key, ""
 
 
+def check_event_metadata(style_name, item, loc, findings):
+    """条目的事件类型 / 内容分级校验（口径冻结，不参与任何数值计算）。
+
+    - ``type`` 未登记：按 ``general`` 零方向处理并告警，不猜方向；
+    - ``rating`` 未登记：按 ``general`` 处理并告警，不自动改分级。
+    """
+    raw_type = str(item.get("type") or "").strip()
+    if raw_type and raw_type not in EVENT_TYPES:
+        findings.append(Finding(
+            "warn", "event_type",
+            f"事件类型 {raw_type!r} 未登记（登记处 core.shallow_layer.EVENT_TYPES）；"
+            f"运行时按 {DEFAULT_EVENT_TYPE} 零方向处理", loc))
+    problems = []
+    raw_rating = str(item.get("rating") or "").strip()
+    if raw_rating and raw_rating not in CONTENT_RATINGS:
+        check_content_rating(raw_rating, "rating", problems)
+    for problem in problems:
+        findings.append(Finding("warn", "content_rating", problem, loc))
+
+
 def scan_style(style_name, data, findings, size_filter=None):
     """扫描一个风格（或其单个尺寸档），返回索引结构。
 
@@ -656,6 +678,9 @@ def scan_style(style_name, data, findings, size_filter=None):
                                 f"条目缺少 style 字段：select_quip_with_budget 返回空风格名，"
                                 f"replace_quip_tags 取不到内容池，所有标记原样漏进报告",
                                 make_loc(source, key, coord_text, idx)))
+                    check_event_metadata(
+                        style_name, item, make_loc(source, key, coord_text, idx),
+                        findings)
                 else:
                     findings.append(Finding(
                         "warn", "structure",

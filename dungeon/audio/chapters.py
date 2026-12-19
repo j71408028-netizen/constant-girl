@@ -18,6 +18,8 @@
 
 import re
 
+from core.resource_spec import DEFAULT_CONTENT_RATING
+from core.shallow_layer import DEFAULT_EVENT_TYPE
 from dungeon.audio import buses
 from dungeon.audio.voice_fx import normalize_voice_fx
 
@@ -155,17 +157,22 @@ def chapter_voice_fx(chapter) -> dict:
 
 
 def normalize_fixed_text(raw) -> dict:
-    """把配置里的固定文本补全为 ``{path}``；没配文本时返回**空字典**。
+    """把配置里的固定文本补全为 ``{path, type, rating}``；没配文本时返回**空字典**。
 
     与 ``bgm`` / ``voice_fx`` 同一套约定：没配就不往每个章节摊一份空配置，
     运行时按「本章节不是固定文本章节」处理（见 ``chapter_fixed_text``）。
-    ``path`` 是相对方案目录的路径，统一用正斜杠存。
+    ``path`` 是相对方案目录的路径，统一用正斜杠存；``type`` / ``rating`` 是
+    条目级事件元数据（缺省 general），只供展示分级，不参与任何结算。
     """
     raw = raw if isinstance(raw, dict) else {}
     path = str(raw.get("path") or "").strip().replace("\\", "/")
     if not path:
         return {}
-    return {"path": path}
+    return {
+        "path": path,
+        "type": str(raw.get("type") or "").strip() or DEFAULT_EVENT_TYPE,
+        "rating": str(raw.get("rating") or "").strip() or DEFAULT_CONTENT_RATING,
+    }
 
 
 def chapter_fixed_text(chapter) -> dict:

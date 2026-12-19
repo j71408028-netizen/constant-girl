@@ -160,8 +160,8 @@ data/packs/minigames/<id>/manifest.json
 | `names.csv` 姓名 | `surname, ppm, name, name_ppm, last, last_ppm, sep` | 姓 / 名 / 末段三段按位置拼接、各自收集、各自加权：哪格空着就不贡献那条，写 `NONE` 则贡献一个带权空候选；`last` 只是第三段，不重排西式姓/名。`ppm` / `name_ppm` / `last_ppm` 是三段各自的抽样权重（缺省 1，非数字也按 1，非正数不入场）。`sep` 是整表拼接分隔符，取第一个非空值：空 = 直接相连，`SPACE` = 空格，其余按字面值。`name_ppm` / `last` / `last_ppm` / `sep` 都可缺省 |
 | `nicks.csv` 昵称 | `nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` | 一行一条昵称，与姓名表各读各的：删一条昵称不带走一个名。`nick` 可写 `{sur}` / `{given}` / `{last}` / `{1}`；`appellation` 是该行的实际称呼（可选，写法同 `nick`，缺省按姓名落库）；`nick_note` 是这一行的说明（不参与抽取）；`nick_weight` 是这一行的抽取权重（缺省 1，非正数不入场） |
 | `presets.csv` 身材 | `name` + 15 个 `*_ratio` 比例列 | 比例列必须全部填、取值在 0 与 2 之间（越界按该字段默认值补，空着则整行跳过）；`weight` 可选，缺省 1 |
-| `personalities.csv` 性格 | `name` + `init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, description` | init / depth 决定角色进入时的介入度、破坏性与每单位步进深入多少；数值列缺一格整行跳过（`gravity` 例外，旧表没有按 0） |
-| `news.csv` 新闻 | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2` | 表头顺序即索引优先级顺序 |
+| `personalities.csv` 性格 | `name` + `init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, baseline_c, baseline_e, baseline_r, r_in, r_out, gamma, explore_depth, description` | 前七列是旧两轴路径继续读的口径；后七列是新轨三轴心智模型（缺省基线 `none`、增益与深度 0），不参与旧路径；数值列缺一格整行跳过（`gravity` 例外，旧表没有按 0） |
+| `news.csv` 新闻 | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2, rating` | 表头顺序即索引优先级顺序；`rating` 是条目级展示分级，不进索引 |
 
 **姓名与昵称各占一个成员**：删一条昵称不该带走一个名，调昵称配额也不该动姓名的行——
 两件事的维护节奏不同。拆表前导出的旧表仍可读：`nicks.csv` 在整个回落链上都不存在时，
@@ -247,10 +247,15 @@ data/packs/minigames/<id>/manifest.json
 描述风格目录里两件东西：`quips.csv` 存正文，`config.json` 存这一风格的配套声明。
 正文按什么口吻写见 `docs/resources/quips_events.md`，本节只记文件形状与校验。
 
-- **`quips.csv`**：列 `size_category, intrusion, destruction, text, style, step, summary`，
-  前四列必填。`size_category` 只有五个取值：`small` / `medium` / `large` / `huge` /
-  `colossal`。每行一个条目，运行时按「尺寸档 + (介入度, 破坏性)」分组取用；`text` 里的
-  类型标记（`[c:3:街道]` 这类）会从替换池里挑词填进槽位。
+- **`quips.csv`**：列 `size_category, intrusion, destruction, text, style, step, summary,
+  type, rating`，前四列必填。`size_category` 只有五个取值：`small` / `medium` / `large` /
+  `huge` / `colossal`。每行一个条目，运行时按「尺寸档 + (介入度, 破坏性)」分组取用；
+  `text` 里的类型标记（`[c:3:街道]` 这类）会从替换池里挑词填进槽位。`step` 复用为三轴
+  路径的 `step_size` 覆盖（空值走类型默认值，不另开第二列）；`intrusion` / `destruction`
+  在旧路径接线完成前保留兼容，不再作为新事件的方向来源。
+  `type` 是事件类型 id，登记处只有 `core/shallow_layer.py::EVENT_TYPES`（方向、默认强度、
+  重复策略），资源侧只写引用；未登记按 `general` 零方向处理并告警，不猜方向。
+  `rating` 是条目级展示分级，缺省 `general`。
 - **`config.json`**：`schema` 是 `gg.quips.config/1`（也接受旧的 `gg.quips/1`），
   主体是 `custom_types`——`c` / `d` / `e` 三个自定义类型各自的 `name`、`subtypes` 细分、
   `allow_confusion`（是否允许邻近坐标混淆改选）。未知键原样保留；`schema` 比程序支持的
@@ -361,7 +366,8 @@ data/packs/minigames/<id>/manifest.json
 性格调整都不变。
 
 **描述风格 `quips`**（`quips.csv` 表头）：`size_category`（必填）、`intrusion`（必填，整数）、
-`destruction`（必填，整数）、`text`（必填）、`style`、`step`（数值）、`summary`。
+`destruction`（必填，整数）、`text`（必填）、`style`、`step`（数值）、`summary`、
+`type`（事件类型 id，缺省 `general`）、`rating`（内容分级，缺省 `general`）。
 `config.json` 见 §8。
 
 **取材表 `materials`**（五成员，均可缺席）
@@ -371,12 +377,21 @@ data/packs/minigames/<id>/manifest.json
 | `names.csv` | `surname, ppm, name, name_ppm, last, last_ppm, sep` |
 | `nicks.csv` | `nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` |
 | `presets.csv` | `name` + `height_ratio, leg_ratio, foot_length_ratio, arm_span_ratio, index_finger_ratio, palm_length_ratio, chest_width_ratio, thigh_diameter_ratio, forearm_diameter_ratio, index_finger_diameter_ratio, fingerprint_width_ratio, finger_gap_ratio, knee_height_ratio, ankle_height_ratio, stride_ratio`（`weight` 可选） |
-| `personalities.csv` | `name, init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, description`（`weight` 可选） |
-| `news.csv` | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2` |
+| `personalities.csv` | `name, init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, baseline_c, baseline_e, baseline_r, r_in, r_out, gamma, explore_depth, description`（`weight` 可选） |
+| `news.csv` | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2, rating` |
 
-性格表七个数值列会被夹进各自区间：`init_intrusion` / `init_destruction` 取 0～4，
+性格表七个旧数值列会被夹进各自区间：`init_intrusion` / `init_destruction` 取 0～4，
 `depth_intrusion` / `depth_destruction` / `sensitivity` / `gravity` 取 −5～5，
 `skip_base_prob` 取 0～5；写超范围不会报错，只会被改成最近的边界。
+
+三轴新轨列（`baseline_c/e/r`、`r_in`、`r_out`、`gamma`、`explore_depth`）是心智模型，
+只由新轨读取：基线取 0～4.5，作者未定写 `none`（0 是合法基线，不能当哨兵）；
+`r_in` / `r_out` 取 −3～3，`gamma` 取 0～1，`explore_depth` 取 −0.5～0.5，
+缺省均为 0。旧表没有这些列时按上述缺省读取，不会整行跳过；`none` 基线闲置不回落。
+
+内容分级 `rating` 出现在 `news.csv` / `quips.csv` / 副本触发器与固定文本上，取值
+`general` / `suggestive` / `adult`，缺省 `general`。它只描述展示边界，不参与方向、
+强度、重复策略或任何结算；未登记取值在校验器里告警，不改值。
 
 **话题表 `topics`**（JSON 数组，一个条目一个话题类型）：`id`（必填）、`label`、`coord`
 （必填，三分量：好感 / 紧张 / 状态）、`radius`、`prompt`、`focus`、`frame`、`opens`、
