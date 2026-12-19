@@ -50,7 +50,7 @@
 | `apply_negative_evolution` | `(state) -> None` | 行动点数不足（<50）时应用负向演化：介入深度取 -1 - 0.5 × 性格敏感值（由敏感值直接控制），破坏深度取 -1 - 0.5 × 性格重力；深度演化叠加不适应性衰减；有变化时向演化表追加一行（步进取本次负向步进之和）。 |
 | `apply_step_decay`         | `(state, fraction=0.1) -> None` | 闲置衰减（角色面板逗留每分钟 fraction=0.1），有变化时向演化表追加一行。              |
 | `nudge_depths`         | `(state, axis, direction, amount=0.02) -> Optional[(float, float)]` | 聊天 effect 的深度微调：`axis` 取 intrusion/destruction，`direction` 取 -1/0/1；单次幅度很小，接近 ±5 时衰减；只改深度、不写演化表，返回 `(旧值, 新值)` 或 `None`。 |
-| `consume_action_points`    | `(state, cost) -> bool` | 消耗行动点数；点数不足返回 `False`。                                  |
+| `consume_action_points`    | `(state, cost) -> bool` | 消耗行动点数；点数不足返回 `False`。正成本先乘日常性格「身心耐受」系数（`1 − 0.25·b`，四舍五入），中性角色与原值一致；覆盖本钩子会整体接管成本计算与扣点，系数不再另行叠加。                                 |
 | `receive_action_points`    | `(state, amount) -> int` | 自然回复行动点数（恢复结算、角色面板逗留恢复），夹取到 0~100，返回实际变化量。 |
 | `refund_action_points`     | `(state, amount) -> int` | 返还行动点数（副本结算、报告解锁返还等），不设 100 上限，返回实际变化量。 |
 | `recover_action_points`    | `(state) -> None` | 在角色面板逗留时，根据性格恢复行动点数（内部调用 `receive_action_points`，覆盖前者会自动生效）。 |
@@ -64,10 +64,11 @@
 
 | 方法 | 签名 | 说明 |
 |------|------|------|
-| `axis_params_from_personality` | `(personality) -> AxisParams` | 旧性格迁移为三轴参数：接触/示人取介入潜质、俯视取破坏潜质（0 → 基线 `None`）；入射增益=敏感值、出射增益=−重力、个性强度=`skip_base_prob`、行动点强度=0。`personality=None` 返回全默认。 |
+| `axis_params_from_personality` | `(personality) -> AxisParams` | 旧性格迁移为三轴参数：接触/示人取介入潜质、俯视取破坏潜质（0 → 基线 `None`）；入射增益=敏感值、出射增益=−重力、行动点强度=0。特质锚定（`skip_base_prob`）不进内核，由浅层从角色卡读取。`personality=None` 返回全默认。 |
 | `axis_initial_state` | `(params) -> AxisState` | 出生状态：未定轴取中性 2.5、已定轴取基线。 |
 | `axis_event_step` | `(state, params, effect, step_size, action_points=50, mode="natural", allowed_axes=None) -> EventResult` | 一次事件步进：三驱动共模/差模严格旋转方向、按步进与贴边余量位移。效果向量逐轴 [-1,1] 且 L1≤1；`mode` 取 `natural` / `exclusive`，后者用 `allowed_axes` 锁定子空间。返回含门控、驱动、旋转角与派生破坏前后值的完整日志。 |
-| `axis_settle_idle` | `(state, params, minutes, action_points=50) -> IdleSettlement` | 闲置结算：每分钟一拍向非 `None` 基线回落；`action_points<50` 时额外一拍。 |
+| `axis_apply_event` | `(state, params, traits, event, action_points=50, prior_same_type_count=0, registry=None) -> ShallowEventResult` | 三轴事件浅层编排：类型驱动的 `EventInput` 解析（方向/默认强度/重复倍率集中登记）→ 内核方向解析 → 日常性格逐轴逆偏向阻尼与偏转上限（≤10°）→ 位移。`traits` 为 `core.shallow_layer.ShallowTraits`（可由 `traits_from_personality` 读角色卡），返回最终状态、内核/浅层响应与合成日志。 |
+| `axis_settle_idle` | `(state, params, minutes, action_points=50, traits=None) -> IdleSettlement` | 闲置结算：每分钟一拍向非 `None` 基线回落；`action_points<50` 时额外一拍。`traits=None` 用中性参考 6%/拍；传入日常性格快照时回落速率取特质锚定 `falloff_ratio(σ)`（σ=3.0 与中性一致）。 |
 | `axis_derived_destruction` | `(coordinates, params) -> float` | 派生破坏：只读接触、俯视与出射增益（与示人无关），可由历史坐标复算。 |
 
 ## `offline`（恢复计划）

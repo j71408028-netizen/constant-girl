@@ -1,6 +1,6 @@
 from typing import Optional, Tuple
 
-from core import axis_model
+from core import axis_model, shallow_layer
 from core.models import CharacterSnapshot
 from core.behavior_runtime import behavior_hook
 
@@ -270,9 +270,21 @@ class StateService:
     @staticmethod
     @behavior_hook("StateService", "consume_action_points")
     def consume_action_points(state: CharacterSnapshot, cost: int) -> bool:
-        if state.action_points < cost:
+        """消耗行动点数；正成本先乘身心耐受系数（中性恒为原值）。
+
+        系数由角色卡日常性格的 ``tolerance`` 决定（四舍五入，0.5 向上）。
+        行为包覆盖本钩子即整体接管成本计算与扣点，系数不再另行叠加。
+        """
+        nominal = int(cost)
+        effective = nominal
+        if nominal > 0:
+            traits = shallow_layer.traits_from_personality(
+                getattr(state, "personality", None))
+            effective = shallow_layer.effective_action_point_cost(
+                traits, nominal)
+        if state.action_points < effective:
             return False
-        state.action_points -= cost
+        state.action_points -= effective
         return True
 
     @staticmethod
@@ -314,9 +326,10 @@ class StateService:
         """旧性格迁移为三轴参数：接触/示人取介入潜质、俯视取破坏潜质。
 
         潜质为 0 视为作者未定（基线 ``None``）；入射增益取敏感值、出射增益
-        取重力的相反数（旧重力正值压低破坏，新出射正值放大破坏）；个性强度
-        沿用 ``skip_base_prob``；行动点驱动强度固定 0，旧档不引入未标定的
-        第三驱动。``personality`` 为 None 时返回全默认参数。
+        取重力的相反数（旧重力正值压低破坏，新出射正值放大破坏）；行动点
+        驱动强度固定 0，旧档不引入未标定的第三驱动。特质锚定
+        （``skip_base_prob``）不进内核，由浅层日常性格从角色卡读取。
+        ``personality`` 为 None 时返回全默认参数。
         """
         if personality is None:
             return axis_model.AxisParams()
@@ -332,8 +345,6 @@ class StateService:
             inbound_feedback_gain=float(
                 getattr(personality, "sensitivity", 0.0)),
             outbound_feedback_gain=-float(getattr(personality, "gravity", 0.0)),
-            personality_strength=float(
-                getattr(personality, "skip_base_prob", 3.0)),
             action_point_strength=0.0,
         )
 
@@ -363,14 +374,41 @@ class StateService:
             allowed_axes)
 
     @staticmethod
+    @behavior_hook("StateService", "axis_apply_event")
+    def axis_apply_event(state: axis_model.AxisState,
+                         params: axis_model.AxisParams,
+                         traits: shallow_layer.ShallowTraits,
+                         event: shallow_layer.EventInput,
+                         action_points: float = axis_model.NEUTRAL_ACTION_POINTS,
+                         prior_same_type_count: int = 0,
+                         registry=None) -> shallow_layer.ShallowEventResult:
+        """三轴事件浅层编排：类型载荷解析 → 内核方向解析 → 逐轴阻尼 → 位移。
+
+        ``traits`` 用 :func:`core.shallow_layer.traits_from_personality`
+        从角色卡构造；``prior_same_type_count`` 为近期窗口内同类型历史次数，
+        由调用方从既有事件日志派生。返回最终状态、内核/浅层响应与合成日志。
+        """
+        return shallow_layer.apply_shallow_event(
+            state, params, traits, event, action_points=action_points,
+            prior_same_type_count=prior_same_type_count, registry=registry)
+
+    @staticmethod
     @behavior_hook("StateService", "axis_settle_idle")
     def axis_settle_idle(
             state: axis_model.AxisState, params: axis_model.AxisParams,
             minutes: int,
-            action_points: float = axis_model.NEUTRAL_ACTION_POINTS
-            ) -> axis_model.IdleSettlement:
-        """三轴闲置结算：逐分钟一拍回落，AP<50 额外一拍，委托核心模型。"""
-        return axis_model.settle_idle(state, params, minutes, action_points)
+            action_points: float = axis_model.NEUTRAL_ACTION_POINTS,
+            traits=None) -> axis_model.IdleSettlement:
+        """三轴闲置结算：逐分钟一拍回落，AP<50 额外一拍。
+
+        ``traits`` 为 None 时回落比例取中性参考常数；传入日常性格快照时按
+        特质锚定取 :func:`core.shallow_layer.falloff_ratio`（参考点 3.0 与
+        中性一致）。
+        """
+        falloff = (None if traits is None
+                   else shallow_layer.falloff_ratio(traits.trait_anchor))
+        return axis_model.settle_idle(
+            state, params, minutes, action_points, falloff_ratio=falloff)
 
     @staticmethod
     @behavior_hook("StateService", "axis_derived_destruction")

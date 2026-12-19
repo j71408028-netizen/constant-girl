@@ -13,6 +13,8 @@
   特质锚定只管归性回落速度；它不是前三格的乘数。
 - ``apply_shallow_damping`` 对内核解析后的方向向量逐轴阻尼并限制浅层造成的
   额外偏转（``DEFLECTION_CAP_DEG``）；不改方向符号、不放大、不翻号。
+- ``apply_shallow_event`` 串联“事件载荷解析 → 内核方向解析 → 逐轴阻尼 →
+  位移”，供服务层编排调用，产出合成日志便于回放复算。
 - 副通道纯函数：AP 消耗系数、聊天紧张身份基座、已许可高示人档的表态选项
   偏向；条件不满足时严格为 1 / 0。
 - ``resolve_initial_traits``：心智模型条目可携带一套推荐日常性格，创建角色
@@ -469,6 +471,27 @@ def resolve_initial_traits(recommended: Optional[object] = None,
     return ShallowTraits(**values)
 
 
+def traits_from_personality(personality) -> ShallowTraits:
+    """角色卡 → 日常性格快照（旧档缺字段按中性默认补齐，值域夹取）。
+
+    前三格读同名角色卡字段；特质锚定沿用 ``skip_base_prob``。``None`` 返回
+    中性快照。
+    """
+    if personality is None:
+        return ShallowTraits.neutral()
+    values = {}
+    for spec in TRAIT_FIELD_SPECS:
+        raw = getattr(personality, spec.storage_key, spec.neutral)
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            number = spec.neutral
+        if not math.isfinite(number):
+            number = spec.neutral
+        values[spec.field_id] = _clamp(number, spec.value_min, spec.value_max)
+    return ShallowTraits(**values)
+
+
 @dataclass(frozen=True)
 class AxisDamping:
     """单轴阻尼解释记录。"""
@@ -619,6 +642,65 @@ def apply_shallow_damping(traits: ShallowTraits,
         damping=damping, deflection_deg=angle_deg(vector, damped),
         capped_deflection_deg=angle_deg(vector, final),
         deflection_cap_applied=applied, cap_weight=weight)
+
+
+@dataclass(frozen=True)
+class ShallowEventResult:
+    """一次三轴事件经日常性格调制后的结果与合成日志。"""
+
+    state: am.AxisState
+    resolved: ResolvedEvent
+    direction: am.DirectionResult
+    response: ShallowResponse
+    kernel: am.EventResult
+
+    def log_fields(self) -> Dict[str, object]:
+        """合成日志：事件载荷、内核方向、浅层阻尼与最终坐标统一可复算。"""
+        fields = dict(self.resolved.log_fields())
+        fields.update(self.response.log_fields())
+        log = self.kernel.log
+        fields.update({
+            "input_effect": log.input_effect,
+            "applied_effect": log.applied_effect,
+            "kernel_applied_effect": self.direction.applied_effect,
+            "mode": log.mode,
+            "allowed_axes": log.allowed_axes,
+            "step_size": log.step_size,
+            "action_points": log.action_points,
+            "coordinates_before": log.coordinates_before,
+            "coordinates_after": log.coordinates_after,
+            "destruction_before": log.destruction_before,
+            "destruction_after": log.destruction_after,
+            "rotation_angle": log.rotation_angle,
+        })
+        return fields
+
+
+def apply_shallow_event(state: am.AxisState, params: am.AxisParams,
+                        traits: ShallowTraits, event: EventInput, *,
+                        action_points: float = am.NEUTRAL_ACTION_POINTS,
+                        prior_same_type_count: int = 0,
+                        registry: Optional[Mapping[str, EventTypeSpec]] = None
+                        ) -> ShallowEventResult:
+    """三轴事件编排：类型载荷解析 → 内核方向解析 → 逐轴阻尼 → 位移。
+
+    逐轴阻尼与偏转上限发生在内核方向解析之后、贴边余量与单步上限之前；
+    有效步长含重复倍率，只改位移幅度，不改方向。
+    """
+    resolved = resolve_event(
+        event, prior_same_type_count=prior_same_type_count, registry=registry)
+    direction = am.resolve_direction(
+        resolved.base_effect, params, state.coordinates,
+        action_points=action_points, mode=resolved.mode,
+        allowed_axes=resolved.allowed_axes)
+    response = apply_shallow_damping(traits, direction.applied_effect)
+    kernel = am.step_from_direction(
+        state, params, resolved.base_effect, direction,
+        resolved.effective_step, action_points=action_points,
+        rule=event.rule or resolved.type_id, applied_effect=response.effect)
+    return ShallowEventResult(
+        state=kernel.state, resolved=resolved, direction=direction,
+        response=response, kernel=kernel)
 
 
 # ---------------------------------------------------------------------------

@@ -96,6 +96,9 @@ class PersonalityRepo:
             "depth_destruction": row.get("depth_destruction"),
             "sensitivity": row.get("sensitivity"),
             "gravity": row.get("gravity"),
+            "interpersonal_need": row.get("interpersonal_need"),
+            "tolerance": row.get("tolerance"),
+            "public_restraint": row.get("public_restraint"),
             "skip_base_prob": row.get("skip_base_prob"),
         }
         fields = {
@@ -105,15 +108,21 @@ class PersonalityRepo:
             "depth_destruction": (-5.0, 5.0, 0.5),
             "sensitivity": (-5.0, 5.0, 1.0),
             "gravity": (-5.0, 5.0, 0.0),
+            "interpersonal_need": (0.0, 1.0, 0.5),
+            "tolerance": (0.0, 1.0, 0.5),
+            "public_restraint": (0.0, 1.0, 0.5),
             "skip_base_prob": (0.0, 5.0, 3.0),
+        }
+        # 后加列：旧表缺列时按默认值处理，不拒绝整行。
+        optional_fields = {
+            "gravity", "interpersonal_need", "tolerance", "public_restraint",
         }
         values = {}
         ranges = {}
         for field, (lo, hi, default) in fields.items():
             text = (raw.get(field) or "").strip()
             if text == "":
-                # gravity 为新增列：旧表没有该列时按默认值 0 处理，不拒绝整行
-                if field == "gravity":
+                if field in optional_fields:
                     values[field] = default
                     ranges[field] = 0.0
                     continue
@@ -149,6 +158,12 @@ class PersonalityRepo:
                 item.sensitivity, ranges.get("sensitivity", 0.0)),
             "gravity": format_float_parameter(
                 item.gravity, ranges.get("gravity", 0.0)),
+            "interpersonal_need": format_float_parameter(
+                item.interpersonal_need, ranges.get("interpersonal_need", 0.0)),
+            "tolerance": format_float_parameter(
+                item.tolerance, ranges.get("tolerance", 0.0)),
+            "public_restraint": format_float_parameter(
+                item.public_restraint, ranges.get("public_restraint", 0.0)),
             "skip_base_prob": format_float_parameter(
                 item.skip_base_prob, ranges.get("skip_base_prob", 0.0)),
             "description": item.description,

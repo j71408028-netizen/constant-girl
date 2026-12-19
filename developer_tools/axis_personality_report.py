@@ -73,7 +73,8 @@ _LEVEL_ORDER = ("error", "warning", "info")
 _SEMANTICS = (
     "基线每轴为 [0, 4.5] 或「未定」(None)：未定轴对内隐藏、不参与闲置回落、对外通配，"
     "出生坐标取 2.5；0.5 是巨大娘视角的观测下界，不是角色活动下界。",
-    "sigma 只保留给展示/迁移，不参与当前无记忆动力学与闲置回落。",
+    "sigma 属浅层日常性格「特质锚定」（来自角色卡）：不入三轴 AxisParams，"
+    "不参与方向/位移动力学；只决定归性回落速率与既有 AP/适应力读取。",
     "explore_depth 沿三轴对角一起推（正=趋向高坐标、负=趋向低坐标），只在 RHC 启用时"
     "生效；建议留在 [-0.35, 0.35]，硬域为 [-0.5, 0.5]。",
     "越界参数会被轴模型的参数换算静默夹取；本报告把越界直接列为错误，应在表里写对。",
@@ -341,7 +342,8 @@ def _mark_duplicates(profiles: list) -> None:
                 other["name"] for other in group if other is not profile)
             profile["findings"].append(_finding(
                 "warning", "duplicate_dynamics",
-                f"动力学相关参数与 {others} 完全相同（仅 sigma / 备注不同不影响动力学）"))
+                f"事件动力学参数与 {others} 完全相同"
+                "（sigma 差异属浅层特质锚定，不改变事件动力学）"))
 
 
 def _load_engine():

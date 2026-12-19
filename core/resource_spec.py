@@ -337,6 +337,8 @@ _PERSONALITY_FIELDS = _csv_fields(
     ("init_intrusion", "number"), ("depth_intrusion", "number"),
     ("init_destruction", "number"), ("depth_destruction", "number"),
     ("sensitivity", "number"), ("gravity", "number"),
+    ("interpersonal_need", "number"), ("tolerance", "number"),
+    ("public_restraint", "number"),
     ("skip_base_prob", "number"), ("description", "text"),
     required=("name",),
 )

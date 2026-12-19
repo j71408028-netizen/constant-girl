@@ -49,7 +49,6 @@ def _params(**kw):
         baseline=(2.5, 2.5, 2.5),
         inbound_feedback_gain=0.0,
         outbound_feedback_gain=0.0,
-        personality_strength=2.0,
         action_point_strength=0.0,
     )
     base.update(kw)
@@ -254,7 +253,7 @@ check("无反馈时段落拆分位移完全一致",
 cap_state = am.AxisState((2.5, 2.5, 2.5))
 cap_res = am.event_step(
     cap_state,
-    _params(personality_strength=0.0, inbound_feedback_gain=-3.0),
+    _params(inbound_feedback_gain=-3.0),
     (1.0, 0.0, 0.0), 1.05, 50.0)
 check("单轴单步位移受上限 0.5 限制",
       close(cap_res.state.coordinates[0] - 2.5, 0.5, 1e-12),
@@ -286,12 +285,11 @@ check("下界 0 可达并被夹取",
 
 # ---------------- 9. 闲置回落与低行动点增强 ----------------
 
-idle_params = am.AxisParams(
-    baseline=(1.0, None, 4.0), personality_strength=2.0)
+idle_params = am.AxisParams(baseline=(1.0, None, 4.0))
 idle_state = am.AxisState((3.5, 1.2, 2.0))
 tick = am.idle_tick(idle_state, idle_params)
 falloff = am.idle_falloff_ratio()
-check("闲置回落比例为固定常数",
+check("闲置回落比例缺省取中性参考常数",
       close(falloff, am.IDLE_FALLOFF_RATIO, 1e-12), falloff)
 check("闲置按回落比例向已定基线回落",
       close(tick.state.coordinates[0],
@@ -301,13 +299,31 @@ check("闲置按回落比例向已定基线回落",
       tick.state.coordinates)
 check("未定轴闲置不动", tick.state.coordinates[1] == 1.2,
       tick.state.coordinates[1])
-low_strength = am.AxisParams(
-    baseline=(1.0, None, 4.0), personality_strength=0.0)
-high_strength = am.AxisParams(
-    baseline=(1.0, None, 4.0), personality_strength=5.0)
-check("个性强度不改变闲置回落",
-      am.idle_tick(idle_state, low_strength).state
-      == am.idle_tick(idle_state, high_strength).state)
+slow_tick = am.idle_tick(idle_state, idle_params, falloff_ratio=0.015)
+fast_tick = am.idle_tick(idle_state, idle_params, falloff_ratio=0.09)
+check("回落比例可由调用方传入且单调生效",
+      close(slow_tick.log.falloff_ratio, 0.015)
+      and close(fast_tick.log.falloff_ratio, 0.09)
+      and close(slow_tick.state.coordinates[0],
+                3.5 + (1.0 - 3.5) * 0.015, 1e-12)
+      and close(fast_tick.state.coordinates[0],
+                3.5 + (1.0 - 3.5) * 0.09, 1e-12))
+bad_falloff = 0
+for bad_ratio in (-0.1, 1.1, float("nan")):
+    try:
+        am.idle_tick(idle_state, idle_params, falloff_ratio=bad_ratio)
+    except ValueError:
+        bad_falloff += 1
+check("回落比例越界拒绝", bad_falloff == 3, bad_falloff)
+settled_fast = am.settle_idle(
+    idle_state, idle_params, 2, 50.0, falloff_ratio=0.09)
+check("settle_idle 透传回落比例",
+      len(settled_fast.ticks) == 2
+      and all(close(t.falloff_ratio, 0.09) for t in settled_fast.ticks)
+      and close(settled_fast.state.coordinates[0],
+                1.0 + (3.5 - 1.0) * (1.0 - 0.09) ** 2, 1e-12)
+      and close(settled_fast.state.coordinates[2],
+                4.0 + (2.0 - 4.0) * (1.0 - 0.09) ** 2, 1e-12))
 settle_hi = am.settle_idle(
     idle_state, idle_params, 2, action_points=50.0)
 settle_lo = am.settle_idle(

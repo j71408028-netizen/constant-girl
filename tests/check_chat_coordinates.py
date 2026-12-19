@@ -112,6 +112,34 @@ def check_tension() -> list:
     if not lover < stranger < enemy:
         problems.append("关系认知偏移方向不对（敌人应高于恋人）")
 
+    # 日常性格「人际需求」副通道：只改身份项内基座（±0.10 × 身份权重 0.4）
+    def _need(value):
+        return Personality(
+            name="需求", init_intrusion=2.5, depth_intrusion=0.0,
+            init_destruction=2.5, depth_destruction=0.0,
+            sensitivity=0.0, interpersonal_need=value)
+
+    baseline = compute_tension("coexist", "lover", (), now=NOW)
+    if not _about(
+            compute_tension("coexist", "lover", (), now=NOW,
+                            personality=_need(0.5)), baseline):
+        problems.append("人际需求中性时紧张度应与旧公式逐位一致")
+    with_high = compute_tension(
+        "coexist", "lover", (), now=NOW, personality=_need(1.0))
+    with_low = compute_tension(
+        "coexist", "lover", (), now=NOW, personality=_need(0.0))
+    if not (_about(with_high - baseline, 0.04)
+            and _about(baseline - with_low, 0.04)):
+        problems.append(
+            f"人际需求基座应为 ±0.04，实际 {with_high - baseline:+.4f} / "
+            f"{with_low - baseline:+.4f}")
+    if compute_tension("coexist", "lover", (), now=NOW,
+                       personality=Personality(
+                           name="缺省", init_intrusion=2.5,
+                           depth_intrusion=0.0, init_destruction=2.5,
+                           depth_destruction=0.0, sensitivity=0.0)) != baseline:
+        problems.append("旧角色卡缺省人际需求应按中性处理")
+
     if not _about(world_stance_value("worship"), 0.10):
         problems.append("world_stance 语义值未正确映射")
     if not _about(world_stance_value(0.8), 0.8):

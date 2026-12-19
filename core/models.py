@@ -119,6 +119,10 @@ class Personality:
     gravity: float = 0.0       # 重力 (作用于破坏性：地标切换、破坏深度演化等)
     description: str = ""
     skip_base_prob: float = 3.0  # 个性强度，推荐 2~4
+    # 日常性格前三格（旧档缺失时按中性 0.5 补齐；特质锚定沿用上方 skip_base_prob）
+    interpersonal_need: float = 0.5
+    tolerance: float = 0.5
+    public_restraint: float = 0.5
     weight: float = field(default=1.0, compare=False, repr=False)
     parameter_ranges: Dict[str, float] = field(default_factory=dict, compare=False,
                                                 repr=False)
@@ -132,6 +136,9 @@ class Personality:
             "sensitivity": (-5.0, 5.0),
             "gravity": (-5.0, 5.0),
             "skip_base_prob": (0.0, 5.0),
+            "interpersonal_need": (0.0, 1.0),
+            "tolerance": (0.0, 1.0),
+            "public_restraint": (0.0, 1.0),
         }
         values = {
             attr: max(bounds[attr][0], min(bounds[attr][1], rng.uniform(

@@ -14,7 +14,8 @@
 旋转；位移按 ``step_size * applied_effect * 边界余量`` 计。``natural``
 允许差模旋转任一轴，``exclusive`` 只允许在 ``allowed_axes`` 指定的轴
 子空间内旋转（缺省为效果向量非零轴）。上下界均按余量饱和减速（越靠近
-边界越难继续向外推进）。闲置回落比例为固定常数，不由个性强度决定。
+边界越难继续向外推进）。闲置回落比例默认取中性参考常数，调用方可经
+``falloff_ratio`` 传入由浅层日常性格特质锚定派生的速率。
 
 RHC 启用时，``RhcParams.alpha_a`` 沿三轴对角轴注入带符号的探索深度
 （正=趋向高坐标、负=趋向低坐标），默认 0。螺旋场在基线邻域按半径淡出，
@@ -47,7 +48,7 @@ GATE_DESTRUCTION_SPAN = 2.0
 OUTBOUND_WEIGHT_MIN = 0.25
 OUTBOUND_WEIGHT_SPAN = 0.50
 
-IDLE_FALLOFF_RATIO = 0.06  # 闲置每拍向基线回落比例（固定常数）
+IDLE_FALLOFF_RATIO = 0.06  # 闲置每拍向基线回落的中性参考比例（特质锚定参考点 3.0）
 
 MODE_NATURAL = "natural"
 MODE_EXCLUSIVE = "exclusive"
@@ -119,17 +120,15 @@ class AxisParams:
 
     ``baseline`` 每轴为 ``[0, 4.5]`` 或 ``None``（未定；0 是合法的活动下界）。
     ``inbound_feedback_gain`` / ``outbound_feedback_gain`` 为入射/出射反馈增益
-    （0 表示无反馈）；``personality_strength`` 为个性强度（保留给展示/迁移，
-    不参与当前无记忆动力学与闲置回落）；``action_point_strength`` 为行动点
-    第三驱动强度（0 = AP 驱动完全不参与）。
-    ``rhc`` 为旋转释放 + 切向螺旋场参数，默认关闭、不改旧档。
+    （0 表示无反馈）；``action_point_strength`` 为行动点第三驱动强度
+    （0 = AP 驱动完全不参与）。``rhc`` 为旋转释放 + 切向螺旋场参数，默认
+    关闭、不改旧档。特质锚定（``skip_base_prob``）归浅层日常性格，不进内核。
     """
 
     baseline: Tuple[Optional[float], Optional[float], Optional[float]] = (
         None, None, None)
     inbound_feedback_gain: float = 0.0
     outbound_feedback_gain: float = 0.0
-    personality_strength: float = 2.0
     action_point_strength: float = 0.0
     rhc: RhcParams = field(default_factory=RhcParams)
 
@@ -584,21 +583,42 @@ class EventResult:
     log: EventLog
 
 
-def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
-               step_size: float,
-               action_points: float = NEUTRAL_ACTION_POINTS,
-               mode: str = MODE_NATURAL,
-               allowed_axes: Optional[Sequence[bool]] = None,
-               rule: str = "event") -> EventResult:
-    """推进一次事件：方向解析 → 位移。"""
-    effect_vector = _check_axis_vector(effect, "effect")
-    direction = _resolve_direction(
-        effect_vector, params, state.coordinates, action_points, mode,
-        allowed_axes)
+def resolve_direction(effect: Sequence[float], params: AxisParams,
+                      coordinates: Sequence[float],
+                      action_points: float = NEUTRAL_ACTION_POINTS,
+                      mode: str = MODE_NATURAL,
+                      allowed_axes: Optional[Sequence[bool]] = None
+                      ) -> DirectionResult:
+    """公开的方向解析：效果向量 → 驱动、旋转与最终作用方向。
 
+    供外层（浅层日常性格编排）在方向解析之后、位移之前插入逐轴调制；
+    :func:`event_step` 保持“解析 → 位移”等价。
+    """
+    return _resolve_direction(
+        _check_axis_vector(effect, "effect"), params,
+        _check_axis_vector(coordinates, "coordinates"),
+        action_points, mode, allowed_axes)
+
+
+def step_from_direction(state: AxisState, params: AxisParams,
+                        effect: Sequence[float], direction: DirectionResult,
+                        step_size: float,
+                        action_points: float = NEUTRAL_ACTION_POINTS,
+                        rule: str = "event",
+                        applied_effect: Optional[Sequence[float]] = None
+                        ) -> EventResult:
+    """按已解析的方向推进位移并生成完整日志。
+
+    ``direction`` 来自 :func:`resolve_direction`；可选 ``applied_effect``
+    在位移前替换作用方向（浅层逐轴阻尼与偏转上限），不重做驱动/旋转解析。
+    """
+    effect_vector = _check_axis_vector(effect, "effect")
+    displacement_effect = (
+        direction.applied_effect if applied_effect is None
+        else _check_axis_vector(applied_effect, "applied_effect"))
     coordinates_before = state.coordinates
     moved = tuple(coordinates_before)
-    for i, amount in enumerate(direction.applied_effect):
+    for i, amount in enumerate(displacement_effect):
         if abs(amount) < 1e-12:
             continue
         coordinate = coordinates_before[i]
@@ -623,7 +643,7 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
         input_effect=effect_vector,
         normalized_effect=direction.normalized_effect,
         effect_l1_norm=direction.effect_l1_norm,
-        applied_effect=direction.applied_effect, step_size=step_size,
+        applied_effect=displacement_effect, step_size=step_size,
         action_points=float(action_points),
         coordinates_before=coordinates_before,
         coordinates_after=coordinates_after,
@@ -652,8 +672,24 @@ def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
     return EventResult(new_state, log)
 
 
+def event_step(state: AxisState, params: AxisParams, effect: Sequence[float],
+               step_size: float,
+               action_points: float = NEUTRAL_ACTION_POINTS,
+               mode: str = MODE_NATURAL,
+               allowed_axes: Optional[Sequence[bool]] = None,
+               rule: str = "event") -> EventResult:
+    """推进一次事件：方向解析 → 位移。"""
+    effect_vector = _check_axis_vector(effect, "effect")
+    direction = _resolve_direction(
+        effect_vector, params, state.coordinates, action_points, mode,
+        allowed_axes)
+    return step_from_direction(
+        state, params, effect_vector, direction, step_size,
+        action_points=action_points, rule=rule)
+
+
 def idle_falloff_ratio() -> float:
-    """闲置回落比例/拍（固定常数，与个性强度无关）。"""
+    """闲置回落比例/拍的中性参考值（特质锚定参考点 3.0）。"""
     return IDLE_FALLOFF_RATIO
 
 
@@ -675,10 +711,24 @@ class IdleResult:
     log: IdleLog
 
 
+def _check_falloff_ratio(value: Optional[float]) -> float:
+    if value is None:
+        return idle_falloff_ratio()
+    ratio = float(value)
+    if not math.isfinite(ratio) or not (0.0 <= ratio <= 1.0):
+        raise ValueError("falloff_ratio 须为 [0, 1] 内的有限数值")
+    return ratio
+
+
 def idle_tick(state: AxisState, params: AxisParams,
-              rule: str = "idle_tick", extra: bool = False) -> IdleResult:
-    """一拍闲置回落：非 None 轴按比例向基线回落。"""
-    falloff_ratio = idle_falloff_ratio()
+              rule: str = "idle_tick", extra: bool = False,
+              falloff_ratio: Optional[float] = None) -> IdleResult:
+    """一拍闲置回落：非 None 轴按比例向基线回落。
+
+    ``falloff_ratio`` 缺省取中性参考常数；调用方按浅层日常性格的特质锚定
+    传入逐角色速率（须在 [0, 1]）。
+    """
+    ratio = _check_falloff_ratio(falloff_ratio)
     next_coordinates = []
     for i, coordinate in enumerate(state.coordinates):
         base = params.baseline[i]
@@ -686,14 +736,14 @@ def idle_tick(state: AxisState, params: AxisParams,
             next_coordinates.append(coordinate)
         else:
             next_coordinates.append(_clamp(
-                coordinate + (float(base) - coordinate) * falloff_ratio,
+                coordinate + (float(base) - coordinate) * ratio,
                 MIN_COORDINATE, MAX_COORDINATE))
     coordinates_after = tuple(next_coordinates)
     new_state = AxisState(coordinates_after)
     log = IdleLog(
         rule=rule, coordinates_before=state.coordinates,
         coordinates_after=coordinates_after,
-        baseline=params.baseline, falloff_ratio=falloff_ratio, extra=extra,
+        baseline=params.baseline, falloff_ratio=ratio, extra=extra,
     )
     return IdleResult(new_state, log)
 
@@ -705,17 +755,21 @@ class IdleSettlement:
 
 
 def settle_idle(state: AxisState, params: AxisParams, minutes: int,
-                action_points: float = NEUTRAL_ACTION_POINTS
+                action_points: float = NEUTRAL_ACTION_POINTS,
+                falloff_ratio: Optional[float] = None
                 ) -> IdleSettlement:
     """结算闲置：每分钟一拍；行动点低于 50 时额外执行一次回落。"""
+    ratio = _check_falloff_ratio(falloff_ratio)
     current = state
     ticks = []
     for _ in range(max(0, int(minutes))):
-        result = idle_tick(current, params, rule="idle_tick")
+        result = idle_tick(current, params, rule="idle_tick",
+                           falloff_ratio=ratio)
         current, tick = result.state, result.log
         ticks.append(tick)
     if float(action_points) < NEUTRAL_ACTION_POINTS:
-        result = idle_tick(current, params, rule="idle_extra", extra=True)
+        result = idle_tick(current, params, rule="idle_extra", extra=True,
+                           falloff_ratio=ratio)
         current, tick = result.state, result.log
         ticks.append(tick)
     return IdleSettlement(current, tuple(ticks))

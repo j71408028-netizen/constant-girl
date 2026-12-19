@@ -11,7 +11,8 @@
   机械迁移取 接触=示人=旧 init_intrusion、俯视=旧 init_destruction；旧值 0 → None。
 - r_in：入射反馈增益（原 sensitivity）。
 - r_out：出射反馈增益（原 -gravity，符号已翻转）。
-- sigma：个性强度（原 skip_base_prob）。
+- sigma：特质锚定（原个性强度 / skip_base_prob），属浅层日常性格，
+  决定归性回落速率与既有服务读取；不进入 ``AxisParams``。
 - gamma：行动点第三驱动强度（新增，机械迁移固定 0；标定后可开）。
 - explore_depth：探索深度（带符号）。正值=探索中趋向高坐标（越探越深入），
   负值=趋向低坐标（越探越抽离），0=无方向偏好。载体是 RHC 螺旋场的轴向
@@ -21,7 +22,8 @@
 微调提示：gamma / baseline / explore_depth 是待标定项；r_in / r_out 的
 符号口径已改，不要直接照抄旧敏感/重力手感。改完直接运行本文件可打印当前表。
 
-``to_axis_params(row)`` 把一行转成 core.axis_model.AxisParams，供模拟循环使用。
+``to_axis_params(row)`` 把一行转成 ``core.axis_model.AxisParams``（sigma 归
+浅层日常性格，不入内核），供模拟循环使用。
 
 逐行读写接口：``get_row(name)`` 读一行副本；``save_row(name, **changes)`` 只改写
 该行在源码里的 ``dict(...)`` 片段（其余文本原样保留，写前校验、写后重解析），
@@ -266,7 +268,6 @@ def to_axis_params(row: dict, rhc=None) -> am.AxisParams:
         baseline=tuple(row["baseline"]),
         inbound_feedback_gain=float(row["r_in"]),
         outbound_feedback_gain=float(row["r_out"]),
-        personality_strength=float(row["sigma"]),
         action_point_strength=float(row["gamma"]),
         rhc=rhc if rhc is not None else am.RhcParams(),
     )

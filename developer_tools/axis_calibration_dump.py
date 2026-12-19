@@ -200,7 +200,7 @@ def build_results(presets: list, args) -> dict:
             "params": {
                 "r_in": params.inbound_feedback_gain,
                 "r_out": params.outbound_feedback_gain,
-                "sigma": params.personality_strength,
+                "sigma": float(row.get("sigma", 3.0)),
                 "gamma": params.action_point_strength,
                 "explore_depth": row.get("explore_depth", 0.0),
             },

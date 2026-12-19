@@ -81,7 +81,7 @@ except ImportError as exc:  # pragma: no cover - 环境缺失路径
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "sans-serif"]
 plt.rcParams["axes.unicode_minus"] = False
 
-from core import axis_model                                    # noqa: E402
+from core import axis_model, shallow_layer                    # noqa: E402
 from core.models import CharacterSnapshot, Personality       # noqa: E402
 # _load_module / _python_files 是行为运行时的私有加载原语：借它们把「静态包 / 世界包」
 # 之外的任意目录也接进来，行为（含 [BehaviorPack] 诊断）与游戏完全一致，不另写一套。
@@ -341,11 +341,34 @@ def axis_params_for(preset: dict) -> tuple:
         baseline=baseline,
         inbound_feedback_gain=clamp("r_in", row["r_in"], -3.0, 3.0),
         outbound_feedback_gain=clamp("r_out", row["r_out"], -3.0, 3.0),
-        personality_strength=clamp("sigma", row["sigma"], 0.0, 5.0),
         action_point_strength=clamp("gamma", row["gamma"], 0.0, 1.0),
         rhc=rhc,
     )
     return params, warnings
+
+
+def axis_traits_for(preset: dict) -> tuple:
+    """影子表一行 → (浅层日常性格快照, 警告列表)。
+
+    影子表只登记 sigma（特质锚定）；前三格按中性 0.5 补齐。sigma 越界时
+    夹取到 [0, 5] 并记警告。
+    """
+    row = preset["axis_row"]
+    warnings = []
+    raw = row.get("sigma", shallow_layer.TRAIT_ANCHOR_REFERENCE)
+    try:
+        sigma = float(raw)
+    except (TypeError, ValueError):
+        warnings.append(f"sigma={raw!r} 非法，按中性参考 "
+                        f"{shallow_layer.TRAIT_ANCHOR_REFERENCE:g} 处理")
+        sigma = shallow_layer.TRAIT_ANCHOR_REFERENCE
+    if not math.isfinite(sigma):
+        warnings.append("sigma 非有限数值，按中性参考处理")
+        sigma = shallow_layer.TRAIT_ANCHOR_REFERENCE
+    elif not (0.0 <= sigma <= 5.0):
+        warnings.append(f"sigma={sigma:g} 超出 [0,5]，已夹取")
+        sigma = min(5.0, max(0.0, sigma))
+    return shallow_layer.ShallowTraits(trait_anchor=sigma), warnings
 
 
 # ==================== 行为包（把覆盖实现加载进进程内运行时） ====================
@@ -730,6 +753,8 @@ class AxisSimState:
     params: axis_model.AxisParams
     axis_state: axis_model.AxisState
     action_points: int = 100
+    traits: shallow_layer.ShallowTraits = field(
+        default_factory=shallow_layer.ShallowTraits.neutral)
 
 
 AXIS_KEYS = axis_model.AXIS_NAMES
@@ -764,9 +789,11 @@ def destruction_parts(coords, params) -> dict:
 def make_axis_sim(preset: dict) -> tuple:
     """由三轴预设构造 (AxisSimState, 参数警告列表)。"""
     params, warnings = axis_params_for(preset)
+    traits, trait_warnings = axis_traits_for(preset)
     axis_state = StateService.axis_initial_state(params)
     return AxisSimState(key=preset["key"], params=params,
-                        axis_state=axis_state), warnings
+                        axis_state=axis_state, traits=traits), (
+        warnings + trait_warnings)
 
 
 def _axis_event(sim, rng, rule, events, step_index, phase,
@@ -813,10 +840,13 @@ def _axis_event(sim, rng, rule, events, step_index, phase,
 
 
 def _axis_settle(sim, minutes, ap=None):
-    """闲置/离线结算：委托门面，返回本次是否有 AP<50 的额外回落拍。"""
+    """闲置/离线结算：委托门面，返回本次是否有 AP<50 的额外回落拍。
+
+    传入浅层快照：回落速率按影子表的 sigma（特质锚定）读取。
+    """
     current_ap = sim.action_points if ap is None else ap
     result = StateService.axis_settle_idle(
-        sim.axis_state, sim.params, minutes, current_ap)
+        sim.axis_state, sim.params, minutes, current_ap, traits=sim.traits)
     sim.axis_state = result.state
     return any(tick.extra for tick in result.ticks)
 
@@ -1581,6 +1611,8 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
     warned = []
     for preset, _, _ in results:
         _, warnings = axis_params_for(preset)
+        _, trait_warnings = axis_traits_for(preset)
+        warnings = warnings + trait_warnings
         if warnings:
             warned.append(f"- {preset['name']}：" + "；".join(warnings))
     warn_block = (["## 参数校验提示", ""] + warned + [""] ) if warned else []
@@ -2023,6 +2055,8 @@ def main():
     if axes_mode:
         for preset in presets:
             _, warnings = axis_params_for(preset)
+            _, trait_warnings = axis_traits_for(preset)
+            warnings = warnings + trait_warnings
             if warnings:
                 print(f"[{preset['name']}] 参数越界：" + "；".join(warnings))
 

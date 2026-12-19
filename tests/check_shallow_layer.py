@@ -9,11 +9,13 @@ import itertools
 import math
 import os
 import sys
+import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import axis_model as am  # noqa: E402
 from core import shallow_layer as sl  # noqa: E402
+from core.models import Personality  # noqa: E402
 
 failures = []
 total = 0
@@ -546,6 +548,93 @@ check("事件日志含类型、重复倍率、类型方向与有效步长",
        "base_effect", "effective_step", "category"} <= set(event_fields)
       and event_fields["event_type"] == "intimacy.advance"
       and event_fields["effective_step"] == 0.6)
+
+# ---------------- 11. 角色卡读取与事件编排 ----------------
+
+card = Personality(
+    name="卡", init_intrusion=1.0, depth_intrusion=0.0,
+    init_destruction=1.0, depth_destruction=0.0, sensitivity=0.0,
+    skip_base_prob=4.5, interpersonal_need=0.8, tolerance=0.2,
+    public_restraint=1.0)
+card_traits = sl.traits_from_personality(card)
+check("角色卡 → 浅层快照：前三格读同名字段、锚定读 skip_base_prob",
+      (card_traits.interpersonal_need, card_traits.tolerance,
+       card_traits.public_restraint, card_traits.trait_anchor)
+      == (0.8, 0.2, 1.0, 4.5), card_traits)
+check("无性格返回中性快照",
+      sl.traits_from_personality(None) == sl.ShallowTraits.neutral())
+legacy_obj = types.SimpleNamespace(skip_base_prob=2.0)
+legacy_traits = sl.traits_from_personality(legacy_obj)
+check("旧对象缺前三格按中性 0.5 补齐、仍读 σ",
+      (legacy_traits.interpersonal_need, legacy_traits.tolerance,
+       legacy_traits.public_restraint, legacy_traits.trait_anchor)
+      == (0.5, 0.5, 0.5, 2.0))
+bad_obj = types.SimpleNamespace(
+    skip_base_prob=float("nan"), interpersonal_need=-3.0,
+    tolerance=9.0, public_restraint="坏值")
+bad_traits = sl.traits_from_personality(bad_obj)
+check("非法/越界角色卡值夹取或回落中性",
+      (bad_traits.interpersonal_need, bad_traits.tolerance,
+       bad_traits.public_restraint, bad_traits.trait_anchor)
+      == (0.0, 1.0, 0.5, 3.0), bad_traits)
+
+ev_state = am.AxisState((2.5, 2.5, 2.5))
+ev_params = am.AxisParams(
+    baseline=(2.5, 2.5, 2.5), inbound_feedback_gain=-2.0,
+    outbound_feedback_gain=1.5)
+event_cases = (
+    sl.EventInput("contact.advance", step_size=0.5, source="report",
+                  rule="report.event"),
+    sl.EventInput("intimacy.advance", step_size=0.4, source="chat"),
+    sl.EventInput("regard.press", step_size=0.6, source="dungeon",
+                  mode=am.MODE_EXCLUSIVE, allowed_axes=(False, False, True)),
+)
+identity_ok = True
+for ev in event_cases:
+    res = sl.apply_shallow_event(
+        ev_state, ev_params, _neutral(), ev, action_points=80.0)
+    direct = am.event_step(
+        ev_state, ev_params, res.resolved.base_effect,
+        res.resolved.effective_step, 80.0, res.resolved.mode,
+        res.resolved.allowed_axes)
+    if not (res.state == direct.state
+            and res.kernel.log.applied_effect
+            == direct.log.applied_effect
+            and res.response.deflection_deg == 0.0):
+        identity_ok = False
+check("中性快照下编排与 event_step 逐位等价（含 exclusive）",
+      identity_ok)
+damped = sl.apply_shallow_event(
+    ev_state, ev_params,
+    sl.ShallowTraits(tolerance=0.0, public_restraint=0.0,
+                     interpersonal_need=0.5),
+    sl.EventInput("intimacy.advance", step_size=0.6, source="report"),
+    action_points=80.0)
+neutral_same = sl.apply_shallow_event(
+    ev_state, ev_params, _neutral(),
+    sl.EventInput("intimacy.advance", step_size=0.6, source="report"),
+    action_points=80.0)
+check("非中性：接触轴被阻尼 / 示人轴不放大，偏转 ≤ 上限",
+      close(damped.response.damping[0].coefficient, 0.70)
+      and close(damped.response.damping[1].coefficient, 1.0)
+      and damped.response.capped_deflection_deg
+      <= sl.DEFLECTION_CAP_DEG + 1e-9
+      and damped.state.coordinates[0] < neutral_same.state.coordinates[0]
+      and close(damped.state.coordinates[1],
+                neutral_same.state.coordinates[1]))
+slog = damped.log_fields()
+check("合成日志可复算：类型/方向/阻尼/坐标/有效步长",
+      {"event_type", "category", "repeat_count", "repeat_ratio",
+       "effective_step", "source", "base_effect",
+       "kernel_applied_effect", "applied_effect", "shallow_damping",
+       "shallow_effect", "shallow_deflection_deg",
+       "coordinates_before", "coordinates_after",
+       "destruction_before", "destruction_after", "rule"} <= set(slog)
+      and slog["event_type"] == "intimacy.advance"
+      and slog["kernel_applied_effect"] == damped.direction.applied_effect
+      and slog["applied_effect"] == damped.response.effect
+      and slog["shallow_effect"] == damped.response.effect
+      and slog["coordinates_after"] == damped.state.coordinates)
 
 # ---------------- 汇总 ----------------
 

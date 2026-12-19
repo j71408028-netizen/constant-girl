@@ -15,6 +15,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Optional
 
+from core import shallow_layer
+
 ATTITUDE_MIN = -100.0
 ATTITUDE_MAX = 100.0
 
@@ -307,13 +309,22 @@ def compute_tension(world_stance: Any = DEFAULT_WORLD_STANCE,
                     *,
                     world_weight: float = TENSION_W_WORLD,
                     identity_weight: float = TENSION_W_IDENTITY,
-                    event_weight: float = TENSION_W_EVENT) -> float:
-    """按世界态势、身份认知与近期事件求紧张度，夹取 0~1。"""
+                    event_weight: float = TENSION_W_EVENT,
+                    personality: Any = None) -> float:
+    """按世界态势、身份认知、人际需求基座与近期事件求紧张度，夹取 0~1。
+
+    ``personality`` 为角色卡：日常性格人际需求叠加在身份项内（中性为 0，
+    缺省时与旧公式逐位一致）；本函数为纯派生，不写存档。
+    """
+    identity_offset = (
+        identity_tension_offset(relationship_kind)
+        + shallow_layer.tension_identity_offset(
+            shallow_layer.traits_from_personality(personality)))
     return _clamp01(
         _safe_float(world_weight, TENSION_W_WORLD)
         * world_stance_value(world_stance)
         + _safe_float(identity_weight, TENSION_W_IDENTITY)
-        * identity_tension_offset(relationship_kind)
+        * identity_offset
         + _safe_float(event_weight, TENSION_W_EVENT)
         * event_pressure(events, now=now))
 
@@ -372,7 +383,7 @@ def build_chat_coord(attitude: Any,
     return ChatCoord(
         affection=affection_from_attitude(attitude),
         tension=compute_tension(world_stance, relationship_kind, events,
-                                now=now),
+                                now=now, personality=personality),
         size_state=compute_size_state(intrusion, destruction, action_points,
                                       personality),
     )
