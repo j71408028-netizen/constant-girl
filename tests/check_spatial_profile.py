@@ -132,8 +132,8 @@ for tag, priors in TAG_SPATIAL_PRIORS.items():
 p_travel = priors_for_tags(["旅行"])
 check("旅行先验含新颖与锚定偏好",
       p_travel.novelty_bonus > 0 and p_travel.anchored_bias > 0)
-check("内容类标签不入先验表", "涩涩" not in TAG_SPATIAL_PRIORS
-      and priors_for_tags(["涩涩", "裙装"]) == SpatialPriorsParams())
+check("内容类与未登记标签不入先验表", "裙装" not in TAG_SPATIAL_PRIORS
+      and priors_for_tags(["裙装", "未登记标签"]) == SpatialPriorsParams())
 p_home = priors_for_tags(["能躺着不站着"])
 check("恋家型标签粘性为正、半径收窄",
       p_home.stickiness > 0 and p_home.range_factor < 1.0)

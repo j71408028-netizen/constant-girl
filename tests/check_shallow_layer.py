@@ -147,7 +147,7 @@ def test_event_payload():
         details.append("空类型")
     # tags 不参与方向/强度/重复
     a = sl.resolve_event(sl.EventInput(
-        type="exposure.reveal", tags=("涩涩", "daily")))
+        type="exposure.reveal", tags=("旅行", "daily")))
     b = sl.resolve_event(sl.EventInput(type="exposure.reveal"))
     if (a.base_effect, a.step_size, a.effective_step, a.repeat_ratio) != (
             b.base_effect, b.step_size, b.effective_step, b.repeat_ratio):

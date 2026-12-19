@@ -19,12 +19,12 @@ from core.behavior_runtime import behavior_const, behavior_hook, get_runtime
 from core.logic.simulation import compute_environment_factor
 from core.logic.sizing import format_size
 from core.logic.text import contains_blocked_word
+from core.personality_tags import (
+    CHANNEL_QUIP_DRESS, channel_effects, known_tags,
+)
 
-PREDEFINED_TAGS = behavior_const("logic", "PREDEFINED_TAGS", [
-    "涩涩", "裙装", "制服", "旅行", "地理测量",
-    "能躺着不站着", "四处走走", "摄影师请就位",
-    "细节控", "尺寸焦虑症",
-], layer="content", contract="data")
+PREDEFINED_TAGS = behavior_const("logic", "PREDEFINED_TAGS", known_tags(),
+                                 layer="content", contract="data")
 
 
 def get_predefined_tags() -> List[str]:
@@ -198,9 +198,11 @@ def _quip_candidates(
         return []
 
     if selected_tags and skip_base_prob > 0:
-        has_dress = "裙装" in selected_tags
-        has_uniform = "制服" in selected_tags
-        if has_dress or has_uniform:
+        dress_effects = channel_effects(selected_tags, CHANNEL_QUIP_DRESS)
+        if dress_effects:
+            preferred_marks = {
+                str(params.get("mark")) for _, params in dress_effects
+            }
             N = len(selected_tags)
             P = skip_base_prob / (N + 3)
             filtered = []
@@ -208,25 +210,14 @@ def _quip_candidates(
                 text = q['text']
                 pattern = r'\[([a-e]):(\d+):[^\]]*\]'
                 marks = re.findall(pattern, text)
-                a_marks = [(letter, num) for letter, num, _ in marks if letter == 'a']
+                a_marks = [(letter, num) for letter, num in marks if letter == 'a']
                 if not a_marks:
                     filtered.append((coord, q, dist))
                 else:
                     a_nums = {num for _, num in a_marks}
-                    skip = False
-                    if has_dress and has_uniform:
-                        if '1' not in a_nums and '2' not in a_nums:
-                            if random.random() < 2 * P:
-                                skip = True
-                    elif has_dress:
-                        if '1' not in a_nums:
-                            if random.random() < P:
-                                skip = True
-                    elif has_uniform:
-                        if '2' not in a_nums:
-                            if random.random() < P:
-                                skip = True
-                    if not skip:
+                    if a_nums & preferred_marks:
+                        filtered.append((coord, q, dist))
+                    elif random.random() >= len(dress_effects) * P:
                         filtered.append((coord, q, dist))
             candidates = filtered
 

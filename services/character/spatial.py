@@ -31,6 +31,9 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional
 
 from core.address_model import cell_width_m, covers, parse_full, relate
+from core.personality_tags import (
+    CHANNEL_ENV_PRIOR, CHANNEL_SPATIAL_PRIOR, channel_effects, known_tags,
+)
 from core.models import SpatialPriorsParams
 
 # EWMA 半衰期（天）：到访/环境证据权重随时间减半的周期，承担区域偏好与
@@ -43,19 +46,13 @@ _MIN_FACTOR = 0.15
 _MAX_FACTOR = 2.5
 
 
-# TAG → 先验参数的默认表：创建期经 ``CreationService.derive_model_tuning``
-# 合并烙印（``priors_for_tags``），不是运行时可覆盖目标；行为包要调制先验
-# 请覆盖该钩子。参数语义对齐 get_comparisons 的现行效果：旅行偏爱独特
-# （锚定）地标、地理测量较弱地偏爱独特地标——这两项空间语义 P4a 迁入
-# 调度器后从此表取参；四处走走/能躺着不站着的姿态过滤留在内容层，
-# 这里只登记其活动范围倾向。
+# 标签 → 先验参数的默认表：由个性标签登记表的空间通道派生，创建期经
+# ``CreationService.derive_model_tuning`` 合并烙印（``priors_for_tags``），
+# 不是运行时可覆盖目标；行为包要调制先验请覆盖该钩子。姿态/内容类标签
+# 不产生空间先验，其姿态过滤留在内容层。
 TAG_SPATIAL_PRIORS: Dict[str, SpatialPriorsParams] = {
-    "旅行": SpatialPriorsParams(range_factor=1.25, novelty_bonus=0.5,
-                                anchored_bias=0.3),
-    "地理测量": SpatialPriorsParams(range_factor=1.1, novelty_bonus=0.3,
-                                    anchored_bias=0.15),
-    "四处走走": SpatialPriorsParams(range_factor=1.15, stickiness=-0.3),
-    "能躺着不站着": SpatialPriorsParams(range_factor=0.8, stickiness=0.4),
+    tag: SpatialPriorsParams(**params)
+    for tag, params in channel_effects(known_tags(), CHANNEL_SPATIAL_PRIOR)
 }
 
 
@@ -472,14 +469,14 @@ _ENV_PRIOR_K = 2.0                               # 烙印先验伪计数（相�
 _ENV_PREFERENCE_SMOOTHING = 6.0                  # 成熟度：≈6 行证据达半影响力
                                                  # （与 _SMOOTHING_K 同型，语义各异不合并）
 
-# TAG → 环境偏好先验的默认表（并列表，不进 ``SpatialPriorsParams`` 标量组）：
-# 值域升序分箱份额（和为 1），每条固定 7 个数值（与 ``_ENV_BINS`` 同步）。
-# 只有环境语义清晰的标签入表（旅行 / 地理测量偏爱人烟稀少处）；数值是
-# 建议，行为锁只锁方向。创建期经 ``CreationService.derive_model_tuning``
-# 合并烙印（``env_priors_for_tags``），不是运行时可覆盖目标。
+# 标签 → 环境偏好先验的默认表（并列表，不进 ``SpatialPriorsParams`` 标量组）：
+# 由个性标签登记表的环境通道派生；值域升序分箱份额（和为 1），每条固定
+# 7 个数值（与 ``_ENV_BINS`` 同步）。数值是建议，行为锁只锁方向。
+# 创建期经 ``CreationService.derive_model_tuning`` 合并烙印
+# （``env_priors_for_tags``），不是运行时可覆盖目标。
 TAG_ENV_PRIORS: Dict[str, tuple] = {
-    "旅行": (0.30, 0.25, 0.15, 0.10, 0.08, 0.07, 0.05),
-    "地理测量": (0.22, 0.20, 0.16, 0.13, 0.11, 0.10, 0.08),
+    tag: tuple(params["shares"])
+    for tag, params in channel_effects(known_tags(), CHANNEL_ENV_PRIOR)
 }
 
 

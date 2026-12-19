@@ -24,7 +24,7 @@
 | 层 | 位置 | 内容 | 可以依赖 |
 |---|---|---|---|
 | `infra` | `paths.py` | 路径解析 | 无 |
-| `core` | `core/` | 领域模型与共享基础：`models` `address_model` `logic`（子包） `behavior_runtime` `ai` `appearance` `imaging` `scale_reference` | `infra` |
+| `core` | `core/` | 领域模型与共享基础：`models` `address_model` `logic`（子包） `personality_tags` `behavior_runtime` `ai` `appearance` `imaging` `scale_reference` | `infra` |
 | `dungeon` | `dungeon/*.py` | 副本引擎核心：方案定义、运行规则与 Run 状态（schema / terms / chapters / rules / validate / models …） | `infra` `core` |
 | `persistence` | `persistence/` | 仓库层 | + `dungeon` |
 | `services` | `services/` | 服务层；按子域分包（`exploration` 探索编排 / `chat` 聊天 / `worlds` 世界包 / `challenges` 挑战包 / `character` 角色长时行为 / `news` 近况 / `preview` 剪影渲染），顶层只留行为包契约服务 `creation_service` / `state_service` 与 `ui_mode`（§2.5） | + `persistence` |
@@ -77,7 +77,10 @@ python tests/run_checks.py           # 跑全部离线自检，打印通过项�
 `@behavior_hook("logic", ...)` 共 10 处、`behavior_const("logic", ...)` 1 处：
 8 处函数钩子在 `core/logic/`（四子模块合计），报告侧描述专属的 2 处函数钩子
 （`replace_quip_tags` / `build_size_description`）与
-`PREDEFINED_TAGS` 常量在 `services/exploration/quips.py`。描述选句
+`PREDEFINED_TAGS` 常量在 `services/exploration/quips.py`（默认值由
+`core/personality_tags.py` 的个性标签登记表派生）。消费方按登记通道读取；
+未登记标签（含旧档与行为包停用后的标签）原样保留、正常显示，无匹配通道时不生效。
+描述选句
 `select_quip_with_budget` 已收回为内部函数，不再注册钩子。`behavior_hook(scope, name)`
 把 key 拼成 `f"{scope}.{name}"`，**scope 是写死的字面量，与文件在哪个模块无关**。
 

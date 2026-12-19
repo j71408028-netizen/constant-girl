@@ -14,6 +14,9 @@ from typing import Dict, List, Optional
 from core.behavior_runtime import behavior_hook
 from core.models import Landmark, is_valid_landmark_size
 from core.logic.text import contains_blocked_word, should_skip_by_part_tags
+from core.personality_tags import (
+    CHANNEL_QUIP_ORDER, CHANNEL_QUIP_POSTURE, channel_effects,
+)
 
 
 @behavior_hook("logic", "get_comparisons")
@@ -89,10 +92,16 @@ def get_comparisons(
                     "posture": posture,
                 })
 
-    if selected_tags and "尺寸焦虑症" in selected_tags:
+    order_effects = channel_effects(selected_tags, CHANNEL_QUIP_ORDER)
+    if any(params.get("shuffle") for _, params in order_effects):
         random.shuffle(all_candidates)
     else:
         all_candidates.sort(key=lambda x: x["match_score"])
+
+    posture_effects = channel_effects(selected_tags, CHANNEL_QUIP_POSTURE)
+    preferred_postures = {
+        int(params.get("mark")) for _, params in posture_effects
+    }
 
     collected = []
     for cand in all_candidates:
@@ -100,27 +109,18 @@ def get_comparisons(
             break
         skip = False
 
-        if P > 0:
+        if P > 0 and posture_effects:
             posture_set = set(cand["posture"])
-            if "能躺着不站着" in selected_tags and "四处走走" in selected_tags:
-                if 1 not in posture_set and 3 not in posture_set:
-                    if random.random() < 2 * P:
-                        skip = True
-            elif "能躺着不站着" in selected_tags:
-                if 3 not in posture_set:
-                    if random.random() < P:
-                        skip = True
-            elif "四处走走" in selected_tags:
-                if 1 not in posture_set:
-                    if random.random() < P:
-                        skip = True
+            if not (preferred_postures & posture_set):
+                if random.random() < len(posture_effects) * P:
+                    skip = True
 
         if not skip:
             if should_skip_by_part_tags(cand["part"], selected_tags, P):
                 skip = True
 
-        # 旅行 / 地理测量的地标风貌偏好已迁入选取仲裁器（anchored_bias，
-        # services/exploration/arbiter.py）：无地址内容时不产生相对倾斜。
+        # 空间类标签的地标风貌偏好已迁入选取仲裁器（anchored_bias）：
+        # 无地址内容时不产生相对倾斜。
 
         if not skip:
             collected.append(cand)

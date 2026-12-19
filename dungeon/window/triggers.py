@@ -54,14 +54,11 @@ class TriggerHandler:
         if (4, 4) not in self.locked_coords:
             return
         if intrusion > 3.5 and destruction > 3.5:
-            if "涩涩" in self.tags:
+            prob = min(1.0, (self.greed / 100.0) * (self.breakthrough_attempts + 1))
+            if random.random() < prob:
                 self.locked_coords.remove((4, 4))
             else:
-                prob = min(1.0, (self.greed / 100.0) * (self.breakthrough_attempts + 1))
-                if random.random() < prob:
-                    self.locked_coords.remove((4, 4))
-                else:
-                    self.breakthrough_attempts += 1
+                self.breakthrough_attempts += 1
 
     def evaluate_condition(self, condition: dict, state: DungeonState) -> bool:
         return TriggerRules.evaluate(condition, state, self.trigger_choices)

@@ -276,14 +276,11 @@ class ReportEngine:
                         intrusion=curr_intrusion, destruction=curr_destruction)
 
                 if (4, 4) in locked_coords and curr_intrusion >= 4.0 and curr_destruction >= 4.0:
-                    if "涩涩" in selected_tags:
+                    prob = breakthrough_prob(greed, will, breakthrough_attempts)
+                    if random.random() < prob:
                         locked_coords.remove((4, 4))
                     else:
-                        prob = breakthrough_prob(greed, will, breakthrough_attempts)
-                        if random.random() < prob:
-                            locked_coords.remove((4, 4))
-                        else:
-                            breakthrough_attempts += 1
+                        breakthrough_attempts += 1
 
             effective_step = (actual_step if actual_step > 0
                               else _model_value("report.model.step_fallback"))

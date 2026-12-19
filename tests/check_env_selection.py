@@ -195,7 +195,7 @@ check("久远投票向中性回落",
 # ---------------- 6. TAG 先验：方向 + 权重压低 ----------------
 _travel = env_priors_for_tags(["旅行"])
 check("旅行先验偏向低环境值", _travel is not None and _travel[0] > _travel[-1])
-check("无命中标签返回 None（均匀兜底）", env_priors_for_tags(["涩涩"]) is None)
+check("无命中标签返回 None（均匀兜底）", env_priors_for_tags(["裙装"]) is None)
 
 _prior_only = EnvPreferenceProfile().learn_from_evolution(
     [], prior_shares=_travel, now=_NOW)

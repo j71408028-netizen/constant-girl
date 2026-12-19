@@ -10,6 +10,7 @@ import re
 from typing import Iterable, List, Union
 
 from core.behavior_runtime import behavior_hook
+from core.personality_tags import CHANNEL_QUIP_PART, channel_effects
 
 
 def normalize_blocked_words(words: Union[str, Iterable[str], None]) -> List[str]:
@@ -34,19 +35,18 @@ def contains_blocked_word(text: str, blocked_words: Union[str, Iterable[str], No
 
 @behavior_hook("logic", "should_skip_by_part_tags")
 def should_skip_by_part_tags(part: str, selected_tags: List[str], p: float) -> bool:
-    """按"摄影师请就位/细节控"标签偏好判断是否跳过该部位。
+    """按关注点通道的标签偏好判断是否跳过该部位。
 
-    摄影师请就位偏好宏观部位（PHOTOGRAPHER_PARTS）；细节控偏好手部细节
-    （HANDY_PARTS）；两者同时选中时偏好二者并集。p 为单标签跳过基准概率，
-    由调用方按 skip_base_prob/(标签数+3) 计算，与 get_comparisons 一致。
+    每个登记效果给出一组偏好部位；同时选中多个时取并集，跳过基准概率按
+    命中标签数放大。p 为单标签跳过基准概率，由调用方按
+    skip_base_prob/(标签数+3) 计算，与 get_comparisons 一致。
     """
-    # "摄影师请就位/细节控"标签偏好的部位集合
-    photographer_parts = {"身高", "腿长", "胸宽", "膝盖高度", "步长"}
-    handy_parts = {"食指长度", "手掌长度", "食指直径", "指纹宽度", "指缝宽度"}
-    if "摄影师请就位" in selected_tags and "细节控" in selected_tags:
-        return part not in (photographer_parts | handy_parts) and random.random() < 2 * p
-    if "摄影师请就位" in selected_tags:
-        return part not in photographer_parts and random.random() < p
-    if "细节控" in selected_tags:
-        return part not in handy_parts and random.random() < p
-    return False
+    effects = channel_effects(selected_tags, CHANNEL_QUIP_PART)
+    if not effects:
+        return False
+    preferred = set()
+    for _, params in effects:
+        preferred.update(params.get("parts", ()))
+    if part in preferred:
+        return False
+    return random.random() < len(effects) * p

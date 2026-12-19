@@ -10,6 +10,7 @@ import ui.ctk.dialogs
 import customtkinter
 import customtkinter as ctk
 from core import imaging
+from core.personality_tags import tag_hint
 from services.exploration.quips import get_predefined_tags
 from services.state_service import StateService
 from ui.ctk.avatar import (
@@ -43,19 +44,6 @@ class IntroPanel(ctk.CTkFrame):
         self.is_expanded = True
         self._avatar_pil = None           # 当前角色的头像母本（各头像框共用）
         self._avatar_cache_path = None
-
-        self.tag_hints = {
-            "涩涩": "可能会不受常规束缚做过分的行动。",
-            "裙装": "更爱穿裙子出现在人们面前。",
-            "制服": "更爱穿制服出现在人们面前。",
-            "旅行": "更倾向于靠近有名地标。",
-            "地理测量": "更倾向于观察城市结构或地理区域。",
-            "能躺着不站着": "更可能以躺着的姿势被记录。",
-            "四处走走": "更可能以站立的姿势被记录。",
-            "摄影师请就位": "满足于呈现自己的宏观身体。",
-            "细节控": "满足于呈现自己的身体细节。",
-            "尺寸焦虑症": "不想被抓住分析身体尺寸的机会。",
-        }
 
         self._build_content()
 
@@ -595,7 +583,7 @@ fg_color=FB_BTN, text_color="white",
         text_widget.focus_set()
 
     def _show_hint(self, tag):
-        hint = self.tag_hints.get(tag, "（无说明）")
+        hint = tag_hint(tag) or "（无说明）"
         self._hint_label.configure(text=hint, height=20)
 
     def _hide_hint(self):
