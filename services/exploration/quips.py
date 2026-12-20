@@ -13,6 +13,7 @@
 import math
 import random
 import re
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Set, Tuple
 
 from core.behavior_runtime import behavior_const, behavior_hook, get_runtime
@@ -22,6 +23,8 @@ from core.logic.text import contains_blocked_word
 from core.personality_tags import (
     CHANNEL_QUIP_DRESS, channel_effects, known_tags,
 )
+from core.resource_spec import DEFAULT_CONTENT_RATING
+from core.shallow_layer import DEFAULT_EVENT_TYPE
 
 PREDEFINED_TAGS = behavior_const("logic", "PREDEFINED_TAGS", known_tags(),
                                  layer="content", contract="data")
@@ -238,7 +241,25 @@ def _quip_candidates(
     return candidates
 
 
-def select_quip_with_budget(
+@dataclass(frozen=True)
+class QuipSelection:
+    """一次描述选取的结果条目（含条目级元数据，供报告槽位事件链消费）。
+
+    ``type`` / ``rating`` 只作为条目属性透传：缺列按 ``general`` 补齐，不参与
+    候选资格过滤、打分或步进预算。后续 2.2 的共享条目对象可直接吸收这几个字段，
+    渲染侧仍由展示策略单独判断能否展示 ``rating``。
+    """
+
+    text: str
+    style: str
+    type: str
+    rating: str
+    coord: Tuple[int, int]
+    step: float
+    base_step: float
+
+
+def select_quip_selection(
         size_cat: str,
         intrusion_val: float,
         destruction_val: float,
@@ -254,21 +275,20 @@ def select_quip_with_budget(
         blocked_words: Optional[List[str]] = None,
         lanes: Optional[List] = None,
         env_estimate: Optional[float] = None,
-) -> Tuple[Optional[str], Optional[str], Optional[Tuple[int, int]], float, float, float]:
-    """按坐标邻域与步进预算选一条描述（预算选取段）。
+) -> Tuple[Optional[QuipSelection], float, float]:
+    """按坐标邻域与步进预算选一条描述，返回 ``(选中条目, 实际累计, 基准累计)``。
 
     资格过滤（车道窗口 / 邻域 / 屏蔽词 / tag / 姿态）已拆到
     ``_quip_candidates``，裁定级语义集中在那里，本函数不再接受行为包覆盖。
     车道权重 ``lanes`` 在此转为文本加分（软权重，只调优先序）；``env_estimate``
     是槽位环境估计，偏差越小加分越高，同样不做硬闸。选中的条目仍从
-    ``quips_working`` 就地移除，返回 6 元组不变。
+    ``quips_working`` 就地移除；未选中时返回 ``None`` 且累计值不变。
     """
-    empty = (None, None, None, 0.0, cumulative_actual, cumulative_base)
     candidates = _quip_candidates(
         size_cat, intrusion_val, destruction_val, quips_working, locked_coords,
         selected_tags, skip_base_prob, posture_list, blocked_words, lanes)
     if not candidates:
-        return empty
+        return None, cumulative_actual, cumulative_base
 
     lane_weights = {s: w for s, w in lanes} if lanes is not None else None
     matrix = quips_working.get(size_cat, {})
@@ -325,9 +345,46 @@ def select_quip_with_budget(
 
     new_cumulative_actual = cumulative_actual + actual_step
     new_cumulative_base = cumulative_base + base_step
+    selection = QuipSelection(
+        text=selected_q['text'],
+        style=selected_q.get('style', ''),
+        type=str(selected_q.get('type') or DEFAULT_EVENT_TYPE),
+        rating=str(selected_q.get('rating') or DEFAULT_CONTENT_RATING),
+        coord=coord,
+        step=actual_step,
+        base_step=base_step,
+    )
+    return selection, new_cumulative_actual, new_cumulative_base
 
-    return selected_q['text'], selected_q.get('style',
-                                              ''), coord, actual_step, new_cumulative_actual, new_cumulative_base
+
+def select_quip_with_budget(
+        size_cat: str,
+        intrusion_val: float,
+        destruction_val: float,
+        quips_working: Dict,
+        locked_coords: Set,
+        cumulative_actual: float,
+        cumulative_base: float,
+        rate_factor: float = 1.0,
+        step_index: int = 0,
+        selected_tags: Optional[List[str]] = None,
+        skip_base_prob: float = 0.0,
+        posture_list: Optional[List[int]] = None,
+        blocked_words: Optional[List[str]] = None,
+        lanes: Optional[List] = None,
+        env_estimate: Optional[float] = None,
+) -> Tuple[Optional[str], Optional[str], Optional[Tuple[int, int]], float, float, float]:
+    """旧 6 元组接口：委托 :func:`select_quip_selection`，选取与随机顺序不变。"""
+    selection, new_actual, new_base = select_quip_selection(
+        size_cat, intrusion_val, destruction_val, quips_working, locked_coords,
+        cumulative_actual, cumulative_base, rate_factor=rate_factor,
+        step_index=step_index, selected_tags=selected_tags,
+        skip_base_prob=skip_base_prob, posture_list=posture_list,
+        blocked_words=blocked_words, lanes=lanes, env_estimate=env_estimate)
+    if selection is None:
+        return None, None, None, 0.0, new_actual, new_base
+    return (selection.text, selection.style, selection.coord, selection.step,
+            new_actual, new_base)
 
 
 @behavior_hook("logic", "build_size_description")
