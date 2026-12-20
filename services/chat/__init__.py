@@ -312,9 +312,15 @@ _SYSTEM_TEMPLATE = """{framing}
 5. 不要跳出角色，不要解释你是 AI，不要替对方说话。
 6. 你只知道上面交代给你的信息。没写到的部分此刻不在你心上——不要为它编造具体数字、经历或别人的话；需要时可以不接这个话头。
 7. 世界效果要克制：只有聊天内容确实改变了世界时才用，且每轮最多一个。
-8. 体裁只管"怎么打字"，不改变你在聊什么；两者冲突时，以【此刻你注意到的事】开头那段框架为准。
+8. 体裁只管"怎么打字"，不改变你在聊什么；两者冲突时，以【此刻你注意到的事】开头那段框架为准。{display_rule}
 
 {output_rule}"""
+
+#: 内容展示策略关闭时追加的生成约束：只进系统提示，不做硬后过滤。
+ADULT_DISPLAY_RULE = (
+    "\n9. 不要主动生成露骨的成人描写；涉及亲密或身体话题时保持含蓄，"
+    "用氛围与反应代替直接细节。这是表达约束，不改变她的性格、好感或事件结算。"
+)
 
 # 一次性聊天参数决定：首次聊天前调用，AI 通读人设（公开+隐藏）后定档
 _PARAM_SYSTEM_TEMPLATE = """你要为角色「{name}」设定她的手机聊天习惯。下面是她的人设（含不会轻易透露的隐藏介绍），请通读后一次性决定她的三个聊天习惯参数，决定后不再更改。
@@ -815,7 +821,8 @@ def _safe_schedule_batch(texts: list, online: int = 1) -> list:
 
 def build_chat_system_prompt(state: CharacterSnapshot, chat_state: ChatState,
                              now: Optional[datetime.datetime] = None,
-                             world_stance: str = DEFAULT_WORLD_STANCE) -> str:
+                             world_stance: str = DEFAULT_WORLD_STANCE,
+                             adult_content_display: bool = True) -> str:
     """组装聊天系统提示词：最小身份层 + 话题视角开放的存档字段 + 状态 +
     聊天习惯 + 话题上下文 + 输出协议。
 
@@ -826,6 +833,9 @@ def build_chat_system_prompt(state: CharacterSnapshot, chat_state: ChatState,
     行为包入口都是窄口子：``chat.framing`` 改媒介开场，``chat.world_context``
     追加世界背景，``chat.topic_lens`` 改视角渲染，其余替换段落的钩子见
     各自函数。返回类型异常的钩子会退回默认实现，不会破坏 JSON 输出协议。
+
+    ``adult_content_display`` 由调用方从设置显式传入；关闭时只在规则段追加
+    生成约束，不改写、不拦截 AI 回复，也不影响任何角色状态。
     """
     coord = ChatCoord.from_values(
         chat_coord(state, chat_state, now=now, world_stance=world_stance))
@@ -861,6 +871,7 @@ def build_chat_system_prompt(state: CharacterSnapshot, chat_state: ChatState,
         chat_habits=chat_habits_text(chat_state.chat_params),
         topic_context=topic_context_text(chat_state, coord, candidates),
         effect_tools=effect_tools_text(),
+        display_rule="" if adult_content_display else ADULT_DISPLAY_RULE,
         output_rule=_OUTPUT_RULE,
     )
 
@@ -883,12 +894,14 @@ _OUTPUT_REMINDER = ("输出提醒：你的下一条回复必须是且仅是一�
 
 def build_chat_messages(state: CharacterSnapshot, chat_state: ChatState,
                         pending_text: str,
-                        world_stance: str = DEFAULT_WORLD_STANCE) -> list:
+                        world_stance: str = DEFAULT_WORLD_STANCE,
+                        adult_content_display: bool = True) -> list:
     """组装完整的对话消息列表：system + 记忆摘要 + 滑动窗口 + 待发消息
     + 收尾 JSON 提醒（见 _OUTPUT_REMINDER）。"""
     messages = [{"role": "system",
                  "content": build_chat_system_prompt(
-                     state, chat_state, world_stance=world_stance)}]
+                     state, chat_state, world_stance=world_stance,
+                     adult_content_display=adult_content_display)}]
     if chat_state.memory:
         messages.append({"role": "system",
                          "content": f"更早的聊天留下的记忆摘要：\n{chat_state.memory}"})
@@ -1160,6 +1173,7 @@ class ChatService:
     def __init__(self, data_dir: str = None,
                  character_repo: CharacterRepo = None, chat_repo: ChatRepo = None,
                  world_stance_provider=None,
+                 adult_content_display_provider=None,
                  identity_repo: PlayerIdentityRepo = None,
                  world_state=None):
         if data_dir is None:
@@ -1171,6 +1185,8 @@ class ChatService:
         self.identity_repo = identity_repo or PlayerIdentityRepo(data_dir)
         # 世界态势来源：优先用注入的 provider（测试/世界包），否则读全局设置
         self.world_stance_provider = world_stance_provider
+        # 内容展示策略来源：只影响生成提示词的约束，不参与结算与后过滤。
+        self.adult_content_display_provider = adult_content_display_provider
         # 世界包激活状态：身份池按维度合并包声明的条目时用到；缺省 None
         # （测试/未接线场景）＝只有自定义身份
         self.world_state = world_state
@@ -1188,6 +1204,20 @@ class ChatService:
             return settings.get("world_stance", DEFAULT_WORLD_STANCE)
         except Exception:
             return DEFAULT_WORLD_STANCE
+
+    def _adult_content_display(self) -> bool:
+        """当前内容展示策略；缺省开，读取失败也按开（保持现状）。"""
+        if callable(self.adult_content_display_provider):
+            try:
+                return bool(self.adult_content_display_provider())
+            except Exception:
+                return True
+        try:
+            from persistence.settings_repo import SettingsRepo
+            settings = SettingsRepo(self.data_dir).load()
+            return bool(settings.get("adult_content_display", True))
+        except Exception:
+            return True
 
     def load_chat(self, giantess_id: str, blocking: bool = True,
                   identity_id: str = DEFAULT_IDENTITY_ID
@@ -1593,9 +1623,11 @@ class ChatService:
             return {"_error": "未配置 AI 客户端，请在设置中填写 API 信息"}
         try:
             world_stance = self._world_stance()
+            adult_display = self._adult_content_display()
             raw = client.generate_once(
                 build_chat_messages(state, chat_state, pending_text,
-                                    world_stance=world_stance),
+                                    world_stance=world_stance,
+                                    adult_content_display=adult_display),
                 temperature=0.8)
             parsed = parse_chat_response(raw)
             if parsed.get("refused"):
@@ -1604,7 +1636,8 @@ class ChatService:
                 # 重试后仍拒绝才按已读不回处理。
                 raw = client.generate_once(
                     build_chat_messages(state, chat_state, pending_text,
-                                        world_stance=world_stance),
+                                        world_stance=world_stance,
+                                        adult_content_display=adult_display),
                     temperature=0.8)
                 parsed = parse_chat_response(raw)
             return parsed

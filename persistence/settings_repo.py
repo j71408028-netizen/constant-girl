@@ -65,6 +65,8 @@ class SettingsRepo:
             "ui_startup": "exit",
             # 三轴双轨开关：默认旧两轴，真实语料复标前不切；与 RHC 内核无关。
             "axis_track": "legacy",
+            # 内容展示门：默认开，保持现状；只影响展示，不参与任何结算。
+            "adult_content_display": True,
             "blocked_words": []
         }
 

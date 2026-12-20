@@ -134,6 +134,7 @@ class SettingsDialog(ModalDialog):
         if self.ai_provider not in self.ai_configs:
             self.ai_provider = next(iter(self.ai_configs), "")
         self.enable_confusion = self.settings.get("enable_confusion", False)
+        self.adult_content_display = self.settings.get("adult_content_display", True)
         self.quip_rate_factor = self.settings.get("quip_rate_factor", 1.0)
         self.info_update_rate = self.settings.get("info_update_rate", 0.5)
         self.blocked_words = normalize_blocked_words(self.settings.get("blocked_words", []))
@@ -730,6 +731,26 @@ class SettingsDialog(ModalDialog):
         )
         self.blocked_words_entry.pack(side='left')
         self.blocked_words_entry.bind("<FocusOut>", self._commit_blocked_words, add="+")
+
+        self._section_label(body, row, "内容展示")
+        row += 1
+
+        _, ctrl = self._make_row(body, row, "展示成人分级内容")
+        row += 1
+        self.adult_content_display_var = tk.BooleanVar(
+            value=bool(self.adult_content_display))
+        self.adult_content_display_switch = self._make_switch(
+            ctrl, self.adult_content_display_var,
+            command=lambda: self._autosave(
+                adult_content_display=self.adult_content_display_var.get()))
+        ctk.CTkLabel(
+            body,
+            text="只影响展示，不改变角色性格与事件结算；不承诺完全过滤所有生成文本",
+            font=ui_fonts.ui_font(11), text_color=SETTINGS_TEXT_SOFT,
+            anchor='w'
+        ).grid(row=row, column=0, columnspan=2, sticky='w',
+               padx=18, pady=(0, 8))
+        row += 1
 
         self._section_label(body, row, "报告详情栏")
         row += 1

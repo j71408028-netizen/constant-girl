@@ -391,7 +391,9 @@ data/packs/minigames/<id>/manifest.json
 
 内容分级 `rating` 出现在 `news.csv` / `quips.csv` / 副本触发器与固定文本上，取值
 `general` / `suggestive` / `adult`，缺省 `general`。它只描述展示边界，不参与方向、
-强度、重复策略或任何结算；未登记取值在校验器里告警，不改值。
+强度、重复策略或任何结算；未登记取值在校验器里告警，不改值。展示策略由设置键
+`adult_content_display` 提供，关闭时报告与副本固定文本改用回退文本或中性占位，
+聊天只在系统提示追加生成约束；这些替换都不消费随机数、不改写存档。
 
 **话题表 `topics`**（JSON 数组，一个条目一个话题类型）：`id`（必填）、`label`、`coord`
 （必填，三分量：好感 / 紧张 / 状态）、`radius`、`prompt`、`focus`、`frame`、`opens`、

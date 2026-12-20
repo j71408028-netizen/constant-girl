@@ -43,7 +43,9 @@ from services.exploration.arbiter import SelectionArbiter
 from services.exploration.catalog import ExplorationCatalog
 from services.exploration.character import CharacterAssembler
 from services.exploration.report import ReportEngine
-from services.exploration.report_text import build_report_text, build_detail_text
+from services.exploration.report_text import (
+    build_report_text, build_detail_text, resolve_report_display,
+)
 from services.exploration.export import (
     build_export_card_data as _build_export_card_data,
     build_export_card_from_state as _build_export_card_from_state,
@@ -393,6 +395,8 @@ class ExplorationContext:
             self._character.record_world_history(state)
             self.character_repo.save(state)
 
+        # 展示门只派生展示文本与 trace；结算读的仍是 report_data 原条目。
+        display_data = resolve_report_display(report_data, self.settings)
         return ReportData(
             name=report_data["name"],
             nick=report_data["nick"],
@@ -403,11 +407,11 @@ class ExplorationContext:
             personality=report_data["personality_obj"],
             preset=report_data["preset_obj"],
             comparisons=report_data["comparisons"],
-            quip_results=report_data["quip_results"],
+            quip_results=display_data["quip_results"],
             final_intrusion=report_data["curr_intrusion"],
             final_destruction=report_data["curr_destruction"],
             size_category=report_data["size_cat"],
-            report_text=build_report_text(report_data, self.settings,
+            report_text=build_report_text(display_data, self.settings,
                                           show_will=not consume_points),
             detail_text=build_detail_text(report_data["body_parts"], report_data["height"]),
             uploaded_image_path=report_data.get("uploaded_image"),
@@ -419,7 +423,7 @@ class ExplorationContext:
             intro_visible=report_data.get("intro_visible", ""),
             birthday=report_data.get("birthday", ""),
             total_casualties=report_data["total_casualties"],
-            casualty_breakdown=report_data["quip_results"],
+            casualty_breakdown=display_data["quip_results"],
             curr_intrusion=report_data["curr_intrusion"],
             curr_destruction=report_data["curr_destruction"],
             depth_intrusion=report_data.get("depth_intrusion", 0.0),

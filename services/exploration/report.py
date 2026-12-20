@@ -23,9 +23,10 @@ from core.logic import (
     get_comparisons, compute_casualty, compute_environment_factor,
 )
 from core.models import durability_of, is_indestructible
+from core.resource_spec import DEFAULT_CONTENT_RATING
 from services.character.spatial import SpatialProfile, priors_for_tags
 from services.exploration.quips import (
-    comparison_lines, replace_quip_tags, select_quip_with_budget,
+    comparison_lines, replace_quip_tags, select_quip_selection,
 )
 
 # 报告引擎的伤亡 / 耐久模型参数（常量钩子的 key 是公开契约；消费一律走
@@ -220,12 +221,13 @@ class ReportEngine:
             quip_style = ""
             coord = None
             actual_step = 0
+            selected_rating = DEFAULT_CONTENT_RATING
 
             if has_quips:
                 _lane_kwargs = {"lanes": ruling.lanes}
                 if ruling.env_estimate is not None:
                     _lane_kwargs["env_estimate"] = ruling.env_estimate
-                quip_text, quip_style, coord, actual_step, cumulative_actual, cumulative_base = select_quip_with_budget(
+                selection, cumulative_actual, cumulative_base = select_quip_selection(
                     size_cat, curr_intrusion, curr_destruction,
                     quips_working, locked_coords,
                     cumulative_actual, cumulative_base, rate_factor,
@@ -236,10 +238,15 @@ class ReportEngine:
                     blocked_words=blocked_words,
                     **_lane_kwargs
                 )
-                if quip_text is None:
+                if selection is None:
                     quip_text = "尺寸通过远程测量取得，尚未收集到事件记录。"
                     quip_style = ""
                 else:
+                    quip_text = selection.text
+                    quip_style = selection.style
+                    coord = selection.coord
+                    actual_step = selection.step
+                    selected_rating = selection.rating
                     if quip_style:
                         arbitration["coverage"].setdefault(
                             "fired_styles", []).append(quip_style)
@@ -296,6 +303,8 @@ class ReportEngine:
                 "compare_text": compare_text,
                 "quip_text": quip_text,
                 "quip_style": quip_style,
+                # 条目级展示分级，只供展示层解析；不参与上面的任何结算。
+                "rating": selected_rating,
                 "intrusion": curr_intrusion,
                 "destruction": curr_destruction,
                 "coord": coord,

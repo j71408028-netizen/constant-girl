@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 from core import axis_model as am
+from core.content_rating import normalize_rating
+from core.resource_spec import DEFAULT_CONTENT_RATING
 
 # ---------------------------------------------------------------------------
 # 字段登记表（唯一登记处）
@@ -154,7 +156,10 @@ def trait_field(field_id: str) -> TraitFieldSpec:
 
 @dataclass(frozen=True)
 class EventTypeSpec:
-    """事件类型登记项：方向与默认值的唯一维护处。"""
+    """事件类型登记项：方向与默认值的唯一维护处。
+
+    ``rating`` 是展示边界元数据，不参与方向、强度、重复策略或任何结算。
+    """
 
     type_id: str
     display_name: str
@@ -169,6 +174,7 @@ class EventTypeSpec:
     repeat_half: float = REPEAT_HALF_DEFAULT
     repeat_window_hours: float = REPEAT_WINDOW_HOURS_DEFAULT
     requires_exposure_unlock: bool = False  # 示人高档族：事件资格由示人锁门控
+    rating: str = DEFAULT_CONTENT_RATING  # 仅展示边界，不进仿真
 
     def __post_init__(self) -> None:
         if not isinstance(self.type_id, str) or not self.type_id:
@@ -201,6 +207,7 @@ class EventTypeSpec:
             raise ValueError(f"{self.type_id}: repeat_window_hours 须 > 0")
         object.__setattr__(self, "requires_exposure_unlock",
                            bool(self.requires_exposure_unlock))
+        object.__setattr__(self, "rating", normalize_rating(self.rating))
         object.__setattr__(self, "base_effect", vector)
 
 

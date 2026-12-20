@@ -4,7 +4,7 @@
 ``developer_tools/quip_report.py``（命令行体检）与主程序描述管理页的「校验」
 按钮使用，两处口径不会分叉。
 
-四层检查
+五层检查
 --------
 ====================  ====================================================
 层                    覆盖内容
@@ -12,6 +12,8 @@
 meta                  ``_meta.custom_types`` 的名称/细分/``allow_confusion``
 格式                  未知类型字母、空内容/非数字编号、游离括号、坏坐标键、
                       条目 ``style`` 字段串档、未知 ``{占位符}``
+内容分级              事件类型 / ``rating`` 登记；待审词命中却标 ``general``
+                      的条目给 info 级待审清单（人工复核，不自动改写）
 替换                  内容池可用性、混淆（邻近坐标加权改选编号）可达性
 接缝                  候选与模板在标记边界上的字形冲突、同槽位形态不一致
 ====================  ====================================================
@@ -44,6 +46,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
+from core.content_rating import normalize_rating
 from core.logic.sizing import SIZE_CATEGORIES
 from core.resource_spec import CONTENT_RATINGS, check_content_rating
 from core.shallow_layer import DEFAULT_EVENT_TYPE, EVENT_TYPES
@@ -58,6 +61,12 @@ BUILTIN_LABELS = {"a": "衣着", "b": "姿势"}
 CUSTOM_LETTERS = ("c", "d", "e")
 KNOWN_PLACEHOLDERS = {"{name}", "{nick}"}
 SIZE_CATS = list(SIZE_CATEGORIES)
+
+#: 待审词表：命中且标 ``general`` 时给 info 级提示，交人工确认分级。
+#: 只提示、不自动改写、不参与过滤，也不承诺覆盖全部敏感表达。
+SENSITIVE_REVIEW_TERMS = (
+    "裸露", "裸体", "性器", "性交", "自慰", "高潮", "阴道", "阴茎", "乳首",
+)
 
 # 运行时替换用的标记正则（services/exploration/quips.py::replace_quip_tags、
 # detail_pools.py::build_detail_pools 同一口径）
@@ -577,11 +586,12 @@ def _read_coord(coord_key):
     return (i, d), coord_key, ""
 
 
-def check_event_metadata(style_name, item, loc, findings):
+def check_event_metadata(style_name, item, loc, findings, review_terms=None):
     """条目的事件类型 / 内容分级校验（口径冻结，不参与任何数值计算）。
 
     - ``type`` 未登记：按 ``general`` 零方向处理并告警，不猜方向；
-    - ``rating`` 未登记：按 ``general`` 处理并告警，不自动改分级。
+    - ``rating`` 未登记：按 ``general`` 处理并告警，不自动改分级；
+    - 待审词命中却标 ``general``：给 info 级待审清单，交人工复核。
     """
     raw_type = str(item.get("type") or "").strip()
     if raw_type and raw_type not in EVENT_TYPES:
@@ -596,8 +606,19 @@ def check_event_metadata(style_name, item, loc, findings):
     for problem in problems:
         findings.append(Finding("warn", "content_rating", problem, loc))
 
+    if normalize_rating(raw_rating) == "general":
+        terms = (SENSITIVE_REVIEW_TERMS if review_terms is None
+                 else tuple(review_terms))
+        text = str(item.get("text") or "")
+        hits = [term for term in terms if term and term in text]
+        if hits:
+            findings.append(Finding(
+                "info", "content_rating_review",
+                f"命中待审词「{'、'.join(hits)}」却标 general："
+                f"请人工确认分级（只提示，不自动改写）", loc))
 
-def scan_style(style_name, data, findings, size_filter=None):
+
+def scan_style(style_name, data, findings, size_filter=None, review_terms=None):
     """扫描一个风格（或其单个尺寸档），返回索引结构。
 
     size_filter 给出时只扫该尺寸档，其余档整档略过（池按 (尺寸档, 风格, 字母, 编号)
@@ -608,6 +629,7 @@ def scan_style(style_name, data, findings, size_filter=None):
     numset: {(size_cat, coord_i, coord_d, letter): set(num)} —— 混淆可达编号预计算用。
     origins: {(size_cat, style, letter, num): {content: loc}} —— 候选出处（溯源用）。
     occurrences: 标记出现处，带池键与左右邻字（组合级接缝检查用）。
+    ``review_terms`` 覆盖待审词表，缺省用 :data:`SENSITIVE_REVIEW_TERMS`。
     """
     pools = defaultdict(set)
     numset = {}
@@ -680,7 +702,7 @@ def scan_style(style_name, data, findings, size_filter=None):
                                 make_loc(source, key, coord_text, idx)))
                     check_event_metadata(
                         style_name, item, make_loc(source, key, coord_text, idx),
-                        findings)
+                        findings, review_terms=review_terms)
                 else:
                     findings.append(Finding(
                         "warn", "structure",
@@ -1019,7 +1041,7 @@ def check_grammar(style_name, occurrences, pools, origins, findings, max_samples
 
 
 def analyze_style(style_name, data, findings, with_grammar=True, size_filter=None,
-                  max_samples=3):
+                  max_samples=3, review_terms=None):
     """对一个已解析的风格数据跑全部检查（可限定单个尺寸档）。
 
     返回 (types_info, used_letters, used_nums, confusing, grammar_stats)。
@@ -1028,7 +1050,8 @@ def analyze_style(style_name, data, findings, with_grammar=True, size_filter=Non
     meta = data.get("_meta") if isinstance(data, dict) else None
     types_info = check_meta(f"{style_name}/quips.csv", meta, findings)
     pools, numset, used_letters, origins, occurrences = scan_style(
-        style_name, data, findings, size_filter=size_filter)
+        style_name, data, findings, size_filter=size_filter,
+        review_terms=review_terms)
     confusing, used_nums, declared = check_replacement(
         style_name, pools, numset, types_info, findings)
     scope = f"尺寸档 {size_filter}" if size_filter else "本风格"
@@ -1114,7 +1137,8 @@ class LintReport:
                 "tag_total": self.tag_total}
 
 
-def lint_style(style_name, data, size_cat=None, with_grammar=True, max_samples=3):
+def lint_style(style_name, data, size_cat=None, with_grammar=True, max_samples=3,
+               review_terms=None):
     """校验一个风格的（或其中一个尺寸档的）描述语料，返回 :class:`LintReport`。
 
     ``data`` 的形状见模块说明；``size_cat`` 为 None 表示检查全部档（界面上不提供，
@@ -1123,6 +1147,7 @@ def lint_style(style_name, data, size_cat=None, with_grammar=True, max_samples=3
     findings = []
     types_info, used_letters, used_nums, confusing, stats = analyze_style(
         style_name, data, findings, with_grammar=with_grammar,
-        size_filter=size_cat, max_samples=max_samples)
+        size_filter=size_cat, max_samples=max_samples,
+        review_terms=review_terms)
     return LintReport(style_name, size_cat, findings, types_info, used_letters,
                       used_nums, confusing, stats, with_grammar)

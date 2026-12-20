@@ -12,7 +12,27 @@ emoji、``═`` 分隔线。所以本模块是**呈现**，不是领域计算。
 
 import datetime
 
+from core.content_rating import resolve_display_text
 from core.logic import format_size
+
+
+def resolve_report_display(data: dict, settings: dict) -> dict:
+    """派生报告条目的展示文本与 trace，不改动原条目、不消费随机数。
+
+    数值与环境因子 / 伤亡在 ``report.ReportEngine`` 里已按**原选中文本**算完，
+    这里只替换给人看的文本；旧档缺 ``rating`` 列按 ``general`` 处理。
+    """
+    adult_enabled = settings.get("adult_content_display", True)
+    results = []
+    for res in data.get("quip_results", []) or []:
+        decision = resolve_display_text(
+            res.get("rating", "general"), adult_enabled,
+            res.get("quip_text", ""))
+        item = dict(res)
+        item["display_text"] = decision.text
+        item["display_trace"] = decision.as_trace()
+        results.append(item)
+    return {**data, "quip_results": results}
 
 
 def build_report_text(data: dict, settings: dict, show_will: bool = True) -> str:
@@ -20,6 +40,7 @@ def build_report_text(data: dict, settings: dict, show_will: bool = True) -> str
 
     show_will：是否输出意愿状态行（仅免费报告为 True）。
     """
+    data = resolve_report_display(data, settings)
     name = data["name"]
     nick = data["nick"]
     height = data["height"]
@@ -63,9 +84,10 @@ def build_report_text(data: dict, settings: dict, show_will: bool = True) -> str
 
     total_casualties = data.get("total_casualties", 0.0)
     for res in quip_results:
+        shown = res.get("display_text", res["quip_text"])
         report.append(f"📏 {res['part']} {res['size_str']}")
         report.append(res['compare_text'])
-        quip_line = f"QUIP_LINE:\"{res['quip_text']}\"\n" if res['quip_text'] else "QUIP_LINE:"
+        quip_line = f"QUIP_LINE:\"{shown}\"\n" if shown else "QUIP_LINE:"
         report.append(quip_line)
 
     report.append(f"    {'─' * 20}")

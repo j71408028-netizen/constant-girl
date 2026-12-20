@@ -206,7 +206,10 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
 （`baseline_c/e/r` / `r_in` / `r_out` / `gamma` / `explore_depth`），旧两轴列保留给旧路径；
 RHC 采纳配置是内核常量，不进表。事件类型与日常性格四格的唯一登记处在
 `core/shallow_layer.py`（`EVENT_TYPES` / `TRAIT_FIELD_SPECS`），资源侧只写 id 引用；
-内容分级 `rating` 的取值域在 `core/resource_spec.py`，只用于展示边界，不进仿真层。
+内容分级 `rating` 的取值域在 `core/resource_spec.py`，只用于展示边界，不进仿真层；
+展示判定集中在 `core/content_rating.py`，策略由调用方显式传入（设置键
+`adult_content_display`），报告文本与副本固定文本在数值算完后才替换展示文本，
+聊天只在系统提示追加生成约束、不做硬后过滤。
 
 **姓名与昵称是两张表**：`names.csv` 只管姓（`surname` / `ppm`）、名（`name` /
 `name_ppm`）与末段（`last` / `last_ppm`），`sep` 决定三段怎么拼；`nicks.csv` 只管昵称

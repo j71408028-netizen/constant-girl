@@ -17,6 +17,7 @@ from dungeon.splitter import (split_full_text, split_stream_units,
                               strip_display_markers, strip_speaker_markers)
 from dungeon.speaker_notation import LITERARY
 from core.ai import describe_ai_error
+from core.content_rating import resolve_display_text
 from core.logic import apply_size_unlock_updates, compute_casualty
 
 #: 预生成等细节提问落地的上限；超时按现有上下文继续，不让预生成无限停摆
@@ -401,8 +402,15 @@ class DungeonStoryEngine:
                   if directive.text_type is not None else "")
         # 脚本正文里的高亮标记同样只作用于显示层，对话历史与回放存净文本
         clean_text = strip_display_markers(paragraph.text)
+        # 固定文本章节的章节级 rating 只决定展示；指令演化、伤亡与历史仍读原文。
+        config = self._current_fixed_text()
+        adult_enabled = (getattr(self, "settings", None) or {}).get(
+            "adult_content_display", True)
+        decision = resolve_display_text(
+            config.get("rating", "general"), adult_enabled, paragraph.text)
+        shown_text = decision.text
         units = self._present_paragraph(clean_text, prefix=prefix,
-                                        display_text=paragraph.text)
+                                        display_text=shown_text)
 
         custom_directions = directive.custom_directions
         # 固定文本段与 AI 段落一样进对话历史，后续 AI 章节才接得上上下文；
@@ -447,9 +455,11 @@ class DungeonStoryEngine:
         }
         if in_ending:
             step_info["ending_chapter"] = True
-        display_text = replay.display_text_field(paragraph.text)
+        display_text = replay.display_text_field(shown_text)
         if display_text:
             step_info["display_text"] = display_text
+        if decision.replaced:
+            step_info["display_trace"] = decision.as_trace()
         self._finish_step(display_type, clean_text, step_info)
 
     def _finish_script_chapter(self):
