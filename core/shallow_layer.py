@@ -67,6 +67,12 @@ OPTION_POLARITY_EXTEND = 1    # 外放 / 顺势
 OPTION_POLARITY_WITHDRAW = -1  # 退避 / 内敛
 OPTION_POLARITY_NONE = 0
 
+# 示人观测重映射与示人锁
+OBSERVATION_BASE_HEIGHT = 1.6   # 基准身高（米）：不超过它时观测示人恒等于内在示人
+OBSERVATION_REMAP_K = 0.35      # L = min(CAP, K · log10(h / 1.6))
+OBSERVATION_REMAP_CAP = 2.5     # 体型抬升下界的上限
+EXPOSURE_UNLOCK_SCALE = 1.0     # 示人锁突破概率的整体缩放
+
 
 @dataclass(frozen=True)
 class TraitFieldSpec:
@@ -162,6 +168,7 @@ class EventTypeSpec:
     repeat_ceil: float = REPEAT_CEIL_DEFAULT
     repeat_half: float = REPEAT_HALF_DEFAULT
     repeat_window_hours: float = REPEAT_WINDOW_HOURS_DEFAULT
+    requires_exposure_unlock: bool = False  # 示人高档族：事件资格由示人锁门控
 
     def __post_init__(self) -> None:
         if not isinstance(self.type_id, str) or not self.type_id:
@@ -192,6 +199,8 @@ class EventTypeSpec:
             raise ValueError(f"{self.type_id}: repeat_half 须 > 0")
         if float(self.repeat_window_hours) <= 0.0:
             raise ValueError(f"{self.type_id}: repeat_window_hours 须 > 0")
+        object.__setattr__(self, "requires_exposure_unlock",
+                           bool(self.requires_exposure_unlock))
         object.__setattr__(self, "base_effect", vector)
 
 
@@ -208,7 +217,8 @@ EVENT_TYPES: Dict[str, EventTypeSpec] = {
         category="daily", default_step=0.5),
     "exposure.reveal": EventTypeSpec(
         "exposure.reveal", "示人外放", (0.0, 1.0, 0.0),
-        category="daily", default_step=0.5),
+        category="daily", default_step=0.5,
+        requires_exposure_unlock=True),
     "exposure.conceal": EventTypeSpec(
         "exposure.conceal", "示人收敛", (0.0, -1.0, 0.0),
         category="daily", default_step=0.5),
@@ -751,7 +761,9 @@ def statement_option_factor(traits: ShallowTraits, *,
                             polarity: int) -> float:
     """人前约束副通道：已许可且示人高档时，既有表态选项的权重系数。
 
-    条件不满足（未许可或示人档位低于 3）时严格为 1；不产生新选项。
+    ``exposure_coordinate`` 为观测示人坐标：调用方先经 :func:`exposure_observed`
+    重映射，与示人锁、解锁触发共用观测 e 口径。条件不满足（未许可或示人档位
+    低于 3）时严格为 1；不产生新选项。
     """
     if polarity not in (OPTION_POLARITY_EXTEND, OPTION_POLARITY_WITHDRAW,
                         OPTION_POLARITY_NONE):
@@ -764,3 +776,65 @@ def statement_option_factor(traits: ShallowTraits, *,
         traits.bias("public_restraint") * polarity)
     return _clamp(factor, 1.0 - OPTION_WEIGHT_BIAS,
                   1.0 + OPTION_WEIGHT_BIAS)
+
+
+def exposure_observed(exposure: float, height: float) -> float:
+    """示人观测重映射：体型抬升观测下界，上界恒定，正常身高逐位恒等。
+
+    ``L = min(CAP, K · log10(h / 1.6))``；``e_obs`` 把内在区间 ``[0, 4.5]``
+    线性压缩到 ``[L, 4.5]``。``height <= 1.6`` 时直接返回夹取后的 ``exposure``；
+    ``e=0`` 返回 ``L``，``e=4.5`` 恒为 4.5。纯派生，不落库、不进内核。
+    """
+    try:
+        e = float(exposure)
+    except (TypeError, ValueError):
+        e = 0.0
+    if not math.isfinite(e):
+        e = 0.0
+    e = _clamp(e, am.MIN_COORDINATE, am.MAX_COORDINATE)
+    try:
+        h = float(height)
+    except (TypeError, ValueError):
+        h = OBSERVATION_BASE_HEIGHT
+    if not math.isfinite(h) or h <= OBSERVATION_BASE_HEIGHT:
+        return e
+    t = math.log10(h / OBSERVATION_BASE_HEIGHT)
+    lift = min(OBSERVATION_REMAP_CAP, OBSERVATION_REMAP_K * t)
+    if lift <= 0.0:
+        return e
+    if e <= am.MIN_COORDINATE:
+        return lift
+    if e >= am.MAX_COORDINATE:
+        return am.MAX_COORDINATE
+    observed = lift + e * (am.MAX_COORDINATE - lift) / am.MAX_COORDINATE
+    return _clamp(observed, am.MIN_COORDINATE, am.MAX_COORDINATE)
+
+
+def exposure_unlock_prob(restraint: float, attempts: int, *,
+                         scale: float = EXPOSURE_UNLOCK_SCALE) -> float:
+    """示人锁突破概率：``min(1, scale · max(0, 1 − 2·restraint) · (attempts+1))``。
+
+    ``restraint`` 为人前约束（0 坦然外放 → 因子 1，0.25 → 0.5，≥0.5 → 0）。
+    不触发随机数；掷骰由调用方完成并记录结果。
+    """
+    try:
+        r = float(restraint)
+    except (TypeError, ValueError):
+        r = 0.5
+    if not math.isfinite(r):
+        r = 0.5
+    r = _clamp(r, 0.0, 1.0)
+    factor = max(0.0, 1.0 - 2.0 * r)
+    try:
+        n = int(attempts)
+    except (TypeError, ValueError):
+        n = 0
+    if n < 0:
+        n = 0
+    try:
+        s = float(scale)
+    except (TypeError, ValueError):
+        s = EXPOSURE_UNLOCK_SCALE
+    if not math.isfinite(s) or s < 0.0:
+        s = 0.0
+    return min(1.0, s * factor * (n + 1))
