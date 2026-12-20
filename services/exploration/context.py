@@ -35,6 +35,7 @@ from persistence.character_repo import CharacterRepo
 from persistence.settings_repo import SettingsRepo
 from core.address_model import parse_full
 from core.models import CharacterSnapshot, ReportData
+from services.axis_track import is_axis_track, migrate_snapshot_for_axis
 from services.character.offline import OfflineService
 from services.character.spatial import build_spatial_profile
 from services.exploration.address_plan import AddressPlanner
@@ -262,6 +263,9 @@ class ExplorationContext:
         """
         if isinstance(source, CharacterSnapshot):
             state = source
+            # 新轨才做旧档一次写入：旧轨逐位不动，退回旧两轴仍读原字段。
+            if is_axis_track(self.settings):
+                migrate_snapshot_for_axis(state)
             personality = state.personality
             if personality is None:
                 return None
