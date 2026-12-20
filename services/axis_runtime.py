@@ -1,0 +1,57 @@
+# -*- coding: utf-8 -*-
+"""三轴运行态快照：坐标 / 参数 / 日常性格 / 事件日志 / 行动点。
+
+报告槽位（B2）与其他来源（B3）共用同一形状与同一套快照恢复口径。
+未迁移三轴字段的旧档返回 ``None``，由调用方决定是否保留旧两轴路径。
+事件日志只追加由 ``log_fields()`` 合成的字典条目；闲置回落不是事件，
+不写进事件日志。
+"""
+
+from dataclasses import dataclass, replace
+from typing import Any, Dict, Optional, Tuple
+
+from core import axis_model as am
+from core import shallow_layer as sl
+
+
+@dataclass(frozen=True)
+class AxisRuntime:
+    """一次三轴事件链所需的运行态快照（不含隐藏状态）。"""
+
+    state: am.AxisState
+    params: am.AxisParams
+    traits: sl.ShallowTraits
+    event_log: Tuple[Dict[str, Any], ...] = ()
+    action_points: float = am.NEUTRAL_ACTION_POINTS
+
+    @classmethod
+    def from_snapshot(cls, snapshot: Any) -> Optional["AxisRuntime"]:
+        """角色快照 → 运行态；未迁移三轴字段的旧档返回 ``None``。"""
+        coords = getattr(snapshot, "axis_coordinates", None)
+        if not isinstance(coords, (list, tuple)) or len(coords) != am.AXIS_COUNT:
+            return None
+        try:
+            state = am.AxisState(tuple(float(c) for c in coords))
+        except (TypeError, ValueError):
+            return None
+        params = am.params_from_snapshot(getattr(snapshot, "axis_params", None))
+        traits = sl.traits_from_personality(getattr(snapshot, "personality", None))
+        log = tuple(entry for entry in
+                    (getattr(snapshot, "axis_event_log", None) or ())
+                    if isinstance(entry, dict))
+        try:
+            action_points = float(
+                getattr(snapshot, "action_points", am.NEUTRAL_ACTION_POINTS))
+        except (TypeError, ValueError):
+            action_points = am.NEUTRAL_ACTION_POINTS
+        return cls(state=state, params=params, traits=traits,
+                   event_log=log, action_points=action_points)
+
+    def with_event(self, state: am.AxisState,
+                   log_entry: Dict[str, Any]) -> "AxisRuntime":
+        """以事件后的坐标与日志条目构造下一拍运行态。"""
+        return replace(self, state=state,
+                       event_log=self.event_log + (log_entry,))
+
+
+__all__ = ["AxisRuntime"]

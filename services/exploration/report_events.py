@@ -25,14 +25,18 @@
 import datetime
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional
 
 from core import axis_model as am
 from core import shallow_layer as sl
 from core.behavior_runtime import get_runtime
 from core.logic import compute_casualty, compute_environment_factor
 from core.resource_spec import DEFAULT_CONTENT_RATING
+from services.axis_runtime import AxisRuntime
 from services.state_service import StateService
+
+#: B2 对外名保持不变，运行态形状与其他来源共用（见 services.axis_runtime）。
+ReportAxisRuntime = AxisRuntime
 
 
 def _report_model(key: str, default: float) -> float:
@@ -57,40 +61,6 @@ def _selection_field(selection: Any, key: str, default: Any = None) -> Any:
     if isinstance(selection, Mapping):
         return selection.get(key, default)
     return getattr(selection, key, default)
-
-
-@dataclass(frozen=True)
-class ReportAxisRuntime:
-    """报告槽位事件链所需的三轴运行态快照（状态 / 参数 / 日常性格 / 日志）。"""
-
-    state: am.AxisState
-    params: am.AxisParams
-    traits: sl.ShallowTraits
-    event_log: Tuple[Dict[str, Any], ...] = ()
-    action_points: float = am.NEUTRAL_ACTION_POINTS
-
-    @classmethod
-    def from_snapshot(cls, snapshot: Any) -> Optional["ReportAxisRuntime"]:
-        """角色快照 → 运行态；未迁移三轴字段的旧档返回 ``None``。"""
-        coords = getattr(snapshot, "axis_coordinates", None)
-        if not isinstance(coords, (list, tuple)) or len(coords) != am.AXIS_COUNT:
-            return None
-        try:
-            state = am.AxisState(tuple(float(c) for c in coords))
-        except (TypeError, ValueError):
-            return None
-        params = am.params_from_snapshot(getattr(snapshot, "axis_params", None))
-        traits = sl.traits_from_personality(getattr(snapshot, "personality", None))
-        log = tuple(entry for entry in
-                    (getattr(snapshot, "axis_event_log", None) or ())
-                    if isinstance(entry, dict))
-        try:
-            action_points = float(
-                getattr(snapshot, "action_points", am.NEUTRAL_ACTION_POINTS))
-        except (TypeError, ValueError):
-            action_points = am.NEUTRAL_ACTION_POINTS
-        return cls(state=state, params=params, traits=traits,
-                   event_log=log, action_points=action_points)
 
 
 @dataclass(frozen=True)
@@ -188,10 +158,7 @@ def apply_report_slot_event(
         "rule": rule,
         "warnings": result.resolved.warnings,
     }
-    updated = ReportAxisRuntime(
-        state=result.state, params=runtime.params, traits=runtime.traits,
-        event_log=runtime.event_log + (log_entry,),
-        action_points=runtime.action_points)
+    updated = runtime.with_event(result.state, log_entry)
     return ReportSlotEvent(
         runtime=updated, result=result, log_entry=log_entry,
         prior_same_type_count=prior_count,
