@@ -14,7 +14,7 @@ import math
 import random
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from core.behavior_runtime import behavior_const, behavior_hook, get_runtime
 from core.logic.simulation import compute_environment_factor
@@ -155,11 +155,14 @@ def _quip_candidates(
         posture_list: Optional[List[int]],
         blocked_words: Optional[List[str]],
         lanes: Optional[List],
+        item_filter: Optional[Callable[[Dict], bool]] = None,
 ) -> List:
     """资格过滤（裁定级）：车道窗口 / 坐标邻域 / 屏蔽词 / tag / 姿态。
 
     返回 ``[(coord, quip, dist)]``；只筛不取，不消费 ``quips_working``。
     窗口外风格、邻域外坐标、屏蔽词命中、tag / 姿态不符的条目一律不入池。
+    ``item_filter`` 为可选的条目级资格谓词（如示人锁），在近邻直通与常规
+    邻域两条路径上都经 ``_is_usable_quip`` 统一生效；缺省不改变旧行为。
     """
     lane_weights = {s: w for s, w in lanes} if lanes is not None else None
     matrix = quips_working.get(size_cat, {})
@@ -176,6 +179,8 @@ def _quip_candidates(
 
     def _is_usable_quip(q) -> bool:
         if not isinstance(q, dict):
+            return False
+        if item_filter is not None and not item_filter(q):
             return False
         if lane_weights is not None and q.get("style", "") not in lane_weights:
             return False
@@ -275,6 +280,7 @@ def select_quip_selection(
         blocked_words: Optional[List[str]] = None,
         lanes: Optional[List] = None,
         env_estimate: Optional[float] = None,
+        item_filter: Optional[Callable[[Dict], bool]] = None,
 ) -> Tuple[Optional[QuipSelection], float, float]:
     """按坐标邻域与步进预算选一条描述，返回 ``(选中条目, 实际累计, 基准累计)``。
 
@@ -283,10 +289,12 @@ def select_quip_selection(
     车道权重 ``lanes`` 在此转为文本加分（软权重，只调优先序）；``env_estimate``
     是槽位环境估计，偏差越小加分越高，同样不做硬闸。选中的条目仍从
     ``quips_working`` 就地移除；未选中时返回 ``None`` 且累计值不变。
+    ``item_filter`` 透传给 ``_quip_candidates`` 做条目级资格过滤。
     """
     candidates = _quip_candidates(
         size_cat, intrusion_val, destruction_val, quips_working, locked_coords,
-        selected_tags, skip_base_prob, posture_list, blocked_words, lanes)
+        selected_tags, skip_base_prob, posture_list, blocked_words, lanes,
+        item_filter=item_filter)
     if not candidates:
         return None, cumulative_actual, cumulative_base
 
@@ -373,6 +381,7 @@ def select_quip_with_budget(
         blocked_words: Optional[List[str]] = None,
         lanes: Optional[List] = None,
         env_estimate: Optional[float] = None,
+        item_filter: Optional[Callable[[Dict], bool]] = None,
 ) -> Tuple[Optional[str], Optional[str], Optional[Tuple[int, int]], float, float, float]:
     """旧 6 元组接口：委托 :func:`select_quip_selection`，选取与随机顺序不变。"""
     selection, new_actual, new_base = select_quip_selection(
@@ -380,7 +389,8 @@ def select_quip_with_budget(
         cumulative_actual, cumulative_base, rate_factor=rate_factor,
         step_index=step_index, selected_tags=selected_tags,
         skip_base_prob=skip_base_prob, posture_list=posture_list,
-        blocked_words=blocked_words, lanes=lanes, env_estimate=env_estimate)
+        blocked_words=blocked_words, lanes=lanes, env_estimate=env_estimate,
+        item_filter=item_filter)
     if selection is None:
         return None, None, None, 0.0, new_actual, new_base
     return (selection.text, selection.style, selection.coord, selection.step,

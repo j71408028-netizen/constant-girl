@@ -24,6 +24,7 @@
 
 import datetime
 import math
+import random
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
@@ -32,11 +33,14 @@ from core import shallow_layer as sl
 from core.behavior_runtime import get_runtime
 from core.logic import compute_casualty, compute_environment_factor
 from core.resource_spec import DEFAULT_CONTENT_RATING
+from services import exposure_lock as exposure_lock_service
 from services.axis_runtime import AxisRuntime
+from services.exposure_lock import ExposureLockState
 from services.state_service import StateService
 
 #: B2 对外名保持不变，运行态形状与其他来源共用（见 services.axis_runtime）。
 ReportAxisRuntime = AxisRuntime
+_EXPOSURE_AXIS_INDEX = am.AXIS_NAMES.index("exposure")
 
 
 def _report_model(key: str, default: float) -> float:
@@ -78,6 +82,7 @@ class ReportSlotEvent:
     environment_factor: float
     casualty_increase: float
     slot_fields: Dict[str, Any]
+    exposure_lock: Optional[ExposureLockState] = None
 
 
 def apply_report_slot_event(
@@ -90,6 +95,8 @@ def apply_report_slot_event(
         registry: Optional[Mapping[str, sl.EventTypeSpec]] = None,
         step_fallback: Optional[float] = None,
         env_factor_fallback: Optional[float] = None,
+        lock_state: Optional[ExposureLockState] = None,
+        roll: Optional[float] = None,
 ) -> ReportSlotEvent:
     """执行一条已选描述的三轴事件与槽位数值结算。
 
@@ -99,6 +106,10 @@ def apply_report_slot_event(
 
     ``selection`` 可为 :class:`services.exploration.quips.QuipSelection` 或含同名
     键的映射；``at`` 为本次事件时间（缺省当前时间），同时用于重复计数与日志戳。
+
+    ``lock_state`` 缺省时完全不接触示人锁、不消费随机数；传入时按事件后的
+    坐标与身高判定是否掷骰，结果以 ``exposure_lock`` 子字典随本次事件日志落盘，
+    并在返回值里带出新锁状态。``roll`` 缺省时仅在需要掷骰时现取随机数。
     """
     text = str(_selection_field(selection, "text", "") or "")
     raw_type = _selection_field(selection, "type", None)
@@ -127,6 +138,19 @@ def apply_report_slot_event(
     coordinates_after = result.state.coordinates
     derived_destruction = StateService.axis_derived_destruction(
         coordinates_after, runtime.params)
+
+    updated_lock = lock_state
+    if lock_state is not None:
+        exposure_after = coordinates_after[_EXPOSURE_AXIS_INDEX]
+        if exposure_lock_service.exposure_lock_triggered(
+                lock_state, exposure_after, height):
+            roll_value = random.random() if roll is None else roll
+            lock_roll = exposure_lock_service.roll_exposure_unlock(
+                lock_state, runtime.traits.public_restraint,
+                exposure_after, height, roll_value)
+            if lock_roll.metadata is not None:
+                log_entry["exposure_lock"] = lock_roll.metadata
+            updated_lock = lock_roll.state
 
     fallback_step = (_report_model("report.model.step_fallback", 0.05)
                      if step_fallback is None else float(step_fallback))
@@ -166,4 +190,5 @@ def apply_report_slot_event(
         coordinates_after=coordinates_after,
         derived_destruction=derived_destruction,
         step=slot_step, environment_factor=environment_factor,
-        casualty_increase=casualty_increase, slot_fields=slot_fields)
+        casualty_increase=casualty_increase, slot_fields=slot_fields,
+        exposure_lock=updated_lock)
