@@ -60,3 +60,21 @@ def compute_casualty(height: float, step: float, destruction: float, text: str,
         env_factor = compute_environment_factor(text)
     collision_factor = max(0.0, math.log10(height))
     return 0.01 * height * height * step * destruction * env_factor * collision_factor
+
+
+@behavior_hook("logic", "compute_axis_casualty")
+def compute_axis_casualty(height: float, step: float, contact: float,
+                          exposure: float, regard: float, text: str,
+                          env_factor: Optional[float] = None) -> float:
+    """三轴伤亡（新轨）：三轴直接进公式，消费前统一取观测下限 0.5。
+
+    接触乘在身高² 接触面积上；示人以加性项修正碰撞柔软度（``+0.2×(2.5−e)``）；
+    俯视作乘性破坏因子。中性点 ``(2.5, 2.5, 2.5)`` 退化为旧 ``destruction=2.5``
+    的公式。``none`` 标注由调用方按中性 2.5 补齐，本函数只处理数值下限。
+    """
+    if env_factor is None:
+        env_factor = compute_environment_factor(text)
+    contact_area = height * height * (max(0.5, contact) / 2.5)
+    collision = max(0.0, math.log10(height) + 0.2 * (2.5 - max(0.5, exposure)))
+    return (0.01 * contact_area * step * max(0.5, regard)
+            * env_factor * collision)

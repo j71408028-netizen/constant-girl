@@ -31,7 +31,7 @@ from typing import Any, Dict, Mapping, Optional
 from core import axis_model as am
 from core import shallow_layer as sl
 from core.behavior_runtime import get_runtime
-from core.logic import compute_casualty, compute_environment_factor
+from core.logic import compute_axis_casualty, compute_environment_factor
 from core.resource_spec import DEFAULT_CONTENT_RATING
 from services import exposure_lock as exposure_lock_service
 from services.axis_runtime import AxisRuntime
@@ -77,7 +77,6 @@ class ReportSlotEvent:
     prior_same_type_count: int
     coordinates_before: am.AxisVector
     coordinates_after: am.AxisVector
-    derived_destruction: float
     step: float
     environment_factor: float
     casualty_increase: float
@@ -101,8 +100,8 @@ def apply_report_slot_event(
     """执行一条已选描述的三轴事件与槽位数值结算。
 
     顺序固定：事件载荷（类型 / 步进覆盖 / 来源 / 规则）→ 从日志派生同类型历史
-    次数 → 方向解析 + 浅层逐轴阻尼 + 位移 → 派生破坏 → 环境因子 / 伤亡（按原
-    选中文本）。展示替换不在此处发生。
+    次数 → 方向解析 + 浅层逐轴阻尼 + 位移 → 环境因子 / 伤亡（三轴直接进公式，
+    按原选中文本）。展示替换不在此处发生。
 
     ``selection`` 可为 :class:`services.exploration.quips.QuipSelection` 或含同名
     键的映射；``at`` 为本次事件时间（缺省当前时间），同时用于重复计数与日志戳。
@@ -136,8 +135,6 @@ def apply_report_slot_event(
     log_entry = StateService.axis_log_entry(result, at=stamp)
     coordinates_before = runtime.state.coordinates
     coordinates_after = result.state.coordinates
-    derived_destruction = StateService.axis_derived_destruction(
-        coordinates_after, runtime.params)
 
     updated_lock = lock_state
     if lock_state is not None:
@@ -162,8 +159,9 @@ def apply_report_slot_event(
                     else float(env_factor_fallback))
     environment_factor = (compute_environment_factor(text) if text
                           else fallback_env)
-    casualty_increase = compute_casualty(
-        height, slot_step, derived_destruction, text, environment_factor)
+    casualty_increase = compute_axis_casualty(
+        height, slot_step, coordinates_after[0], coordinates_after[1],
+        coordinates_after[2], text, environment_factor)
 
     slot_fields = {
         "type": probe.requested_type,
@@ -171,7 +169,6 @@ def apply_report_slot_event(
         "rating": rating,
         "axis_coordinates_before": coordinates_before,
         "axis_coordinates": coordinates_after,
-        "derived_destruction": derived_destruction,
         "event_step": probe.step_size,
         "effective_step": result.resolved.effective_step,
         "repeat_count": result.resolved.repeat_count,
@@ -188,7 +185,6 @@ def apply_report_slot_event(
         prior_same_type_count=prior_count,
         coordinates_before=coordinates_before,
         coordinates_after=coordinates_after,
-        derived_destruction=derived_destruction,
         step=slot_step, environment_factor=environment_factor,
         casualty_increase=casualty_increase, slot_fields=slot_fields,
         exposure_lock=updated_lock)

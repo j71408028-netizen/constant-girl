@@ -51,8 +51,8 @@ class StateService:
     ``offline.recover_plan`` 产出；本类不保留恢复入口。
 
     末尾的「三轴模型」小节是 2.x 的新入口，直接委托 :mod:`core.axis_model`：
-    接触/示人/俯视三轴坐标 + 三驱动与派生破坏。它与上方旧两轴方法并存，
-    行为包 key 独立；调用侧迁移完成前，两条路径互不影响。
+    接触/示人/俯视三轴坐标 + 入射/出射两反馈驱动（AP 门控权重）。它与上方
+    旧两轴方法并存，行为包 key 独立；调用侧迁移完成前，两条路径互不影响。
     """
 
     # ==================== 坐标：纯数值运算 ====================
@@ -432,24 +432,16 @@ class StateService:
             minutes: int,
             action_points: float = axis_model.NEUTRAL_ACTION_POINTS,
             traits=None) -> axis_model.IdleSettlement:
-        """三轴闲置结算：逐分钟一拍回落，AP<50 额外一拍。
+        """三轴闲置结算：逐分钟一拍回落，AP 不参与回落。
 
         ``traits`` 为 None 时回落比例取中性参考常数；传入日常性格快照时按
         特质锚定取 :func:`core.shallow_layer.falloff_ratio`（参考点 3.0 与
-        中性一致）。
+        中性一致）。``action_points`` 仅保留签名兼容，不再影响回落。
         """
         falloff = (None if traits is None
                    else shallow_layer.falloff_ratio(traits.trait_anchor))
         return axis_model.settle_idle(
             state, params, minutes, action_points, falloff_ratio=falloff)
-
-    @staticmethod
-    @behavior_hook("StateService", "axis_derived_destruction")
-    def axis_derived_destruction(coordinates, params: axis_model.AxisParams) -> float:
-        """派生破坏：只读接触、俯视与出射反馈增益，可由历史坐标复算。"""
-        return axis_model.derived_destruction(
-            coordinates[0], coordinates[1], coordinates[2],
-            params.outbound_feedback_gain)
 
     # ==================== 运行态形状与迁移（B1） ====================
 

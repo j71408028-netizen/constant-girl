@@ -410,8 +410,7 @@ EVOLUTION_UNCALLABLE = (
 AXIS_SIMULATED_HOOKS = (
     ("StateService.axis_initial_state", "三轴：出生坐标"),
     ("StateService.axis_event_step", "三轴：报告/地标/副本事件步进"),
-    ("StateService.axis_settle_idle", "三轴：闲置/离线回落（含低行动点额外拍）"),
-    ("StateService.axis_derived_destruction", "三轴：派生破坏复算"),
+    ("StateService.axis_settle_idle", "三轴：闲置/离线回落（AP 不参与）"),
     ("StateService.consume_action_points", "行动点消耗"),
     ("StateService.receive_action_points", "行动点回复"),
     ("StateService.recover_action_points", "面板行动点回复"),
@@ -764,23 +763,30 @@ AXIS_KEYS = axis_model.AXIS_NAMES
 AXIS_LABELS = ("接触", "示人", "俯视")
 
 
-def destruction_parts(coords, params) -> dict:
-    """把派生破坏拆成可解释的量：既有绝对值，也有接触/俯视两条来源贡献。
+def _legacy_derived_destruction(contact, regard, gain) -> float:
+    """历史对照量：复算旧派生破坏 d=f(接触,俯视,出射增益)，只供本工具的
+    轨迹对照图表使用。消费端（伤亡/耐久/门控）已改为三轴直读与 AP 门控，
+    内核不再提供 derived_destruction，故在此保留一份只读复算。
+    """
+    base = (1.0 + (contact - 1.0) * (0.55 + 0.20 * (regard - 1.0))
+            + 0.20 * (regard - 1.0))
+    amp = max(0.55, 1.0 + 0.15 * gain)
+    return max(0.5, min(4.5, 1.0 + (base - 1.0) * amp))
 
-    d = f(接触, 俯视, 出射增益)；示人不参与。这里用固定的出射增益把
-    ``f(c1,r1) - f(c0,r0)`` 按「先动接触、再动俯视」的顺序精确分解：
-    ``Δd_contact = f(c1,r0) - f(c0,r0)``、``Δd_regard = f(c1,r1) - f(c1,r0)``，
-    两者之和严格等于净 Δd。出射增益是性格参数、模拟中不随时间变化，
-    因此对 Δd 没有时变贡献（但会放大整条 d 的水平）。
+
+def destruction_parts(coords, params, action_points) -> dict:
+    """历史对照：把旧派生破坏拆成接触/俯视两条来源贡献，供对照图表使用。
+
+    门控权重已由 AP 接管（内核 ``gate_weights(action_points)``），本函数
+    只保留 d 轨迹的分解作为复标对照；d 本身不再被任何消费端读取。
     """
     c0, _, r0 = coords[0]
     c1, _, r1 = coords[1]
     gain = params.outbound_feedback_gain
-    d0 = axis_model.derived_destruction(c0, 0.0, r0, gain)
-    d_c = axis_model.derived_destruction(c1, 0.0, r0, gain)
-    d1 = axis_model.derived_destruction(c1, 0.0, r1, gain)
-    # 事件日志里的门控权重取自事件前的 destruction_before
-    gate_in, gate_out = axis_model.gate_weights(d0)
+    d0 = _legacy_derived_destruction(c0, r0, gain)
+    d_c = _legacy_derived_destruction(c1, r0, gain)
+    d1 = _legacy_derived_destruction(c1, r1, gain)
+    gate_in, gate_out = axis_model.gate_weights(action_points)
     return {
         "d_before": d0, "d_after": d1,
         "dd": d1 - d0,
@@ -821,7 +827,7 @@ def _axis_event(sim, rng, rule, events, step_index, phase,
     if events is not None:
         log = result.log
         parts = destruction_parts((before.coordinates, result.state.coordinates),
-                                  sim.params)
+                                  sim.params, sim.action_points)
         events.append({
             "step_index": step_index, "phase": phase, "source": rule,
             "mode": log.mode, "effect": tuple(log.normalized_effect),
@@ -935,7 +941,8 @@ def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
             if action_closed and sim.action_points < AXIS_AP_NEUTRAL:
                 neg_evolved = _axis_settle(sim, 0) or neg_evolved
         coords = sim.axis_state.coordinates
-        parts = destruction_parts((prev_coords, coords), sim.params)
+        parts = destruction_parts((prev_coords, coords), sim.params,
+                                  sim.action_points)
         destruction = parts["d_after"]
         history.append({
             "step": i, "phase": phase,
@@ -1085,12 +1092,11 @@ def detect_axis_degeneracy(history) -> list:
         issues.append(f"坐标静止：连续 50 步三轴不变，"
                       f"始于 {_describe(history, onset)}")
 
-    # 派生破坏可复算：每步从坐标与出射增益重算，和历史行对比
+    # 历史对照 d 可复算：每步从坐标与出射增益重算，和历史行对比
     mismatch = [h["step"] for h in history
                 if not bad(h["destruction"])
-                and abs(h["destruction"] - axis_model.derived_destruction(
-                    h["contact"], h["exposure"], h["regard"],
-                    h["outbound"])) > 1e-9]
+                and abs(h["destruction"] - _legacy_derived_destruction(
+                    h["contact"], h["regard"], h["outbound"])) > 1e-9]
     if mismatch:
         issues.append(f"派生破坏不可复算（首次 step {mismatch[0]}）")
     return issues

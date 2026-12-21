@@ -11,7 +11,7 @@
 ## `logic`（模块函数与常量）
 
 默认实现的位置：与副本 / 结算共用的基础设施算法（`apply_size_unlock_updates` /
-`compute_environment_factor` / `compute_casualty` / `format_size` /
+`compute_environment_factor` / `compute_casualty` / `compute_axis_casualty` / `format_size` /
 `length_unit_label` / `should_skip_by_part_tags` / `contains_blocked_word` /
 `get_comparisons`）在 `core/logic/`；报告侧描述专属的（`PREDEFINED_TAGS` /
 `replace_quip_tags` / `build_size_description`）在
@@ -23,7 +23,8 @@
 | `logic.PREDEFINED_TAGS` | `List[str]` | 预定义标签常量。覆盖可注册列表值，或返回列表的可调用对象；读取入口为 `logic.get_predefined_tags()`。                          |
 | `apply_size_unlock_updates` | `(unlocks, updates, info_update_rate=0.5) -> Dict[str, str]` | 写入部位解锁信息。                                                                                  |
 | `compute_environment_factor` | `(text) -> float` | 按文本中的环境关键词给出伤亡环境系数。                                                                        |
-| `compute_casualty` | `(height, step, destruction, text, env_factor=None) -> float` | 计算一段文本的伤亡增量。                                                                               |
+| `compute_casualty` | `(height, step, destruction, text, env_factor=None) -> float` | 计算一段文本的伤亡增量（旧轨：读旧破坏性，保持原样）。                                                         |
+| `logic.compute_axis_casualty` | `(height, step, contact, exposure, regard, text, env_factor=None) -> float` | 新轨三轴伤亡：三轴直接进公式，消费前统一取观测下限 0.5；接触乘身高² 接触面积，示人加性修正碰撞项，俯视作乘性破坏因子。 |
 | `format_size` | `(size, base_size=None) -> str` | 尺寸格式化（米 / 千米，含小数位对齐），全流程共用。                                                                |
 | `length_unit_label` | `() -> str` | 当前基础长度单位标签（默认“米”），供界面输入/单位标签显示。覆盖 `format_size` 换单位时，一般也覆盖本函数让输入标签一致。 |
 | `replace_quip_tags` | `(quip_text, style, size_cat, detail_pools, quips_working=None, intr=None, dest=None, enable_confusion=False, allow_confusion_map=None) -> str` | 替换描述中的 `[类型:编号:文本]` 标记。                                                                    |

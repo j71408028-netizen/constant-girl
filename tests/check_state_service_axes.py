@@ -50,7 +50,7 @@ check("入射增益=敏感值、出射增益=-重力",
       close(migrated.inbound_feedback_gain, -1.5)
       and close(migrated.outbound_feedback_gain, -2.0),
       (migrated.inbound_feedback_gain, migrated.outbound_feedback_gain))
-check("γ=0 且迁移不带特质锚定（σ 归浅层）",
+check("第三驱动字段旧档兼容保留 0 且不带来特质锚定（σ 归浅层）",
       migrated.action_point_strength == 0.0
       and not hasattr(migrated, "personality_strength"))
 traits = sl.traits_from_personality(p)
@@ -123,9 +123,9 @@ idle_state = am.AxisState((3.5, 1.2, 2.0))
 check("axis_settle_idle 与核心模型逐项相等（AP≥50）",
       SS.axis_settle_idle(idle_state, idle_params, 2, 50.0)
       == am.settle_idle(idle_state, idle_params, 2, 50.0))
-check("axis_settle_idle 与核心模型逐项相等（AP<50 额外拍）",
-      SS.axis_settle_idle(idle_state, idle_params, 2, 49.0)
-      == am.settle_idle(idle_state, idle_params, 2, 49.0))
+check("axis_settle_idle 与核心模型逐项相等（AP 不参与回落）",
+      SS.axis_settle_idle(idle_state, idle_params, 2, 20.0)
+      == am.settle_idle(idle_state, idle_params, 2, 20.0))
 check("axis_settle_idle 默认 AP 与核心模型一致",
       SS.axis_settle_idle(idle_state, idle_params, 2)
       == am.settle_idle(idle_state, idle_params, 2))
@@ -278,13 +278,11 @@ check("0 成本保持不扣点",
       SS.consume_action_points(zero_cost_ap, 0)
       and zero_cost_ap.action_points == 3)
 
-# ---------------- 5. 派生破坏委托 ----------------
+# ---------------- 5. 派生破坏钩子已退役 ----------------
 
-coords = (4.0, 3.0, 1.0)
-out_cfg = am.AxisParams(outbound_feedback_gain=2.0)
-check("axis_derived_destruction 与核心模型一致",
-      close(SS.axis_derived_destruction(coords, out_cfg),
-            am.derived_destruction(4.0, 3.0, 1.0, 2.0)))
+check("axis_derived_destruction 钩子与核心函数均已移除",
+      not hasattr(SS, "axis_derived_destruction")
+      and not hasattr(am, "derived_destruction"))
 
 # ---------------- 6. 行为包覆盖链路 ----------------
 
@@ -295,18 +293,17 @@ new_keys = [
     "StateService.axis_event_step",
     "StateService.axis_apply_event",
     "StateService.axis_settle_idle",
-    "StateService.axis_derived_destruction",
 ]
 registered = {entry["key"]: entry for entry in rt.catalog()}
 all_infra = all(registered[k]["layer"] == "infra" for k in new_keys)
-check("六个新 key 均为 infra 层且已注册", all_infra)
+check("五个新 key 均为 infra 层且已注册", all_infra)
 
 try:
     # 用默认实现自身注册覆盖：验证签名校验与 resolve 链路对门面可用
     for key in new_keys:
         rt.override(key, rt.default(key))
     covered = all(rt.resolve(key) is not None for key in new_keys)
-    check("六个新 key 覆盖注册后 resolve 命中", covered)
+    check("五个新 key 覆盖注册后 resolve 命中", covered)
 
     # 覆盖实现确实被调用：拦截 axis_initial_state 返回固定状态
     sentinel = am.AxisState((4.0, 4.0, 4.0))

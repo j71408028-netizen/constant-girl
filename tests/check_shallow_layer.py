@@ -628,8 +628,9 @@ check("合成日志可复算：类型/方向/阻尼/坐标/有效步长",
        "effective_step", "source", "base_effect",
        "kernel_applied_effect", "applied_effect", "shallow_damping",
        "shallow_effect", "shallow_deflection_deg",
-       "coordinates_before", "coordinates_after",
-       "destruction_before", "destruction_after", "rule"} <= set(slog)
+       "coordinates_before", "coordinates_after", "rule"} <= set(slog)
+      and "destruction_before" not in slog
+      and "destruction_after" not in slog
       and slog["event_type"] == "intimacy.advance"
       and slog["kernel_applied_effect"] == damped.direction.applied_effect
       and slog["applied_effect"] == damped.response.effect

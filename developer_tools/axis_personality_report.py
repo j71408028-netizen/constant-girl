@@ -13,7 +13,7 @@ off / abs 对照时，在 Python 里直接引用 ``evolution_dump.RHC_PRESETS``�
 三块内容：
 
 - **参数体检**：一行三轴参数的合法域、未定轴与观测下界、基线静态读数
-  （派生破坏与门控）、重复行，并附取材表角色描述作对照。
+  （历史对照破坏与 AP 中性门控）、重复行，并附取材表角色描述作对照。
 - **微观反应**：在角色基线与长时轨迹抽样坐标上，对该角色逐条跑代表事件
   （``evolution_dump.AXIS_EFFECTS`` 的去零事件池），给出基线处 ``natural`` /
   ``exclusive`` 的实际作用向量，以及方向保真、综合偏角、场偏角、反馈偏角与
@@ -279,9 +279,14 @@ def _check_row(name: str, row: dict, descriptions) -> dict:
         center = tuple(
             am.NEUTRAL_COORDINATE if value is None else float(value)
             for value in baseline)
-        destruction = am.derived_destruction(
-            center[0], center[1], center[2], r_out)
-        inbound_weight, outbound_weight = am.gate_weights(destruction)
+        # 门控已由 AP 接管：报告基线处显示 AP=50 中性权重；历史派生破坏 d
+        # 仅作复标对照，按旧公式本地复算（内核已不再提供该函数）。
+        base_d = (1.0 + (center[0] - 1.0) * (0.55 + 0.20 * (center[2] - 1.0))
+                  + 0.20 * (center[2] - 1.0))
+        amp_d = max(0.55, 1.0 + 0.15 * r_out)
+        destruction = max(0.5, min(4.5, 1.0 + (base_d - 1.0) * amp_d))
+        inbound_weight, outbound_weight = am.gate_weights(
+            am.NEUTRAL_ACTION_POINTS)
         static = {
             "probe_center": list(center),
             "destruction": round(destruction, 6),
@@ -291,11 +296,11 @@ def _check_row(name: str, row: dict, descriptions) -> dict:
         if destruction <= am.OBSERVATION_MIN_COORDINATE + 1e-9:
             findings.append(_finding(
                 "warning", "baseline_destruction_floor",
-                f"基线处派生破坏已触观测下界 {am.OBSERVATION_MIN_COORDINATE:g}"))
+                f"基线处历史对照破坏已触观测下界 {am.OBSERVATION_MIN_COORDINATE:g}"))
         elif destruction >= am.MAX_COORDINATE - 1e-9:
             findings.append(_finding(
                 "warning", "baseline_destruction_cap",
-                f"基线处派生破坏已达上界 {am.MAX_COORDINATE:g}"))
+                f"基线处历史对照破坏已达上界 {am.MAX_COORDINATE:g}"))
 
     dynamics_key = None
     if (baseline_ok and depth_ok

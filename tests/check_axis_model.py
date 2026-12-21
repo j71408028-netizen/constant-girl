@@ -93,34 +93,31 @@ check("观测分档仍从 0.5 起算",
        am.axis_level(4.5)) == (1, 1, 2, 4),
       tuple(am.axis_level(v) for v in (0.0, 0.5, 1.5, 4.5)))
 
-# ---------------- 2. 派生破坏 ----------------
+# ---------------- 2. AP 反馈权重门控 ----------------
 
-check("派生破坏 (1,1)->1.0",
-      close(am.derived_destruction(1, 2.5, 1, 0.0), 1.0))
-check("派生破坏 (4,4)->4.5 封顶",
-      close(am.derived_destruction(4, 2.5, 4, 0.0), 4.5))
-check("派生破坏 (4,1)->2.65",
-      close(am.derived_destruction(4, 2.5, 1, 0.0), 2.65))
-check("派生破坏 (3,2)->2.70",
-      close(am.derived_destruction(3, 2.5, 2, 0.0), 2.70))
-check("派生破坏与示人无关",
-      close(am.derived_destruction(3, 1.0, 2, 0.5),
-            am.derived_destruction(3, 4.5, 2, 0.5)))
-check("出射反馈增益放大超出 1 的部分",
-      close(am.derived_destruction(3, 2.5, 2, 2.0),
-            1.0 + 1.7 * 1.3))
-check("出射反馈增益负向放大有 0.55 下限",
-      close(am.derived_destruction(3, 2.5, 2, -5.0),
-            1.0 + 1.7 * 0.55))
-check("派生破坏下限保持观测下界 0.5",
-      close(am.derived_destruction(0, 2.5, 0, 0.0), 0.5),
-      am.derived_destruction(0, 2.5, 0, 0.0))
+check("派生破坏函数已退役",
+      not hasattr(am, "derived_destruction"))
+check("AP=50 中性权重 .5/.5",
+      am.gate_weights(50.0) == (0.5, 0.5), am.gate_weights(50.0))
+check("AP=0 入射 0.25/出射 0.75",
+      close(am.gate_weights(0.0)[0], 0.25)
+      and close(am.gate_weights(0.0)[1], 0.75), am.gate_weights(0.0))
+check("AP=100 入射 0.75/出射 0.25",
+      close(am.gate_weights(100.0)[0], 0.75)
+      and close(am.gate_weights(100.0)[1], 0.25), am.gate_weights(100.0))
+check("AP 门控权重和为 1 且区间 [0.25,0.75]",
+      all(close(sum(am.gate_weights(ap)), 1.0)
+          and all(0.25 <= w <= 0.75 for w in am.gate_weights(ap))
+          for ap in (-100.0, 0.0, 25.0, 50.0, 75.0, 100.0, 200.0)))
+check("低 AP 削弱入射、增强出射（权重随 AP 单调）",
+      am.gate_weights(20.0)[0] < am.gate_weights(50.0)[0]
+      and am.gate_weights(20.0)[1] > am.gate_weights(50.0)[1])
 
 # ---------------- 3. 有界、确定、日志可复算 ----------------
 
 bounded = True
 deterministic = True
-recomputable = True
+gate_recomputable = True
 for (inbound, outbound, ap_strength, step_size, mode) in itertools.product(
         (-3.0, 2.0), (-3.0, 2.0), (0.0, 0.6), (0.05, 1.05),
         ("natural", "exclusive")):
@@ -139,75 +136,89 @@ for (inbound, outbound, ap_strength, step_size, mode) in itertools.product(
                    <= am.MAX_COORDINATE + 1e-12
                    for v in r1.state.coordinates):
             bounded = False
-        if not close(r1.log.destruction_after, am.derived_destruction(
-                r1.state.coordinates[0], r1.state.coordinates[1],
-                r1.state.coordinates[2], outbound)):
-            recomputable = False
+        expected_in, expected_out = am.gate_weights(80.0)
+        if not (close(r1.log.inbound_weight, expected_in)
+                and close(r1.log.outbound_weight, expected_out)):
+            gate_recomputable = False
 check("事件步进结果有界（坐标）", bounded)
 check("同输入重放完全一致（无 RNG）", deterministic)
-check("历史行派生破坏可由坐标与出射增益复算", recomputable)
+check("门控权重可由 AP 复算且不受 action_point_strength 影响",
+      gate_recomputable)
 
-# ---------------- 4. 行动点驱动关闭时的退化 ----------------
+# ---------------- 4. AP 门控驱动方向，第三驱动强度退役 ----------------
 
+# action_point_strength 是旧档兼容字段，内核不再读取：取值不同结果逐位一致。
 for ap in (50.0, 80.0, 20.0):
-    res = am.event_step(
+    res_on = am.event_step(
+        am.AxisState((2.5, 2.5, 2.5)),
+        _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
+                action_point_strength=0.6),
+        (1.0, 0.0, 0.0), 0.55, ap)
+    res_off = am.event_step(
         am.AxisState((2.5, 2.5, 2.5)),
         _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
                 action_point_strength=0.0),
         (1.0, 0.0, 0.0), 0.55, ap)
-    ref0 = am.event_step(
-        am.AxisState((2.5, 2.5, 2.5)),
-        _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
-                action_point_strength=0.0),
-        (1.0, 0.0, 0.0), 0.55, 50.0)
-    check(f"行动点驱动强度=0 时 AP={ap:g} 不参与驱动",
-          res.log.common_mode == ref0.log.common_mode
-          and res.log.rotation_angle == 0.0,
-          (res.log.common_mode, res.log.rotation_angle))
-ap_on_50 = am.event_step(
+    check(f"AP={ap:g} 时 action_point_strength 退役不再影响结果",
+          res_on == res_off)
+
+# AP 只通过门控权重影响方向：同一多维事件在低/中/高 AP 下权重驱动不同。
+# 纯接触轴没有入射激活，需带俯视分量才能同时激活入射/出射两路。
+probe_effect = (1.0, 0.0, 1.0)
+ap_low = am.event_step(
     am.AxisState((2.5, 2.5, 2.5)),
-    _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
-            action_point_strength=0.5),
-    (1.0, 0.0, 0.0), 0.55, 50.0, "natural")
-ap_off = am.event_step(
+    _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0),
+    probe_effect, 0.55, 0.0, "natural")
+ap_mid = am.event_step(
     am.AxisState((2.5, 2.5, 2.5)),
-    _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
-            action_point_strength=0.0),
-    (1.0, 0.0, 0.0), 0.55, 50.0, "natural")
-check("行动点驱动强度>0 时 AP=50 仍是参与驱动（产生偏转）",
-      ap_on_50.log.rotation_angle > 0.0
-      and ap_off.log.rotation_angle == 0.0,
-      (ap_on_50.log.rotation_angle, ap_off.log.rotation_angle))
+    _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0),
+    probe_effect, 0.55, 50.0, "natural")
+ap_high = am.event_step(
+    am.AxisState((2.5, 2.5, 2.5)),
+    _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0),
+    probe_effect, 0.55, 100.0, "natural")
+check("AP 门控确实改变入射/出射权重驱动",
+      ap_low.log.inbound_weight != ap_mid.log.inbound_weight
+      and ap_mid.log.inbound_weight != ap_high.log.inbound_weight)
+check("门控日志第三分量与第三驱动字段已移除",
+      all(not hasattr(ap_mid.log, f) for f in (
+          "action_point_drive", "action_point_activation",
+          "destruction_before", "destruction_after")))
 
 # ---------------- 5. natural / exclusive ----------------
 
+# 第三驱动退役后，纯单轴事件不再自带偏转；用接触+俯视双轴事件同时激活
+# 入射（俯视）与出射（接触/俯视）两路，验证差模旋转与 exclusive 锁轴。
 nat_params = _params(
-    inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0,
-    action_point_strength=0.5)
+    inbound_feedback_gain=-2.0, outbound_feedback_gain=2.0)
 nat = am.AxisState((2.5, 2.5, 2.5))
 exc = am.AxisState((2.5, 2.5, 2.5))
 for _ in range(20):
-    nat = am.event_step(nat, nat_params, (1.0, 0.0, 0.0), 0.55, 80.0,
+    nat = am.event_step(nat, nat_params, (1.0, 0.0, 1.0), 0.55, 80.0,
                         "natural").state
-    exc = am.event_step(exc, nat_params, (1.0, 0.0, 0.0), 0.55, 80.0,
-                        "exclusive").state
-check("natural 纯接触由差模带出其他轴变化",
-      nat.coordinates[1] < 2.5 - 0.05
-      and nat.coordinates[2] > 2.5 + 0.05, nat.coordinates)
-check("exclusive 纯接触严格锁定未指定轴",
-      close(exc.coordinates[1], 2.5, 1e-12)
-      and close(exc.coordinates[2], 2.5, 1e-12),
-      exc.coordinates)
+    exc = am.event_step(exc, nat_params, (1.0, 0.0, 1.0), 0.55, 80.0,
+                        "exclusive", (True, False, True)).state
+check("natural 双轴事件由差模带出未指定轴变化",
+      abs(nat.coordinates[1] - 2.5) > 0.05, nat.coordinates)
+check("exclusive 严格锁定未指定轴",
+      close(exc.coordinates[1], 2.5, 1e-12), exc.coordinates)
 flip = am.AxisState((2.5, 2.5, 2.5))
 for _ in range(20):
     flip = am.event_step(
         flip, _params(inbound_feedback_gain=-2.0,
-                      outbound_feedback_gain=-2.0,
-                      action_point_strength=0.5),
-        (1.0, 0.0, 0.0), 0.55, 80.0, "natural").state
-check("出射增益变号翻转自然偏转方向",
-      flip.coordinates[1] > 2.5 and flip.coordinates[2] < 2.5,
-      flip.coordinates)
+                      outbound_feedback_gain=-2.0),
+        (1.0, 0.0, 1.0), 0.55, 80.0, "natural").state
+flip_single = am.event_step(
+    am.AxisState((2.5, 2.5, 2.5)),
+    _params(inbound_feedback_gain=-2.0, outbound_feedback_gain=-2.0),
+    (1.0, 0.0, 1.0), 0.55, 80.0, "natural")
+nat_single = am.event_step(
+    am.AxisState((2.5, 2.5, 2.5)), nat_params,
+    (1.0, 0.0, 1.0), 0.55, 80.0, "natural")
+check("出射增益符号决定自然偏转方向（变号则方向不同）",
+      flip_single.log.applied_effect != nat_single.log.applied_effect
+      and flip_single.log.rotation_angle > 0.0,
+      (nat_single.log.applied_effect, flip_single.log.applied_effect))
 
 # ---------------- 6. 严格旋转几何 ----------------
 
@@ -302,7 +313,7 @@ check("下界 0 可达并被夹取",
       close(bottom.state.coordinates[0], 0.0, 1e-12),
       bottom.state.coordinates[0])
 
-# ---------------- 9. 闲置回落与低行动点增强 ----------------
+# ---------------- 9. 闲置回落（AP 不参与） ----------------
 
 idle_params = am.AxisParams(baseline=(1.0, None, 4.0))
 idle_state = am.AxisState((3.5, 1.2, 2.0))
@@ -346,16 +357,15 @@ check("settle_idle 透传回落比例",
 settle_hi = am.settle_idle(
     idle_state, idle_params, 2, action_points=50.0)
 settle_lo = am.settle_idle(
-    idle_state, idle_params, 2, action_points=49.0)
-check("AP≥50 不多做回落", len(settle_hi.ticks) == 2
-      and not any(t.extra for t in settle_hi.ticks))
-check("AP<50 额外一次回落并标记",
-      len(settle_lo.ticks) == 3 and settle_lo.ticks[-1].extra
-      and settle_lo.ticks[-1].rule == "idle_extra")
+    idle_state, idle_params, 2, action_points=20.0)
+check("AP 高低不改变回落拍数与结果",
+      settle_hi == settle_lo and len(settle_hi.ticks) == 2)
+check("闲置拍无 extra 字段与额外回落",
+      all(not hasattr(t, "extra") for t in settle_hi.ticks)
+      and all(t.rule == "idle_tick" for t in settle_hi.ticks))
 zero_min = am.settle_idle(
     idle_state, idle_params, 0, action_points=20.0)
-check("0 分钟且 AP<50 仍执行一次额外回落",
-      len(zero_min.ticks) == 1 and zero_min.ticks[0].extra)
+check("0 分钟无回落拍", len(zero_min.ticks) == 0)
 static_params = am.AxisParams(baseline=(None, None, None))
 static_settle = am.settle_idle(
     am.AxisState((3.0, 3.0, 3.0)), static_params, 5, 50.0)

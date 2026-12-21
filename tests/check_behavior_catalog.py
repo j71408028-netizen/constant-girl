@@ -154,6 +154,8 @@ _classify("report.model.breakthrough_scale", LAYER_INFRA, CONTRACT_DATA,
           KIND_CONST)
 _classify("logic.compute_casualty", LAYER_INFRA, CONTRACT_POINT,
           KIND_FUNCTION)
+_classify("logic.compute_axis_casualty", LAYER_INFRA, CONTRACT_POINT,
+          KIND_FUNCTION)
 _classify("logic.PREDEFINED_TAGS", LAYER_CONTENT, CONTRACT_DATA,
           KIND_CONST)
 _classify("profile.describe_rhythm", LAYER_MODULE, CONTRACT_STRATEGY,

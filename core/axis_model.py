@@ -6,12 +6,13 @@
 ``0.5``，分档与派生破坏显示从该值起算。轴基线为 ``None`` 表示作者未定
 （对内隐藏、不参与回落、对外通配），实时坐标始终是具体数值。
 
-破坏性不再占轴：``derived_destruction`` 由接触、俯视与出射反馈增益派生，
-只供伤亡、耐久、报告/剧本阈值读取，不反哺状态轴。
+破坏性不占轴：伤亡、耐久等消费端直接读三轴（消费前统一取观测下限 0.5），
+本模块不再派生 ``derived_destruction``。
 
-每一步事件由效果向量驱动：入射反馈、出射反馈、行动点三个驱动经正向
-激活量加权得到共模，差模经对称映射成零和力矩，对方向做保 L2 的严格
-旋转；位移按 ``step_size * applied_effect * 边界余量`` 计。``natural``
+每一步事件由效果向量驱动：入射反馈与出射反馈两个驱动经正向激活量加权
+得到共模，差模经对称映射成零和力矩，对方向做保 L2 的严格旋转；位移按
+``step_size * applied_effect * 边界余量`` 计。行动点只调节两反馈的权重
+（低 AP 削弱入射、增强出射，AP=50 中性），不再作为第三驱动。``natural``
 允许差模旋转任一轴，``exclusive`` 只允许在 ``allowed_axes`` 指定的轴
 子空间内旋转（缺省为效果向量非零轴）。上下界均按余量饱和减速（越靠近
 边界越难继续向外推进）。闲置回落比例默认取中性参考常数，调用方可经
@@ -44,10 +45,9 @@ MAX_ROTATION_ANGLE = 0.35
 
 NEUTRAL_ACTION_POINTS = 50.0
 ACTION_POINT_RANGE = 50.0
-GATE_DESTRUCTION_START = 1.5
-GATE_DESTRUCTION_SPAN = 2.0
-OUTBOUND_WEIGHT_MIN = 0.25
-OUTBOUND_WEIGHT_SPAN = 0.50
+# 反馈权重门控：AP 偏离中性点时，出射权重 ```0.5 − 0.25·a_norm```，入射取补。
+GATE_WEIGHT_NEUTRAL = 0.5
+GATE_WEIGHT_SWING = 0.25
 
 IDLE_FALLOFF_RATIO = 0.06  # 闲置每拍向基线回落的中性参考比例（特质锚定参考点 3.0）
 
@@ -119,8 +119,8 @@ class AxisParams:
 
     ``baseline`` 每轴为 ``[0, 4.5]`` 或 ``None``（未定；0 是合法的活动下界）。
     ``inbound_feedback_gain`` / ``outbound_feedback_gain`` 为入射/出射反馈增益
-    （0 表示无反馈）；``action_point_strength`` 为行动点第三驱动强度
-    （0 = AP 驱动完全不参与）。``rhc`` 为旋转释放 + 切向螺旋场参数，默认
+    （0 表示无反馈）；``action_point_strength`` 仅旧档兼容保留，内核不再读取
+    （AP 只调节反馈权重）。``rhc`` 为旋转释放 + 切向螺旋场参数，默认
     即采纳配置，是唯一的方向解析机制。特质锚定（``skip_base_prob``）归浅层日常性格，不进内核。
     """
 
@@ -207,23 +207,16 @@ def initial_state(params: AxisParams) -> AxisState:
     return AxisState(coordinates)
 
 
-def derived_destruction(contact: float, exposure: float, regard: float,
-                        outbound_feedback_gain: float) -> float:
-    """派生破坏：只读接触、俯视与出射反馈增益，与示人无关。"""
-    del exposure  # 不参与派生，保留参数以对应三轴状态语义
-    base = (1.0 + (contact - 1.0) * (0.55 + 0.20 * (regard - 1.0))
-            + 0.20 * (regard - 1.0))
-    amplification = max(0.55, 1.0 + 0.15 * outbound_feedback_gain)
-    return _clamp(
-        1.0 + (base - 1.0) * amplification,
-        OBSERVATION_MIN_COORDINATE, MAX_COORDINATE)
+def gate_weights(action_points: float) -> Tuple[float, float]:
+    """AP 门控：返回 ``(inbound_weight, outbound_weight)``。
 
-
-def gate_weights(destruction: float) -> Tuple[float, float]:
-    """破坏门控：返回 ``(inbound_weight, outbound_weight)``。"""
-    outbound_weight = OUTBOUND_WEIGHT_MIN + OUTBOUND_WEIGHT_SPAN * _clamp(
-        (destruction - GATE_DESTRUCTION_START) / GATE_DESTRUCTION_SPAN,
-        0.0, 1.0)
+    AP=50 为中性 ``.5/.5``；低 AP 削弱入射（自我觉察/自律）、增强出射
+    （对外观察/现实后果/外界反抗），高 AP 相反，权重区间 ``[0.25, 0.75]``。
+    """
+    a_norm = _clamp(
+        (float(action_points) - NEUTRAL_ACTION_POINTS) / ACTION_POINT_RANGE,
+        -1.0, 1.0)
+    outbound_weight = GATE_WEIGHT_NEUTRAL - GATE_WEIGHT_SWING * a_norm
     return 1.0 - outbound_weight, outbound_weight
 
 
@@ -246,15 +239,12 @@ class DirectionResult:
     normalized_effect: AxisVector
     effect_l1_norm: float
     applied_effect: AxisVector
-    destruction_before: float
     inbound_weight: float
     outbound_weight: float
     inbound_drive: float
     outbound_drive: float
-    action_point_drive: float
     inbound_activation: float
     outbound_activation: float
-    action_point_activation: float
     positive_activation: float
     common_mode: float
     differential_mode: AxisVector
@@ -279,37 +269,24 @@ def _resolve_direction(effect: Sequence[float], params: AxisParams,
     mask = (_check_axis_mask(allowed_axes)
             if allowed_axes is not None else None)
 
-    destruction_before = derived_destruction(
-        coordinates[0], coordinates[1], coordinates[2],
-        params.outbound_feedback_gain)
-    inbound_weight, outbound_weight = gate_weights(destruction_before)
+    inbound_weight, outbound_weight = gate_weights(action_points)
     inbound_drive = -(params.inbound_feedback_gain / 3.0) * inbound_weight
     outbound_drive = (
         params.outbound_feedback_gain / 3.0) * outbound_weight
-    ap_active = params.action_point_strength > 0.0
-    normalized_ap = _clamp(
-        (float(action_points) - NEUTRAL_ACTION_POINTS) / ACTION_POINT_RANGE,
-        -1.0, 1.0)
-    action_point_drive = (
-        params.action_point_strength * normalized_ap if ap_active else 0.0)
 
     inbound_activation = max(vector[1], 0.0) + max(vector[2], 0.0)
     outbound_activation = max(vector[0], 0.0) + max(vector[2], 0.0)
-    action_point_activation = (
-        (max(vector[0], 0.0) + max(vector[1], 0.0)) if ap_active else 0.0)
-    activation_sum = (inbound_activation + outbound_activation
-                      + action_point_activation)
+    activation_sum = inbound_activation + outbound_activation
     positive_activation = sum(max(a, 0.0) for a in vector)
 
     if activation_sum > 1e-12:
         common_mode = (
             inbound_activation * inbound_drive
-            + outbound_activation * outbound_drive
-            + action_point_activation * action_point_drive) / activation_sum
+            + outbound_activation * outbound_drive) / activation_sum
         differential_mode = (
             inbound_activation * (inbound_drive - common_mode),
             outbound_activation * (outbound_drive - common_mode),
-            action_point_activation * (action_point_drive - common_mode),
+            0.0,  # AP 第三驱动退役，差模第三分量恒为 0
         )
         torque = (
             differential_mode[1] + differential_mode[2],
@@ -330,17 +307,15 @@ def _resolve_direction(effect: Sequence[float], params: AxisParams,
     (applied_effect, orthogonal_component, rotation_angle,
      field_vector, field_weight, field_angle) = _rhc_direction(
         vector, torque, l1_norm, coordinates, params, effective_mask,
-        inbound_drive, outbound_drive, action_point_drive)
+        inbound_drive, outbound_drive)
     return DirectionResult(
         mode=mode, allowed_axes=effective_mask,
         normalized_effect=vector, effect_l1_norm=l1_norm,
-        applied_effect=applied_effect, destruction_before=destruction_before,
+        applied_effect=applied_effect,
         inbound_weight=inbound_weight, outbound_weight=outbound_weight,
         inbound_drive=inbound_drive, outbound_drive=outbound_drive,
-        action_point_drive=action_point_drive,
         inbound_activation=inbound_activation,
         outbound_activation=outbound_activation,
-        action_point_activation=action_point_activation,
         positive_activation=positive_activation, common_mode=common_mode,
         differential_mode=differential_mode, torque=torque,
         orthogonal_component=orthogonal_component,
@@ -370,33 +345,27 @@ def _unit3(vector: Sequence[float]) -> Tuple[AxisVector, float]:
     return tuple(a / norm for a in vector), norm
 
 
-def _abs_torque(vector: AxisVector, params: AxisParams,
-                inbound_drive: float, outbound_drive: float,
-                action_point_drive: float) -> AxisVector:
+def _abs_torque(vector: AxisVector,
+                inbound_drive: float, outbound_drive: float) -> AxisVector:
     """用 abs 激活量重算差模力矩，使负向事件也进入差模旋转。"""
     q_in = abs(vector[1]) + abs(vector[2])
     q_out = abs(vector[0]) + abs(vector[2])
-    ap_active = params.action_point_strength > 0.0
-    q_ap = (abs(vector[0]) + abs(vector[1])) if ap_active else 0.0
-    total = q_in + q_out + q_ap
+    total = q_in + q_out
     if total <= 1e-12:
         return (0.0, 0.0, 0.0)
-    common = (q_in * inbound_drive + q_out * outbound_drive
-              + q_ap * action_point_drive) / total
+    common = (q_in * inbound_drive + q_out * outbound_drive) / total
     d = (q_in * (inbound_drive - common),
          q_out * (outbound_drive - common),
-         q_ap * (action_point_drive - common))
+         0.0)  # AP 第三驱动退役，差模第三分量恒为 0
     return (d[1] + d[2], d[0] + d[2], d[0] + d[1])
 
 
 def _role_torque_sign(params: AxisParams) -> float:
-    """角色在自身基线处的反馈不对称符号，决定切向场旋向。"""
-    coords = tuple(
-        float(b) if b is not None else NEUTRAL_COORDINATE
-        for b in params.baseline)
-    destruction = derived_destruction(
-        coords[0], coords[1], coords[2], params.outbound_feedback_gain)
-    _, outbound_weight = gate_weights(destruction)
+    """角色在自身基线处的反馈不对称符号，决定切向场旋向。
+
+    权重固定取 AP=50 的中性值，使旋向不随 AP 翻转。
+    """
+    _, outbound_weight = gate_weights(NEUTRAL_ACTION_POINTS)
     inbound_weight = 1.0 - outbound_weight
     imbalance = (params.outbound_feedback_gain * outbound_weight
                  + params.inbound_feedback_gain * inbound_weight) / 6.0
@@ -490,8 +459,7 @@ def _field_direction(base: AxisVector, target: AxisVector,
 def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
                    coordinates: AxisVector, params: AxisParams,
                    allowed_axes: Optional[AxisMask],
-                   inbound_drive: float, outbound_drive: float,
-                   action_point_drive: float
+                   inbound_drive: float, outbound_drive: float
                    ) -> Tuple[AxisVector, AxisVector, float, AxisVector,
                               float, float]:
     """RHC 方向：旋转释放 + 可选绝对力矩 + 切向场混合，保 L2、守 L1、守允许轴。
@@ -505,8 +473,7 @@ def _rhc_direction(vector: AxisVector, torque: AxisVector, l1_norm: float,
         return (vector, (0.0, 0.0, 0.0), 0.0, (0.0, 0.0, 0.0), 0.0, 0.0)
     allowed_arr = ((1.0,) * AXIS_COUNT if allowed_axes is None
                    else tuple(1.0 if a else 0.0 for a in allowed_axes))
-    used_torque = (_abs_torque(vector, params, inbound_drive,
-                               outbound_drive, action_point_drive)
+    used_torque = (_abs_torque(vector, inbound_drive, outbound_drive)
                    if rhc.abs_torque else torque)
     masked = tuple(used_torque[i] * allowed_arr[i]
                    for i in range(AXIS_COUNT))
@@ -572,16 +539,12 @@ class EventLog:
     action_points: float
     coordinates_before: AxisVector
     coordinates_after: AxisVector
-    destruction_before: float
-    destruction_after: float
     inbound_weight: float
     outbound_weight: float
     inbound_drive: float
     outbound_drive: float
-    action_point_drive: float
     inbound_activation: float
     outbound_activation: float
-    action_point_activation: float
     positive_activation: float
     common_mode: float
     differential_mode: AxisVector
@@ -664,18 +627,12 @@ def step_from_direction(state: AxisState, params: AxisParams,
         action_points=float(action_points),
         coordinates_before=coordinates_before,
         coordinates_after=coordinates_after,
-        destruction_before=direction.destruction_before,
-        destruction_after=derived_destruction(
-            coordinates_after[0], coordinates_after[1],
-            coordinates_after[2], params.outbound_feedback_gain),
         inbound_weight=direction.inbound_weight,
         outbound_weight=direction.outbound_weight,
         inbound_drive=direction.inbound_drive,
         outbound_drive=direction.outbound_drive,
-        action_point_drive=direction.action_point_drive,
         inbound_activation=direction.inbound_activation,
         outbound_activation=direction.outbound_activation,
-        action_point_activation=direction.action_point_activation,
         positive_activation=direction.positive_activation,
         common_mode=direction.common_mode,
         differential_mode=direction.differential_mode,
@@ -719,7 +676,6 @@ class IdleLog:
     coordinates_after: AxisVector
     baseline: Tuple[Optional[float], Optional[float], Optional[float]]
     falloff_ratio: float
-    extra: bool
 
 
 @dataclass(frozen=True)
@@ -738,12 +694,12 @@ def _check_falloff_ratio(value: Optional[float]) -> float:
 
 
 def idle_tick(state: AxisState, params: AxisParams,
-              rule: str = "idle_tick", extra: bool = False,
+              rule: str = "idle_tick",
               falloff_ratio: Optional[float] = None) -> IdleResult:
     """一拍闲置回落：非 None 轴按比例向基线回落。
 
     ``falloff_ratio`` 缺省取中性参考常数；调用方按浅层日常性格的特质锚定
-    传入逐角色速率（须在 [0, 1]）。
+    传入逐角色速率（须在 [0, 1]）。AP 不参与回落，速率仅由特质锚定决定。
     """
     ratio = _check_falloff_ratio(falloff_ratio)
     next_coordinates = []
@@ -760,7 +716,7 @@ def idle_tick(state: AxisState, params: AxisParams,
     log = IdleLog(
         rule=rule, coordinates_before=state.coordinates,
         coordinates_after=coordinates_after,
-        baseline=params.baseline, falloff_ratio=ratio, extra=extra,
+        baseline=params.baseline, falloff_ratio=ratio,
     )
     return IdleResult(new_state, log)
 
@@ -775,17 +731,18 @@ def settle_idle(state: AxisState, params: AxisParams, minutes: int,
                 action_points: float = NEUTRAL_ACTION_POINTS,
                 falloff_ratio: Optional[float] = None
                 ) -> IdleSettlement:
-    """结算闲置：每分钟一拍；行动点低于 50 时额外执行一次回落。"""
+    """结算闲置：每分钟一拍向基线回落，AP 不参与回落。
+
+    ``action_points`` 仅保留签名兼容（门面与行为包 hook 仍传值），不再产生
+    额外拍；回落速率只由 ``falloff_ratio``（特质锚定 σ）决定，目标只由
+    ``baseline`` 决定。
+    """
+    del action_points
     ratio = _check_falloff_ratio(falloff_ratio)
     current = state
     ticks = []
     for _ in range(max(0, int(minutes))):
         result = idle_tick(current, params, rule="idle_tick",
-                           falloff_ratio=ratio)
-        current, tick = result.state, result.log
-        ticks.append(tick)
-    if float(action_points) < NEUTRAL_ACTION_POINTS:
-        result = idle_tick(current, params, rule="idle_extra", extra=True,
                            falloff_ratio=ratio)
         current, tick = result.state, result.log
         ticks.append(tick)

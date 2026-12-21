@@ -686,8 +686,6 @@ class ShallowEventResult:
             "action_points": log.action_points,
             "coordinates_before": log.coordinates_before,
             "coordinates_after": log.coordinates_after,
-            "destruction_before": log.destruction_before,
-            "destruction_after": log.destruction_after,
             "rotation_angle": log.rotation_angle,
         })
         return fields

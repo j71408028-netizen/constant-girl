@@ -31,6 +31,7 @@ from core.logic.text import (
     contains_blocked_word, normalize_blocked_words, should_skip_by_part_tags,
 )
 from core.logic.simulation import (
-    apply_size_unlock_updates, compute_casualty, compute_environment_factor,
+    apply_size_unlock_updates, compute_axis_casualty, compute_casualty,
+    compute_environment_factor,
 )
 from core.logic.quips import get_comparisons

@@ -64,6 +64,17 @@ def durability_damage(ratio: float, height_ratio: float,
             * _model_value("report.model.durability_damage_scale"))
 
 
+def axis_durability_damage(ratio: float, contact: float,
+                           regard: float) -> float:
+    """新轨独特地标单次耐久伤害：接触线宽 × 俯视 × 伤害系数。
+
+    ``ratio`` 为接触部位线性尺寸 / 地标尺寸，作接触线宽代理；去掉旧式
+    ``height_ratio²``，示人不进入耐久。三轴在消费前统一取观测下限 0.5。
+    """
+    return (ratio * (max(0.5, contact) / 2.5) * max(0.5, regard)
+            * _model_value("report.model.durability_damage_scale"))
+
+
 def is_worn(durability: float) -> bool:
     """耐久是否低到标注「（残破的）」。"""
     return durability < _model_value("report.model.worn_threshold")

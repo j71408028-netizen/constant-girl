@@ -7,8 +7,8 @@
 ``services/chat/coordinates.py`` 的派生通道。
 
 闲置与离线回落没有方向事件，统一走 :func:`settle_source_idle` → ``axis_settle_idle``：
-每拍比例读 ``falloff_ratio(σ)``，``baseline=None`` 的轴不回落，AP<50 的额外一拍
-沿用同一比例。事件日志只记录事件，闲置拍不写进日志。
+每拍比例读 ``falloff_ratio(σ)``，``baseline=None`` 的轴不回落，AP 不参与回落。
+事件日志只记录事件，闲置拍不写进日志。
 
 与 2.x 形态改造的边界：只产出事件结果与数值字段，不产出展示文本、不读
 ``rating``；副本的伤亡与解锁仍按既有结算结果处理；新闻链路不接本模块；默认
@@ -101,7 +101,6 @@ class SourceEventOutcome:
     prior_same_type_count: int
     coordinates_before: am.AxisVector
     coordinates_after: am.AxisVector
-    derived_destruction: float
     source_fields: Dict[str, Any]
 
 
@@ -113,7 +112,7 @@ def apply_source_event(runtime: AxisRuntime,
     """按类型解析并结算一条来源事件，追加日志，返回新运行态。
 
     顺序与报告槽位一致：类型载荷 → 从既有日志派生同类型历史次数 →
-    ``StateService.axis_apply_event`` → 派生破坏与数值字段。展示替换、伤亡
+    ``StateService.axis_apply_event`` → 数值字段。展示替换、伤亡
     与解锁不在此处发生；``at`` 同时用于重复窗口与日志时间戳。
     """
     policy = SOURCE_POLICIES[request.source]
@@ -139,7 +138,6 @@ def apply_source_event(runtime: AxisRuntime,
     log_entry = StateService.axis_log_entry(result, at=stamp)
     before = runtime.state.coordinates
     after = result.state.coordinates
-    derived = StateService.axis_derived_destruction(after, runtime.params)
     source_fields = {
         "source": request.source,
         "type": probe.requested_type,
@@ -152,7 +150,6 @@ def apply_source_event(runtime: AxisRuntime,
         "repeat_ratio": result.resolved.repeat_ratio,
         "coordinates_before": before,
         "axis_coordinates": after,
-        "derived_destruction": derived,
         "rule": request.rule or f"{request.source}.event",
         "warnings": result.resolved.warnings,
     }
@@ -161,7 +158,7 @@ def apply_source_event(runtime: AxisRuntime,
         result=result, log_entry=log_entry,
         prior_same_type_count=prior_count,
         coordinates_before=before, coordinates_after=after,
-        derived_destruction=derived, source_fields=source_fields)
+        source_fields=source_fields)
 
 
 @dataclass(frozen=True)
@@ -178,8 +175,7 @@ def settle_source_idle(runtime: AxisRuntime, minutes: int, *,
     """统一结算闲置与离线回落（非事件通道）。
 
     ``falloff_ratio(σ)`` 由运行态的日常性格提供；``baseline=None`` 的轴不回落，
-    AP<50 的额外一拍与分钟拍共用同一比例，均由核心 ``settle_idle`` 执行。
-    ``action_points`` 可显式覆盖（例如离线结算的步前值），缺省用运行态快照。
+    AP 不参与回落。``action_points`` 仅保留签名兼容，不再影响回落结果。
     """
     ap = (runtime.action_points if action_points is None
           else float(action_points))

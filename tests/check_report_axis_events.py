@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import axis_model as am  # noqa: E402
 from core import shallow_layer as sl  # noqa: E402
-from core.logic import compute_casualty, compute_environment_factor  # noqa: E402
+from core.logic import (  # noqa: E402
+    compute_axis_casualty, compute_environment_factor)
 from core.models import CharacterSnapshot, Personality  # noqa: E402
 from services.exploration import report_events as re  # noqa: E402
 from services.exploration.quips import (  # noqa: E402
@@ -289,8 +290,6 @@ out_adult = re.apply_report_slot_event(
     500.0, at="2026-12-20T04:00:00")
 check("rating 只随槽位携带：坐标/日志/环境/伤亡逐位一致",
       out_general.coordinates_after == out_adult.coordinates_after
-      and out_general.derived_destruction
-      == out_adult.derived_destruction
       and out_general.environment_factor == out_adult.environment_factor
       and out_general.casualty_increase == out_adult.casualty_increase
       and out_general.step == out_adult.step
@@ -304,17 +303,15 @@ random.seed(99)
 out_values = re.apply_report_slot_event(
     runtime(), selection(text=_text, step=0.6), 500.0,
     at="2026-12-20T04:00:00")
-expected_casualty = compute_casualty(
-    500.0, 0.6, out_values.derived_destruction, _text, expected_env)
-check("环境因子与伤亡按选中原文/步进与派生破坏结算",
+_ca = out_values.coordinates_after
+expected_casualty = compute_axis_casualty(
+    500.0, 0.6, _ca[0], _ca[1], _ca[2], _text, expected_env)
+check("环境因子与伤亡按选中原文/步进与三轴直接结算",
       close(out_values.environment_factor, expected_env)
       and close(out_values.step, 0.6)
       and close(out_values.casualty_increase, expected_casualty)
-      and close(out_values.derived_destruction,
-                SS.axis_derived_destruction(
-                    out_values.coordinates_after, am.AxisParams()))
-      and out_values.slot_fields["derived_destruction"]
-      == out_values.derived_destruction
+      and not hasattr(out_values, "derived_destruction")
+      and "derived_destruction" not in out_values.slot_fields
       and out_values.slot_fields["step"] == out_values.step
       and out_values.slot_fields["environment_factor"]
       == out_values.environment_factor

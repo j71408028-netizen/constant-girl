@@ -182,10 +182,9 @@ check("重复策略只改幅度不改方向",
 check("日志条目由 log_fields() 合成并带时间戳",
       set(_seq1.log_entry) == set(_seq1.result.log_fields()) | {"at"}
       and _seq1.log_entry["at"] == AT)
-check("派生破坏只读最终坐标与出射增益",
-      close(_seq1.derived_destruction,
-            SS.axis_derived_destruction(_seq1.coordinates_after,
-                                        _seq1.runtime.params)))
+check("来源事件结果不再携带派生破坏字段",
+      not hasattr(_seq1, "derived_destruction")
+      and "derived_destruction" not in _seq1.source_fields)
 check("数值字段不携带展示文本或分级（留给 2.2 / 工作包 C）",
       not ({"text", "rating", "display"} & set(_seq1.source_fields)))
 
@@ -222,12 +221,11 @@ check("σ 不改变事件位移与阻尼幅度",
               R("dungeon", "contact.advance"), at=AT).coordinates_after))
 
 _idle_extra = settle_source_idle(_idle_rt, 1, action_points=49.0)
-check("AP<50 额外一拍与分钟拍共用同一比例",
-      len(_idle_extra.settlement.ticks) == 2
-      and not _idle_extra.settlement.ticks[0].extra
-      and _idle_extra.settlement.ticks[1].extra
-      and close(_idle_extra.settlement.ticks[1].falloff_ratio, 0.06)
-      and close(_idle_extra.runtime.state.coordinates[0], 2.94 + (2.0 - 2.94) * 0.06))
+check("AP 不参与闲置回落（低 AP 无额外拍）",
+      len(_idle_extra.settlement.ticks) == 1
+      and all(not hasattr(t, "extra") for t in _idle_extra.settlement.ticks)
+      and close(_idle_extra.settlement.ticks[0].falloff_ratio, 0.06)
+      and close(_idle_extra.runtime.state.coordinates[0], 2.94))
 check("中性特质与服务层默认回落逐项一致",
       settle_source_idle(_idle_rt, 2).settlement
       == SS.axis_settle_idle(_idle_rt.state, _idle_params, 2, 50.0))

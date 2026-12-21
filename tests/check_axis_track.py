@@ -146,7 +146,7 @@ check("新轨事件不反写角色卡旧字段或三轴字段",
 
 _idle = settle_source_idle(_runtime, 1, action_points=49.0)
 check("新轨闲置回落与事件互不影响快照",
-      len(_idle.settlement.ticks) == 2
+      len(_idle.settlement.ticks) == 1
       and _idle.runtime.event_log == ()
       and _old.axis_coordinates == (3.0, 3.0, 4.0))
 
