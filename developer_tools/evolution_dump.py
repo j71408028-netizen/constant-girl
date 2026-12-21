@@ -849,15 +849,16 @@ def _axis_event(sim, rng, rule, events, step_index, phase,
 
 
 def _axis_settle(sim, minutes, ap=None):
-    """闲置/离线结算：委托门面，返回本次是否有 AP<50 的额外回落拍。
+    """闲置/离线结算：委托门面，返回本步是否发生了回落。
 
-    传入浅层快照：回落速率按影子表的 sigma（特质锚定）读取。
+    传入浅层快照：回落速率按影子表的 sigma（特质锚定）读取。U8 后 AP 不再
+    追加额外回落拍，负向演化信号改以「本步是否有回落拍」为准。
     """
     current_ap = sim.action_points if ap is None else ap
     result = StateService.axis_settle_idle(
         sim.axis_state, sim.params, minutes, current_ap, traits=sim.traits)
     sim.axis_state = result.state
-    return any(tick.extra for tick in result.ticks)
+    return bool(result.ticks)
 
 
 def do_axis_report_step(sim, rng, profile, events, step_index, phase):
@@ -894,8 +895,8 @@ def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
     """三轴模拟：返回 history；每步一条 dict。与旧 simulate 平级，互不调用。
 
     时间口径：一个模拟步对应一次推进（报告一次、副本一段、闲置一分钟拍）。
-    副本 5~12 段逐段跨步执行；低行动点的额外闲置回落只在动作结算时追加
-    （报告动作结束、整次副本最后一段结束），不按副本分段重复追加。
+    副本 5~12 段逐段跨步执行；回落统一由 settle_idle 的分钟拍承担，行动点
+    只经门控权重影响方向，不再追加额外回落拍。
     随机种子按 ``seed:key`` 派生，避免同种子下各预设共用同一条事件序列、
     把一次抽样偏置放大成全体同向漂移。
     """
@@ -910,36 +911,28 @@ def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
             dungeon_left = 0   # 离线块打断进行中的副本
             StateService.receive_action_points(sim, 100)
             neg_evolved = _axis_settle(sim, rng.randint(2, 5))
-            action_closed = False
         else:
             neg_evolved = False
-            action_closed = False
             if dungeon_left > 0:
                 phase = PHASE_DUNGEON
                 do_axis_dungeon_segment(sim, rng, events, i, phase)
                 dungeon_left -= 1
-                action_closed = dungeon_left == 0
             else:
                 phase = rng.choices(list(PHASE_WEIGHTS),
                                     weights=PHASE_WEIGHTS.values())[0]
                 if phase == PHASE_REPORT:
                     do_axis_report_step(sim, rng, profile, events, i, phase)
-                    action_closed = True
                     if rng.random() < 0.15:
                         do_axis_landmark_switch(sim, rng, events, i, phase)
                 elif phase == PHASE_DUNGEON:
                     dungeon_left = start_axis_dungeon_delve(
                         sim, rng, profile, events, i, phase)
-                    action_closed = dungeon_left == 0
                 else:
                     neg_evolved = _axis_settle(sim, 1)
             if profile["per_step_recovery"]:
                 StateService.receive_action_points(
                     sim, profile["per_step_recovery"])
-            # AP<50 的低行动点回落：动作结算时额外一次闲置回落（闲置/离线
-            # 拍已由 settle_idle 自带，不重复追加）
-            if action_closed and sim.action_points < AXIS_AP_NEUTRAL:
-                neg_evolved = _axis_settle(sim, 0) or neg_evolved
+            # U8 后 AP 不再追加额外回落拍；回落统一由 settle_idle 的分钟拍承担。
         coords = sim.axis_state.coordinates
         parts = destruction_parts((prev_coords, coords), sim.params,
                                   sim.action_points)
@@ -1645,7 +1638,7 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
              "- 时间口径：一个模拟步 = 一次推进（报告一次 / 副本一段 / 闲置一分钟拍），"
              "副本 5~12 段逐段跨步执行",
              "- 行为构成（空闲步抽新动作）：报告步进 45%（含 15% 地标切换）、"
-             "副本演化 30%、闲置衰减 25%；AP<50 在动作结算时额外一次闲置回落",
+             "副本演化 30%、闲置衰减 25%；行动点只经门控权重影响方向，不再追加额外回落拍",
              ""]
     lines += pack_report_lines(pack)
     lines += warn_block
