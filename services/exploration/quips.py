@@ -14,7 +14,7 @@ import math
 import random
 import re
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from core.behavior_runtime import behavior_const, behavior_hook, get_runtime
 from core.logic.simulation import compute_environment_factor
@@ -25,6 +25,7 @@ from core.personality_tags import (
 )
 from core.resource_spec import DEFAULT_CONTENT_RATING
 from core.shallow_layer import DEFAULT_EVENT_TYPE
+from services.exploration.axis_selection import axis_pool_distance
 
 PREDEFINED_TAGS = behavior_const("logic", "PREDEFINED_TAGS", known_tags(),
                                  layer="content", contract="data")
@@ -156,6 +157,7 @@ def _quip_candidates(
         blocked_words: Optional[List[str]],
         lanes: Optional[List],
         item_filter: Optional[Callable[[Dict], bool]] = None,
+        axis_coordinates: Optional[Sequence[float]] = None,
 ) -> List:
     """资格过滤（裁定级）：车道窗口 / 坐标邻域 / 屏蔽词 / tag / 姿态。
 
@@ -163,6 +165,11 @@ def _quip_candidates(
     窗口外风格、邻域外坐标、屏蔽词命中、tag / 姿态不符的条目一律不入池。
     ``item_filter`` 为可选的条目级资格谓词（如示人锁），在近邻直通与常规
     邻域两条路径上都经 ``_is_usable_quip`` 统一生效；缺省不改变旧行为。
+
+    ``axis_coordinates`` 非空时走新轨三轴适用状态过滤：条目的
+    ``axis_applicable`` 命中当前三轴坐标邻域才入池，``dist`` 也取三轴距离；
+    返回的 ``coord`` 仍是旧二维键（供仲裁 / 展示 / 终局门读投影），矩阵形状
+    不变。缺省时完全走旧二维邻域路径，逐位不变。
     """
     lane_weights = {s: w for s, w in lanes} if lanes is not None else None
     matrix = quips_working.get(size_cat, {})
@@ -187,20 +194,34 @@ def _quip_candidates(
         return not contains_blocked_word(q.get("text", ""), blocked_words)
 
     candidates = []
-    if use_only_nearest:
-        dist = math.hypot(nearest_coord[0] - intrusion_val, nearest_coord[1] - destruction_val)
-        for q in nearest_list:
-            if _is_usable_quip(q):
-                candidates.append((nearest_coord, q, dist))
-    if not use_only_nearest or not candidates:
-        for (i, d), quip_list in matrix.items():
-            if (i, d) in locked_coords:
+    if axis_coordinates is not None:
+        # 新轨三轴适用状态过滤：逐条按 axis_applicable 命中当前三轴邻域。
+        # 矩阵形状与返回坐标键不变（仍是旧二维投影），只换命中判据与距离。
+        for coord, quip_list in matrix.items():
+            if coord in locked_coords:
                 continue
-            dist = math.hypot(i - intrusion_val, d - destruction_val)
-            if dist <= 2.0:
-                for q in quip_list:
-                    if _is_usable_quip(q):
-                        candidates.append(((i, d), q, dist))
+            for q in quip_list:
+                dist = axis_pool_distance(
+                    axis_coordinates, q.get("axis_applicable"))
+                if dist > 2.0:
+                    continue
+                if _is_usable_quip(q):
+                    candidates.append((coord, q, dist))
+    else:
+        if use_only_nearest:
+            dist = math.hypot(nearest_coord[0] - intrusion_val, nearest_coord[1] - destruction_val)
+            for q in nearest_list:
+                if _is_usable_quip(q):
+                    candidates.append((nearest_coord, q, dist))
+        if not use_only_nearest or not candidates:
+            for (i, d), quip_list in matrix.items():
+                if (i, d) in locked_coords:
+                    continue
+                dist = math.hypot(i - intrusion_val, d - destruction_val)
+                if dist <= 2.0:
+                    for q in quip_list:
+                        if _is_usable_quip(q):
+                            candidates.append(((i, d), q, dist))
 
     if not candidates:
         return []
@@ -281,6 +302,7 @@ def select_quip_selection(
         lanes: Optional[List] = None,
         env_estimate: Optional[float] = None,
         item_filter: Optional[Callable[[Dict], bool]] = None,
+        axis_coordinates: Optional[Sequence[float]] = None,
 ) -> Tuple[Optional[QuipSelection], float, float]:
     """按坐标邻域与步进预算选一条描述，返回 ``(选中条目, 实际累计, 基准累计)``。
 
@@ -294,7 +316,7 @@ def select_quip_selection(
     candidates = _quip_candidates(
         size_cat, intrusion_val, destruction_val, quips_working, locked_coords,
         selected_tags, skip_base_prob, posture_list, blocked_words, lanes,
-        item_filter=item_filter)
+        item_filter=item_filter, axis_coordinates=axis_coordinates)
     if not candidates:
         return None, cumulative_actual, cumulative_base
 
@@ -382,6 +404,7 @@ def select_quip_with_budget(
         lanes: Optional[List] = None,
         env_estimate: Optional[float] = None,
         item_filter: Optional[Callable[[Dict], bool]] = None,
+        axis_coordinates: Optional[Sequence[float]] = None,
 ) -> Tuple[Optional[str], Optional[str], Optional[Tuple[int, int]], float, float, float]:
     """旧 6 元组接口：委托 :func:`select_quip_selection`，选取与随机顺序不变。"""
     selection, new_actual, new_base = select_quip_selection(
@@ -390,7 +413,7 @@ def select_quip_with_budget(
         step_index=step_index, selected_tags=selected_tags,
         skip_base_prob=skip_base_prob, posture_list=posture_list,
         blocked_words=blocked_words, lanes=lanes, env_estimate=env_estimate,
-        item_filter=item_filter)
+        item_filter=item_filter, axis_coordinates=axis_coordinates)
     if selection is None:
         return None, None, None, 0.0, new_actual, new_base
     return (selection.text, selection.style, selection.coord, selection.step,

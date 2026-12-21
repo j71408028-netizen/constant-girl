@@ -10,7 +10,7 @@
 回退旧轨时仍读原值；本模块只负责迁移决策，不改报告主路径的推进算法。
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from core import axis_model as am
 
@@ -30,6 +30,18 @@ def resolve_track(settings: Optional[Dict[str, Any]] = None) -> str:
 def is_axis_track(settings: Optional[Dict[str, Any]] = None) -> bool:
     """是否走新三轴轨；默认 ``False``。"""
     return resolve_track(settings) == TRACK_AXIS
+
+
+def axis_projection(coords) -> Tuple[float, float]:
+    """三轴坐标 → 旧二维展示投影 ``(接触, 俯视)``。
+
+    只供旧报告文本 / 现有图表 / 终局门兼容口径临时读取，不是三轴语义结论；
+    选池与事件推进不读本投影。缺值按中性坐标补齐。
+    """
+    values = tuple(float(c) for c in coords) if coords is not None else ()
+    contact = values[0] if len(values) > 0 else am.NEUTRAL_COORDINATE
+    regard = values[2] if len(values) > 2 else am.NEUTRAL_COORDINATE
+    return contact, regard
 
 
 def migrate_snapshot_for_axis(snapshot: Any) -> bool:

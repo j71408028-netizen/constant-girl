@@ -13,6 +13,7 @@
 """
 
 import copy
+import datetime
 import random
 import re
 from typing import List
@@ -28,6 +29,8 @@ from services.character.spatial import SpatialProfile, priors_for_tags
 from services.exploration.quips import (
     comparison_lines, replace_quip_tags, select_quip_selection,
 )
+from services.exploration.report_events import apply_report_slot_event
+from services.axis_track import axis_projection
 
 # 报告引擎的伤亡 / 耐久模型参数（常量钩子的 key 是公开契约；消费一律走
 # resolve_value，此处不保留模块级名字）。终局坐标锁 (4, 4)、突破的 will
@@ -88,7 +91,14 @@ class ReportEngine:
         self.addresses = addresses
         self.arbiter = arbiter
 
-    def generate(self, core_state: dict, selected_quip_styles: List[str]) -> dict:
+    def generate(self, core_state: dict, selected_quip_styles: List[str],
+                 axis_runtime=None) -> dict:
+        """生成一份报告；``axis_runtime`` 非空时走新轨三轴事件链。
+
+        新轨下本方法只消费运行态、选出描述后交给 ``apply_report_slot_event``
+        推进并返回事件后的运行态；调用方负责把最终坐标 / 日志写回角色快照。
+        ``axis_runtime is None`` 时完全走旧两轴路径，逐位不变。
+        """
         settings = self.catalog.settings
         quip_repo = self.catalog.quip_repo
         merged_landmarks = self.catalog.merged_landmarks
@@ -98,6 +108,10 @@ class ReportEngine:
 
         curr_intrusion = core_state["base_intrusion"]
         curr_destruction = core_state["base_destruction"]
+        # 新轨下旧二维字段只是展示投影，不参与事件推进；用三轴坐标初始化。
+        if axis_runtime is not None:
+            curr_intrusion, curr_destruction = axis_projection(
+                axis_runtime.state.coordinates)
         name = core_state["name"]
         # 描述条目的 {nick} 填实际称呼（core 字典由快照侧带来）；旧档字段为空
         # 时回落到姓名，账号名不进称呼链
@@ -185,6 +199,8 @@ class ReportEngine:
         quip_results = []
         total_casualties = 0.0
         has_quips = bool(quips)
+        # 新轨事件日志时间戳：整份报告共用一次取值，保证同种子可复算。
+        event_at = datetime.datetime.now().isoformat()
 
         for idx, ruling in enumerate(chosen):
             comp = ruling.cand
@@ -193,9 +209,11 @@ class ReportEngine:
             if curr_destruction == 0:
                 curr_destruction = random.randint(1, 4)
 
-            # 地标风貌切换（首次匹配视为切换到该风貌）时按性格敏感值调整坐标
+            # 地标风貌切换（首次匹配视为切换到该风貌）时按性格敏感值调整坐标。
+            # 新轨停用：旧切换没有登记事件类型，硬接会重新引入方向向量；
+            # 如以后需要，先在 EVENT_TYPES 登记再调用。
             frequency = comp["landmark"].frequency
-            if frequency != previous_frequency:
+            if axis_runtime is None and frequency != previous_frequency:
                 curr_intrusion, curr_destruction = state_service.apply_landmark_switch(
                     personality_obj, curr_intrusion, curr_destruction, frequency)
                 previous_frequency = frequency
@@ -219,8 +237,14 @@ class ReportEngine:
                     if lm_key in landmark_durability:
                         landmark_durability[lm_key] = 1.0
                 else:
-                    durability -= durability_damage(ratio, height_ratio,
-                                                    curr_destruction)
+                    if axis_runtime is not None:
+                        # 新轨耐久：接触线宽 × 俯视，示人不进入；三轴取观测下限。
+                        coords_now = axis_runtime.state.coordinates
+                        durability -= axis_durability_damage(
+                            ratio, coords_now[0], coords_now[2])
+                    else:
+                        durability -= durability_damage(ratio, height_ratio,
+                                                        curr_destruction)
                     landmark_durability[lm_key] = durability
                 durability_suffix = "（残破的）" if is_worn(durability) else ""
                 compare_text = f"    └─ 约等于{lm.name}{durability_suffix}{suffix}度的{ratio:.2f}倍"
@@ -233,6 +257,7 @@ class ReportEngine:
             coord = None
             actual_step = 0
             selected_rating = DEFAULT_CONTENT_RATING
+            _check_terminal_gate = False
 
             if has_quips:
                 _lane_kwargs = {"lanes": ruling.lanes}
@@ -247,6 +272,8 @@ class ReportEngine:
                     skip_base_prob=personality_obj.skip_base_prob,
                     posture_list=comp["posture"],
                     blocked_words=blocked_words,
+                    axis_coordinates=(axis_runtime.state.coordinates
+                                      if axis_runtime is not None else None),
                     **_lane_kwargs
                 )
                 if selection is None:
@@ -279,7 +306,26 @@ class ReportEngine:
                     quip_text = quip_text.replace('{name}', name).replace('{nick}', nick)
                     quip_text = re.sub(r'\s*\[summary:.*?\]', '', quip_text)
 
-            if quip_text is not None:
+            axis_slot_fields = None
+            if axis_runtime is not None:
+                # 新轨：选中条目才产生事件并写日志；未选中 / 占位不推进。
+                if selection is not None:
+                    slot_event = apply_report_slot_event(
+                        axis_runtime, selection, height, at=event_at,
+                        step_fallback=_model_value("report.model.step_fallback"),
+                        env_factor_fallback=_model_value(
+                            "report.model.env_factor_fallback"))
+                    axis_runtime = slot_event.runtime
+                    axis_slot_fields = slot_event.slot_fields
+                    # 旧二维字段保留为展示投影，供旧报告文本 / 图表 / 终局门读取。
+                    curr_intrusion, curr_destruction = axis_projection(
+                        axis_runtime.state.coordinates)
+                    _check_terminal_gate = True
+                else:
+                    _check_terminal_gate = False
+            elif quip_text is not None:
+                _check_terminal_gate = True
+                # 旧轨推进逐位不变。
                 curr_intrusion, curr_destruction = state_service.advance_coordinates(
                     personality_obj, curr_intrusion, curr_destruction, actual_step,
                     depth_intrusion=curr_depth_intrusion,
@@ -293,22 +339,30 @@ class ReportEngine:
                         actual_step,
                         intrusion=curr_intrusion, destruction=curr_destruction)
 
-                if (4, 4) in locked_coords and curr_intrusion >= 4.0 and curr_destruction >= 4.0:
-                    prob = breakthrough_prob(greed, will, breakthrough_attempts)
-                    if random.random() < prob:
-                        locked_coords.remove((4, 4))
-                    else:
-                        breakthrough_attempts += 1
+            # 终局门：新轨沿用投影坐标达旧 (4,4) 邻域 + 旧突破概率（U1a 兼容口径），
+            # 与示人锁是两件事；旧轨逻辑原样。
+            if (_check_terminal_gate and (4, 4) in locked_coords
+                    and curr_intrusion >= 4.0 and curr_destruction >= 4.0):
+                prob = breakthrough_prob(greed, will, breakthrough_attempts)
+                if random.random() < prob:
+                    locked_coords.remove((4, 4))
+                else:
+                    breakthrough_attempts += 1
 
-            effective_step = (actual_step if actual_step > 0
-                              else _model_value("report.model.step_fallback"))
-            env_factor = (compute_environment_factor(quip_text) if quip_text
-                          else _model_value("report.model.env_factor_fallback"))
-            casualty_increase = compute_casualty(
-                height, effective_step, curr_destruction, quip_text or "", env_factor)
+            if axis_slot_fields is not None:
+                effective_step = axis_slot_fields["step"]
+                env_factor = axis_slot_fields["environment_factor"]
+                casualty_increase = axis_slot_fields["casualty_increase"]
+            else:
+                effective_step = (actual_step if actual_step > 0
+                                  else _model_value("report.model.step_fallback"))
+                env_factor = (compute_environment_factor(quip_text) if quip_text
+                              else _model_value("report.model.env_factor_fallback"))
+                casualty_increase = compute_casualty(
+                    height, effective_step, curr_destruction, quip_text or "", env_factor)
             total_casualties += casualty_increase
 
-            quip_results.append({
+            slot_result = {
                 "part": part,
                 "size_str": size_str,
                 "compare_text": compare_text,
@@ -322,7 +376,11 @@ class ReportEngine:
                 "environment_factor": env_factor,
                 "step": effective_step,
                 "casualty_increase": casualty_increase
-            })
+            }
+            if axis_slot_fields is not None:
+                # 三轴字段并入槽位（供展示层与 trace）；旧字段保留投影值。
+                slot_result.update(axis_slot_fields)
+            quip_results.append(slot_result)
 
         return {
             **core_state,
@@ -343,4 +401,6 @@ class ReportEngine:
             # 仲裁可解释性数据（P4a 只落数据不落 UI）
             "coverage": arbitration["coverage"],
             "promotions": arbitration["promotions"],
+            # 新轨事件链结束后的运行态，供调用方写回角色快照；旧轨为 None。
+            "axis_runtime": axis_runtime if axis_runtime is not None else None,
         }

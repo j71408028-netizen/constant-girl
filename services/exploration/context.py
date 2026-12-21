@@ -24,6 +24,7 @@ God object。它既做目录聚合，又做报告引擎、地址规划、报告�
 别的迁移混在一起。
 """
 
+from dataclasses import replace
 from typing import List, Dict, Any, Optional, Union
 
 from persistence import ScenarioRepo
@@ -36,6 +37,8 @@ from persistence.settings_repo import SettingsRepo
 from core.address_model import parse_full
 from core.models import CharacterSnapshot, ReportData
 from services.axis_track import is_axis_track, migrate_snapshot_for_axis
+from services.axis_runtime import AxisRuntime
+from services.state_service import StateService
 from services.character.offline import OfflineService
 from services.character.spatial import build_spatial_profile
 from services.exploration.address_plan import AddressPlanner
@@ -279,6 +282,15 @@ class ExplorationContext:
             if consume_points:
                 if not svc.consume_action_points(state, cost):
                     return None
+            # 新轨运行态：迁移后的坐标 / 新列装配的参数 / 日常性格 / 事件日志 /
+            # 扣点后的行动点。报告级 AP 所有槽位共享，作为入/出射反馈门控输入。
+            axis_runtime = None
+            if is_axis_track(self.settings):
+                axis_runtime = AxisRuntime.from_snapshot(state)
+                if axis_runtime is not None:
+                    axis_runtime = replace(
+                        axis_runtime,
+                        params=svc.axis_params_for_character(personality))
             core = {
                 "name": state.name,
                 "nick": state.nick,
@@ -315,7 +327,14 @@ class ExplorationContext:
             report_data = None
             try:
                 for _attempt in range(5):
-                    report_data = self._reports.generate(core, selected_quip_styles)
+                    # 旧轨沿用原两参数调用，不破坏行为包/测试里的旧 generate 签名；
+                    # 新轨才多传 axis_runtime。
+                    if axis_runtime is None:
+                        report_data = self._reports.generate(
+                            core, selected_quip_styles)
+                    else:
+                        report_data = self._reports.generate(
+                            core, selected_quip_styles, axis_runtime=axis_runtime)
                     if report_data is None or not report_data.get("stuck"):
                         break
                     stuck = report_data.get("stuck")
@@ -385,6 +404,14 @@ class ExplorationContext:
             state.landmark_durability = report_data.get("landmark_durability", {})
             state.landmark_addresses = report_data.get("landmark_addresses",
                                                        dict(state.landmark_addresses or {}))
+            # 新轨写回：只更新三轴坐标 / 参数 / 事件日志；旧两轴 intrusion /
+            # destruction 与旧深度冻结，切回旧轨仍读切轨前的旧状态。
+            final_runtime = report_data.get("axis_runtime")
+            if final_runtime is not None:
+                from core import axis_model as _axis_model
+                state.axis_coordinates = tuple(final_runtime.state.coordinates)
+                state.axis_params = _axis_model.params_to_snapshot(final_runtime.params)
+                state.axis_event_log = list(final_runtime.event_log)
             new_position = report_data.get("position") or ""
             if new_position and new_position != (state.position or ""):
                 if parse_full(new_position) is not None:

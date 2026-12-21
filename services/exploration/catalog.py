@@ -31,6 +31,7 @@ from persistence.character_repo import CharacterRepo
 from persistence.settings_repo import SettingsRepo
 from services.exploration.address_index import LANDMARK_KIND, AddressIndex
 from services.exploration.detail_pools import build_detail_pools
+from services.axis_track import is_axis_track
 from services.creation_service import CreationService
 from services.news import NewsService
 from services.state_service import StateService
@@ -72,6 +73,12 @@ class ExplorationCatalog:
             quip_repo.get_styles(),
             DEFAULT_QUIP_STYLE
         )
+        # 新轨默认优先带三轴标注的 events_axis；仅当选中列表仍是默认 events
+        # 且该风格可见时替换，尊重此前显式选中的其它风格。
+        if (is_axis_track(settings)
+                and self.selected_quip_styles == [DEFAULT_QUIP_STYLE]
+                and "events_axis" in quip_repo.get_styles()):
+            self.selected_quip_styles = ["events_axis"]
 
         # ---------- 2. 加载合并数据 ----------
         self.merged_landmarks = []

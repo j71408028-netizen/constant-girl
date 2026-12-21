@@ -1,5 +1,6 @@
 import datetime
 import math
+from dataclasses import replace
 from typing import Any, Dict, Optional, Tuple
 
 from core import axis_model, shallow_layer
@@ -379,6 +380,69 @@ class StateService:
                 getattr(personality, "sensitivity", 0.0)),
             outbound_feedback_gain=-float(getattr(personality, "gravity", 0.0)),
             action_point_strength=0.0,
+        )
+
+    @staticmethod
+    def axis_params_for_character(personality) -> axis_model.AxisParams:
+        """新轨参数装配：优先读心智模型表新增三轴列，缺列回退旧映射。
+
+        ``baseline_c/e/r`` 的 ``none`` / 空 / 非数值视为未定（``None``），
+        数值直接作基线；``r_in`` / ``r_out`` 作入射 / 出射反馈增益；
+        ``explore_depth`` 写入 ``rhc.alpha_a``（0 保持无方向偏好）。
+        ``gamma`` 第三驱动已退役，不读取也不映射。
+
+        新列整体缺失（旧表行只有旧列，或全部为缺省哨兵）时回退到
+        :meth:`axis_params_from_personality` 的旧映射；该旧入口仍是行为包
+        hook，回退路径尊重行为包覆盖。参数范围由内核夹取，本方法不夹取。
+        """
+        if personality is None:
+            return StateService.axis_params_from_personality(None)
+
+        def _baseline(value):
+            if value is None:
+                return None
+            text = str(value).strip()
+            if not text or text.lower() == "none":
+                return None
+            try:
+                number = float(text)
+            except (TypeError, ValueError):
+                return None
+            return number if math.isfinite(number) else None
+
+        def _gain(value, default=0.0):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                return default
+            return number if math.isfinite(number) else default
+
+        new_fields = ("baseline_c", "baseline_e", "baseline_r",
+                      "r_in", "r_out", "explore_depth")
+        # 新列整表缺失（典型旧表行没有这些属性）→ 旧映射。
+        if not any(hasattr(personality, name) for name in new_fields):
+            return StateService.axis_params_from_personality(personality)
+
+        baseline = tuple(
+            _baseline(getattr(personality, name, None))
+            for name in ("baseline_c", "baseline_e", "baseline_r"))
+        r_in = _gain(getattr(personality, "r_in", 0.0))
+        r_out = _gain(getattr(personality, "r_out", 0.0))
+        explore_depth = _gain(getattr(personality, "explore_depth", 0.0))
+
+        # 新列齐全但全为缺省哨兵：视作作者未填，仍回退旧映射，避免把旧档
+        # 全部当作「未定基线 + 零增益」而丢失旧潜质信息。
+        if (all(item is None for item in baseline)
+                and r_in == 0.0 and r_out == 0.0 and explore_depth == 0.0):
+            return StateService.axis_params_from_personality(personality)
+
+        rhc = replace(axis_model.RhcParams(), alpha_a=explore_depth)
+        return axis_model.AxisParams(
+            baseline=baseline,
+            inbound_feedback_gain=r_in,
+            outbound_feedback_gain=r_out,
+            action_point_strength=0.0,
+            rhc=rhc,
         )
 
     @staticmethod
