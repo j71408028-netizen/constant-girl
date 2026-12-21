@@ -70,9 +70,33 @@ def _as_float(value) -> Optional[float]:
         return None
 
 
+#: 三轴适用状态的合法档位（1~4）；none / 空 / 非法值按通配（None）。
+_AXIS_LEVELS = (1, 2, 3, 4)
+
+
+def _axis_applicable(row: dict) -> Tuple[Optional[int], ...]:
+    """CSV 行的 contact/exposure/regard → 适用档元组；缺列/通配为 None。"""
+    result = []
+    for key in ("contact", "exposure", "regard"):
+        raw = str(row.get(key) or "").strip().lower()
+        level = _as_int(raw)
+        result.append(level if level in _AXIS_LEVELS else None)
+    return tuple(result)
+
+
 def _format_number(value) -> str:
     number = float(value)
     return str(int(number)) if number.is_integer() else str(number)
+
+
+def _axis_level_text(item, index: int) -> str:
+    """条目三轴适用档 → CSV 文本；缺字段/通配写 ``none``。"""
+    applicable = item.get("axis_applicable") if isinstance(item, dict) else None
+    if isinstance(applicable, (list, tuple)) and len(applicable) > index:
+        level = applicable[index]
+        if level in _AXIS_LEVELS:
+            return str(level)
+    return "none"
 
 
 def _safe_default_step(intrusion: int, destruction: int) -> float:
@@ -137,6 +161,9 @@ def read_quips_csv(path: str, style_name: str) -> dict:
         summary = str(row.get("summary") or "").strip()
         if summary:
             item["summary"] = summary
+        # 三轴适用状态随条目进入选池；旧风格缺列 → 全通配 (None, None, None)，
+        # 不改变旧二维选池的行为（旧轨不读此字段）。
+        item["axis_applicable"] = _axis_applicable(row)
         quips.setdefault(category, {}).setdefault(
             (intrusion, destruction), []).append(item)
     return quips
@@ -175,6 +202,9 @@ def csv_rows(quips_data: dict, style_name: str) -> list:
                     "summary": str(item.get("summary") or ""),
                     "type": str(item.get("type") or DEFAULT_EVENT_TYPE),
                     "rating": str(item.get("rating") or DEFAULT_CONTENT_RATING),
+                    "contact": _axis_level_text(item, 0),
+                    "exposure": _axis_level_text(item, 1),
+                    "regard": _axis_level_text(item, 2),
                 })
     return rows
 

@@ -300,6 +300,10 @@ _QUIP_FIELDS = _csv_fields(
     ("summary", "str", "摘要"),
     ("type", "str", "事件类型"),
     ("rating", "str", "内容分级"),
+    # 三轴适用状态列：none 表示该轴通配；旧风格缺列按通配处理。
+    ("contact", "str", "接触适用档"),
+    ("exposure", "str", "示人适用档"),
+    ("regard", "str", "俯视适用档"),
     required=("size_category", "intrusion", "destruction", "text"),
 )
 

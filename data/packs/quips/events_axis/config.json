@@ -1,0 +1,35 @@
+{
+  "schema": "gg.quips.config/1",
+  "custom_types": {
+    "c": {
+      "name": "接触形式（名词）",
+      "subtypes": [
+        "视觉压迫",
+        "物理",
+        "气流",
+        "气味与温度"
+      ],
+      "allow_confusion": false
+    },
+    "d": {
+      "name": "身体（形容词）",
+      "subtypes": [
+        "短定语",
+        "长定语",
+        "侵略性",
+        "气味与温度"
+      ],
+      "allow_confusion": true
+    },
+    "e": {
+      "name": "后果",
+      "subtypes": [
+        "印象",
+        "遭遇（第一阶段）",
+        "留存",
+        "遭遇（第二阶段）"
+      ],
+      "allow_confusion": false
+    }
+  }
+}

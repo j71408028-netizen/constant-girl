@@ -1,0 +1,17 @@
+{
+  "schema": "gg.quips/1",
+  "id": "events_axis",
+  "title": "事件式叙述（三轴标注草稿）",
+  "author": "XiaoCui",
+  "namespace": "",
+  "version": "0.1.0",
+  "content_hash": "sha256:ae68a7eb6b25396eeea257f77da807ebe25edc462fd8dea4ff7aa2d88ca47c46",
+  "updated_at": "2026-12-20T23:33:31",
+  "source": {
+    "kind": "local"
+  },
+  "status": "draft",
+  "tags": [],
+  "traits": [],
+  "language": "zh-CN"
+}

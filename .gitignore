@@ -86,11 +86,13 @@ tempCodeRunnerFile.py
 !/data/packs/landmarks/extension.csv
 !/data/packs/landmarks/extension.meta.json
 
-# 描述风格：只有官方包 events 入库（事件式叙述，描述风格缺省选它），
+# 描述风格：官方包 events（默认）与三轴标注 events_axis 入库，
 # 其余是各人的写作稿（含临时对照包），留在本地
 /data/packs/quips/*
 !/data/packs/quips/events/
 !/data/packs/quips/events.meta.json
+!/data/packs/quips/events_axis/
+!/data/packs/quips/events_axis.meta.json
 
 # 迁移脚本的一次性回滚备份（整目录拷贝）
 /data.rollback-*/
