@@ -250,9 +250,9 @@ data/packs/minigames/<id>/manifest.json
 - **`quips.csv`**：列 `size_category, intrusion, destruction, text, style, step, summary,
   type, rating`，前四列必填。`size_category` 只有五个取值：`small` / `medium` / `large` /
   `huge` / `colossal`。每行一个条目，运行时按「尺寸档 + (介入度, 破坏性)」分组取用；
-  `text` 里的类型标记（`[c:3:街道]` 这类）会从替换池里挑词填进槽位。`step` 复用为三轴
-  路径的 `step_size` 覆盖（空值走类型默认值，不另开第二列）；`intrusion` / `destruction`
-  在旧路径接线完成前保留兼容，不再作为新事件的方向来源。
+  `text` 里的类型标记（`[c:3:街道]` 这类）会从替换池里挑词填进槽位。旧轨按二维列选池并使用 `step`。
+  三轴适用列仍供选池接口读取。新轨角色探索直接展示行动摘要，
+  不从 `type`、`step` 或描述文字生成行动、伤亡或观测。
   `type` 是事件类型 id，登记处只有 `core/shallow_layer.py::EVENT_TYPES`（方向、默认强度、
   重复策略），资源侧只写引用；未登记按 `general` 零方向处理并告警，不猜方向。
   `rating` 是条目级展示分级，缺省 `general`。

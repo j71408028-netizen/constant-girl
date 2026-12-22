@@ -24,8 +24,14 @@ God object。它既做目录聚合，又做报告引擎、地址规划、报告�
 别的迁移混在一起。
 """
 
+from copy import deepcopy
 from dataclasses import replace
+from uuid import uuid4
 from typing import List, Dict, Any, Optional, Union
+
+from core.axis_model import params_to_snapshot
+from services.axis_runtime import AxisRuntime
+from services.exploration import axis_explore
 
 from persistence import ScenarioRepo
 from persistence.landmark_repo import LandmarkRepo
@@ -37,8 +43,6 @@ from persistence.settings_repo import SettingsRepo
 from core.address_model import parse_full
 from core.models import CharacterSnapshot, ReportData
 from services.axis_track import is_axis_track, migrate_snapshot_for_axis
-from services.axis_runtime import AxisRuntime
-from services.state_service import StateService
 from services.character.offline import OfflineService
 from services.character.spatial import build_spatial_profile
 from services.exploration.address_plan import AddressPlanner
@@ -257,7 +261,7 @@ class ExplorationContext:
                                       selected_quip_styles: List[str],
                                       consume_points: bool = False,
                                       state_service=None,
-                                      resolve_stuck=None) -> Optional[ReportData]:
+                                      resolve_stuck=None, request_id=None) -> Optional[ReportData]:
         """生成报告。
 
         resolve_stuck：地址系统“无路可走”（no_reachable / all_damaged /
@@ -268,9 +272,14 @@ class ExplorationContext:
         """
         if isinstance(source, CharacterSnapshot):
             state = source
-            # 新轨才做旧档一次写入：旧轨逐位不动，退回旧两轴仍读原字段。
             if is_axis_track(self.settings):
-                migrate_snapshot_for_axis(state)
+                batch = self.explore_axis(state, request_id or uuid4().hex,
+                                          consume_points=consume_points,
+                                          state_service=state_service,
+                                          resolve_stuck=resolve_stuck)
+                if batch is None:
+                    return None
+                return self.axis_report(state, batch, consume_points)
             personality = state.personality
             if personality is None:
                 return None
@@ -282,59 +291,14 @@ class ExplorationContext:
             if consume_points:
                 if not svc.consume_action_points(state, cost):
                     return None
-            # 新轨运行态：迁移后的坐标 / 新列装配的参数 / 日常性格 / 事件日志 /
-            # 扣点后的行动点。报告级 AP 所有槽位共享，作为入/出射反馈门控输入。
-            axis_runtime = None
-            if is_axis_track(self.settings):
-                axis_runtime = AxisRuntime.from_snapshot(state)
-                if axis_runtime is not None:
-                    axis_runtime = replace(
-                        axis_runtime,
-                        params=svc.axis_params_for_character(personality))
-            core = {
-                "name": state.name,
-                "nick": state.nick,
-                "appellation": state.appellation,
-                "original_height": state.original_height,
-                "height": state.height,
-                "body_parts": state.body_parts,
-                "personality_obj": personality,
-                "preset_obj": None,
-                "base_intrusion": state.intrusion,
-                "base_destruction": state.destruction,
-                "depth_intrusion": state.current_depth_intrusion,
-                "depth_destruction": state.current_depth_destruction,
-                "greed": state.greed,
-                "will": state.will,
-                "will_status": state.will_status,
-                "selected_tags": state.selected_tags,
-                "intro_hidden": state.intro_hidden,
-                "intro_visible": state.intro_visible,
-                "birthday": state.birthday,
-                "uploaded_image": self.character_repo.get_avatar_abspath(state.giantess_id, state.avatar_path) or None,
-                "multiplier": state.height / state.original_height if state.original_height > 0 else 1.0,
-                "landmark_durability": state.landmark_durability.copy(),
-                "landmark_addresses": dict(state.landmark_addresses or {}),
-                "position": state.position or "",
-                "activity_regions": list(state.activity_regions or []),
-                # 角色空间档案（P3a）：到访学习 + TAG 先验 + 活动区域覆盖层，
-                # 供选取仲裁器加权（旧档无历史时全中性）
-                "spatial_profile": build_spatial_profile(state),
-            }
+            core = self._snapshot_core(state)
             # 扣点只先结算在内存里，成功后才随档案落盘：报告引擎可能因为素材
             # 或数据问题中途抛错（例如旧版导入的零尺寸地标），那种路径不能留下
             # 「点数已扣、库里没有报告」的状态。
             report_data = None
             try:
                 for _attempt in range(5):
-                    # 旧轨沿用原两参数调用，不破坏行为包/测试里的旧 generate 签名；
-                    # 新轨才多传 axis_runtime。
-                    if axis_runtime is None:
-                        report_data = self._reports.generate(
-                            core, selected_quip_styles)
-                    else:
-                        report_data = self._reports.generate(
-                            core, selected_quip_styles, axis_runtime=axis_runtime)
+                    report_data = self._reports.generate(core, selected_quip_styles)
                     if report_data is None or not report_data.get("stuck"):
                         break
                     stuck = report_data.get("stuck")
@@ -404,14 +368,6 @@ class ExplorationContext:
             state.landmark_durability = report_data.get("landmark_durability", {})
             state.landmark_addresses = report_data.get("landmark_addresses",
                                                        dict(state.landmark_addresses or {}))
-            # 新轨写回：只更新三轴坐标 / 参数 / 事件日志；旧两轴 intrusion /
-            # destruction 与旧深度冻结，切回旧轨仍读切轨前的旧状态。
-            final_runtime = report_data.get("axis_runtime")
-            if final_runtime is not None:
-                from core import axis_model as _axis_model
-                state.axis_coordinates = tuple(final_runtime.state.coordinates)
-                state.axis_params = _axis_model.params_to_snapshot(final_runtime.params)
-                state.axis_event_log = list(final_runtime.event_log)
             new_position = report_data.get("position") or ""
             if new_position and new_position != (state.position or ""):
                 if parse_full(new_position) is not None:
@@ -422,6 +378,114 @@ class ExplorationContext:
             self._character.record_world_history(state)
             self.character_repo.save(state)
 
+        return self._render_report(report_data, consume_points)
+
+    def _snapshot_core(self, state):
+        personality = state.personality
+        return {
+            "name": state.name,
+            "nick": state.nick,
+            "appellation": state.appellation,
+            "original_height": state.original_height,
+            "height": state.height,
+            "body_parts": state.body_parts,
+            "personality_obj": personality,
+            "preset_obj": None,
+            "base_intrusion": state.intrusion,
+            "base_destruction": state.destruction,
+            "depth_intrusion": state.current_depth_intrusion,
+            "depth_destruction": state.current_depth_destruction,
+            "greed": state.greed,
+            "will": state.will,
+            "will_status": state.will_status,
+            "selected_tags": state.selected_tags,
+            "intro_hidden": state.intro_hidden,
+            "intro_visible": state.intro_visible,
+            "birthday": state.birthday,
+            "uploaded_image": self.character_repo.get_avatar_abspath(state.giantess_id, state.avatar_path) or None,
+            "multiplier": state.height / state.original_height if state.original_height > 0 else 1.0,
+            "landmark_durability": state.landmark_durability.copy(),
+            "landmark_addresses": dict(state.landmark_addresses or {}),
+            "position": state.position or "",
+            "activity_regions": list(state.activity_regions or []),
+            # 角色空间档案（P3a）：到访学习 + TAG 先验 + 活动区域覆盖层，
+            # 供选取仲裁器加权（旧档无历史时全中性）
+            "spatial_profile": build_spatial_profile(state),
+        }
+
+    def explore_axis(self, state, request_id, *, consume_points=True,
+                     state_service=None, resolve_stuck=None, social=None):
+        """按请求 ID 原子结算一次，返回可独立呈现的凭据。"""
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("探索需要非空请求 ID")
+        if not is_axis_track(self.settings) or state.personality is None:
+            return None
+        for entry in reversed(state.axis_event_log):
+            if (entry.get("source") == "exploration" and entry.get("version") == 1
+                    and entry.get("request_id") == request_id):
+                return deepcopy(entry)
+        if self.dungeon_active():
+            return None
+        revision = state.updated_at
+        work = deepcopy(state)
+        svc = state_service or self.state_service
+        count = int(self.settings.get("comparison_count", 5))
+        if count <= 0 or (consume_points and not svc.consume_action_points(work, 5 * count)):
+            return None
+        migrate_snapshot_for_axis(work)
+        runtime = replace(AxisRuntime.from_snapshot(work),
+                          params=svc.axis_params_for_character(work.personality))
+        core = self._snapshot_core(work)
+        for _ in range(5):
+            result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
+                                         core, runtime, request_id, social)
+            if not result.get("stuck"):
+                break
+            decision = resolve_stuck(work, result["stuck"], self) if resolve_stuck else None
+            if not decision:
+                return None
+            core["position"] = decision.get("address") or core["position"]
+        else:
+            return None
+        final = result["axis_runtime"]
+        work.axis_coordinates = final.state.coordinates
+        work.axis_params = params_to_snapshot(final.params)
+        work.axis_event_log = list(final.event_log)
+        work.landmark_durability = result["landmark_durability"]
+        work.landmark_addresses = result["landmark_addresses"]
+        work.position = result["batch"]["position"]
+        # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
+        measured = {a["comparison"]["part"] for a in result["batch"]["actions"]}
+        new_parts = {part for part in measured if part != "身高"
+                     and part in work.body_parts and not work.size_unlocks.get(part)}
+        work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))
+        if consume_points and new_parts:
+            svc.refund_action_points(work, 3 * len(new_parts))
+        result["batch"].update(action_points_before=state.action_points,
+                               action_points_after=work.action_points)
+        work.report_generated = True
+        self._character.record_world_history(work)
+        if self.dungeon_active():
+            return None
+        # 地址选择回调可能让出控制权。旧快照不能覆盖期间已提交的新存档。
+        current = self.character_repo.load(state.giantess_id)
+        if current and current.updated_at != revision:
+            raise RuntimeError("角色已更新，请重新载入后重试探索")
+        self.character_repo.save(work)
+        state.__dict__.update(vars(work))
+        return deepcopy(result["batch"])
+
+    @staticmethod
+    def dungeon_active():
+        return False
+
+    def axis_report(self, state, batch, consume_points=True):
+        core = self._snapshot_core(state)
+        core["height"] = batch["height"]
+        data = axis_explore.present(core, batch)
+        return self._render_report(data, consume_points)
+
+    def _render_report(self, report_data, consume_points):
         # 展示门只派生展示文本与 trace；结算读的仍是 report_data 原条目。
         display_data = resolve_report_display(report_data, self.settings)
         return ReportData(
@@ -491,12 +555,17 @@ class ExplorationContext:
     # ==================== 状态管理 ====================
 
     def load_character_state(self, giantess_id: str) -> Optional[CharacterSnapshot]:
-        """加载角色状态，按离线时长恢复行动点/属性并应用负面演化。返回 None 表示无效。"""
+        """加载角色。新轨只迁移，旧轨继续离线恢复与负面演化。"""
         state = self.character_repo.load(giantess_id)
         if not state:
             return None
         if state.personality is None:
             return None
+
+        if is_axis_track(self.settings):
+            if migrate_snapshot_for_axis(state):
+                self.character_repo.save(state)
+            return state
 
         saved_at = state.updated_at  # 本次加载前的保存时间（用于新闻七天判断）
         # 时间恢复：每分钟恢复行动点并回落属性，超1小时按日间步进结算离线伤亡

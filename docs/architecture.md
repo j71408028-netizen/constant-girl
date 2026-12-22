@@ -204,7 +204,8 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
 
 新轨的三轴心智模型不另起资源表，直接在 `personalities.csv` 追加七列
 （`baseline_c/e/r` / `r_in` / `r_out` / `gamma` / `explore_depth`），旧两轴列保留给旧路径；
-RHC 采纳配置是内核常量，不进表。事件类型与日常性格四格的唯一登记处在
+RHC 仅保留给独立显式事件接口。角色探索由 `ExplorationContext.explore_axis` 结算，
+`core/axis_action.py` 只用行动证据逐轴更新，报告只呈现凭据。事件类型与日常性格四格的唯一登记处在
 `core/shallow_layer.py`（`EVENT_TYPES` / `TRAIT_FIELD_SPECS`），资源侧只写 id 引用；
 内容分级 `rating` 的取值域在 `core/resource_spec.py`，只用于展示边界，不进仿真层；
 展示判定集中在 `core/content_rating.py`，策略由调用方显式传入（设置键

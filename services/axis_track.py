@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
 """双轨开关与旧档一次写入（工作包 B4）。
 
-双轨指「旧两轴 ↔ 新三轴」的路径选择，与 RHC 内核开关是两件事：后者已在工作包
-0 移除，新轨这一侧就是 RHC 三轴，不存在「新轨里再关 RHC」的状态。默认走旧路径，
+新轨探索按可见行动逐轴更新。独立的显式事件接口保留原内核。默认走旧路径，
 直到真实三轴语料复标完成；设置键 ``axis_track`` 缺省或非法值均回退到构建常量。
 
-切到新轨时，旧档按 B1 映射一次写入三轴字段（坐标 / 参数 / 空事件日志）；已有
+切到新轨时，旧档按 B1 映射一次写入三轴坐标和参数，已有事件日志保留；已有
 合法坐标的档案不改写，坏值按旧档重映射。旧两轴字段、深度与演化表一律不动，
 回退旧轨时仍读原值；本模块只负责迁移决策，不改报告主路径的推进算法。
 """
@@ -55,14 +54,15 @@ def migrate_snapshot_for_axis(snapshot: Any) -> bool:
     coords = getattr(snapshot, "axis_coordinates", None)
     if isinstance(coords, (list, tuple)) and len(coords) == am.AXIS_COUNT:
         try:
-            tuple(float(c) for c in coords)
-            return False
-        except (TypeError, ValueError):
+            if all(am.MIN_COORDINATE <= float(c) <= am.MAX_COORDINATE for c in coords):
+                return False
+        except (TypeError, ValueError, OverflowError):
             pass
     fields = StateService.axis_runtime_from_legacy(snapshot)
     snapshot.axis_coordinates = fields["axis_coordinates"]
     snapshot.axis_params = fields["axis_params"]
-    snapshot.axis_event_log = list(fields["axis_event_log"])
+    if not isinstance(getattr(snapshot, "axis_event_log", None), list):
+        snapshot.axis_event_log = []
     return True
 
 

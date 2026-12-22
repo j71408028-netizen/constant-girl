@@ -295,8 +295,8 @@ class SelectionArbiter:
                   durability: dict, profile: Optional[SpatialProfile] = None,
                   skip_base_prob: float = 0.0,
                   coords: Optional[Tuple[float, float]] = None,
-                  size_cat: Optional[str] = None, limit: Optional[int] = None
-                  ) -> dict:
+                  size_cat: Optional[str] = None, limit: Optional[int] = None,
+                  *, world_only: bool = False) -> dict:
         """选取仲裁主入口。返回 dict（键与原规划器兼容 + 仲裁扩展）：
 
         ``engaged / stuck / position / invalid`` 同原 ``plan_address_comparisons``
@@ -307,9 +307,9 @@ class SelectionArbiter:
         catalog = self.catalog
         settings = catalog.settings
         registers = catalog.landmark_repo.load_style_registers(catalog.selected_styles)
-        quip_registers = catalog.quip_repo.load_style_registers(
+        quip_registers = {} if world_only else catalog.quip_repo.load_style_registers(
             catalog.selected_quip_styles)
-        has_quips = bool(getattr(catalog, "quips", {}))
+        has_quips = not world_only and bool(getattr(catalog, "quips", {}))
         limit = int(limit or settings.get("comparison_count", 5) or 5)
         profile = profile or SpatialProfile()
 
@@ -341,6 +341,8 @@ class SelectionArbiter:
             lm = cand["landmark"]
             if lm.frequency != "unique":
                 return True
+            if world_only and durability_of(durability, cand_key(cand), lm) <= 0:
+                return False
             return durability_of(durability, cand_key(cand), lm) >= (
                 0.5 if is_engaged else 0.0)
 
@@ -395,7 +397,11 @@ class SelectionArbiter:
                   if id(r.cand["landmark"]) not in invalid_ids
                   and durable_ok(r.cand, True)]
         reach = _model_value("report.model.reach_multiplier") * height
-        order = self._order(usable, pos_text, reach, profile)
+        if world_only:
+            # 唤醒只取同一起点可达的快照，不按报告排版顺序移动。
+            order = sorted(usable, key=lambda r: -self._joint_score(r, pos_text, reach, profile))
+        else:
+            order = self._order(usable, pos_text, reach, profile)
         promotions = []
         if has_quips:
             cap = max(0, int(limit / max(
@@ -444,7 +450,7 @@ class SelectionArbiter:
             # 抵达/路过地标后更新角色位置（同原口径）：更细或同级 → 立即
             # 落位；更粗 → 按"身高10倍/地址规模"概率换到同父级的另一个
             # 已申领单元（位置只落在申领过的地址上）。
-            if engaged and addr and pos_now:
+            if not world_only and engaged and addr and pos_now:
                 if depth_of(addr) >= depth_of(pos_now):
                     pos_now = addr
                 elif rel.kind == REL_INSIDE and \

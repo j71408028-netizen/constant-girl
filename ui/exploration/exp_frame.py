@@ -496,7 +496,7 @@ class ExplorationPanel(ctk.CTkFrame):
                 return
             ui.ctk.dialogs.showerror("点数不足", "行动点数不足以生成报告。")
             return
-        if self.current_state:
+        if self.current_state and not self.current_state.report_generated:
             self.current_state.report_generated = True
             self.context.character_repo.save(self.current_state)
         self.report_panel.render_report(report)

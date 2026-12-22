@@ -3,7 +3,7 @@
 
 覆盖：新轨参数装配（新列优先 / 哨兵 / 缺列回退 / 旧映射不变）、三轴适用状态
 距离与通配、资源层三轴列读入、generate 的新轨事件链（坐标推进 / 事件日志 /
-旧轨逐位不变 / 未选中不写日志）。不建窗口、不联网、不写 data/。
+旧轨逐位不变 / 空语料与重放不改变结算）。不建窗口、不联网、不写 data/。
 
 用法：``python tests/check_report_axis_main.py``
 """
@@ -170,34 +170,126 @@ engine = report_mod.ReportEngine(
     _StubAddresses(), arbiter=_StubArbiter(2))
 data = engine.generate(_core_state(), ["events_axis"], axis_runtime=runtime)
 results = data["quip_results"]
-check("新轨产出与槽位数一致的 quip_results", len(results) == 2)
-selected = [r for r in results if r.get("event_type")]
-check("新轨选中槽位并写入事件日志",
-      len(selected) == 2 and len(data["axis_runtime"].event_log) == 2)
-check("新轨槽位带事件前后坐标与三轴字段",
-      all("axis_coordinates" in r and "axis_coordinates_before" in r
-          for r in selected))
+batch = data["axis_runtime"].event_log[-1]
+check("重复目标只处理一次，超尺度离开不制造证据",
+      len(results) == len(batch["actions"]) == 1
+      and results[0]["axis_coordinates"] == runtime.state.coordinates
+      and results[0]["event_type"] == "leave")
+for matrix in ({}, {"small": {(2, 2): [{"type": "contact.advance", "step": 99,
+                                        "text": "完全不同的描述"}]}}):
+    engine.catalog.quips = matrix
+    other = engine.generate(_core_state(), [], axis_runtime=runtime)
+    check("替换或移除语料不改变行动和读数", other["axis_runtime"] == data["axis_runtime"])
+check("旧二维展示仅为投影",
+      all((r["intrusion"], r["destruction"]) ==
+          (r["axis_coordinates"][0], r["axis_coordinates"][2]) for r in results))
 
-# 确定性坐标推进：全 contact.advance 条目，选中必推接触轴。
-_det_mat = {
-    "small": {(2, 2): [
-        {"text": "接触推进", "style": "events_axis", "step": 0.3,
-         "type": "contact.advance", "rating": "general",
-         "axis_applicable": (2, 2, 2)}]}}
-_det_engine = report_mod.ReportEngine(
-    _StubCatalog({"comparison_count": 1}, _det_mat),
-    _StubAddresses(), arbiter=_StubArbiter(1))
-_det = _det_engine.generate(_core_state(), ["events_axis"],
-                            axis_runtime=runtime)
-_det_sel = [r for r in _det["quip_results"] if r.get("event_type")]
-check("新轨确定性事件推进接触轴",
-      len(_det_sel) == 1
-      and _det_sel[0]["axis_coordinates"][0] > _det_sel[0]["axis_coordinates_before"][0],
-      f"types={[r.get('event_type') for r in _det['quip_results']]}")
-check("新轨旧二维字段保留为投影 (contact, regard)",
-      all(close(r["intrusion"], r["axis_coordinates"][0])
-          and close(r["destruction"], r["axis_coordinates"][2])
-          for r in results if r.get("event_type")))
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+from dataclasses import asdict, replace
+from core.models import CharacterSnapshot
+from services.exploration.context import ExplorationContext
+from services.exploration.arbiter import SelectionArbiter
+from services.exploration.address_plan import AddressPlanner
+from persistence.character_repo import CharacterRepo
+
+with TemporaryDirectory() as folder:
+    ctx = ExplorationContext.__new__(ExplorationContext)
+    cat = ctx.catalog = _StubCatalog({"comparison_count": 2, "axis_track": "axis"}, {})
+    cat.character_repo = CharacterRepo(folder)
+    cat.landmark_repo = Mock()
+    cat.landmark_repo.load_style_registers.return_value = {}
+    cat.selected_styles = []
+    cat.merged_landmarks = [Landmark("塔", 3., "vertical", "unique")]
+    ctx._addresses = AddressPlanner(cat)
+    ctx._arbiter = SelectionArbiter(cat, ctx._addresses)
+    ctx._character = Mock()
+    state = CharacterSnapshot("one", "她", height=30., personality=replace(new_p, baseline_c=4.),
+                              body_parts={"臂长": 10., "手掌长度": 3.}, action_points=80)
+    state.record_change(step=0., intrusion=1., destruction=2., casualties=0., source="test")
+    state.axis_event_log = [{"source": "old"}]
+    cat.character_repo.save(state)
+    migrated = ctx.load_character_state("one")
+    loaded = ctx.load_character_state("one")
+    original = asdict(loaded)
+    check("迁移保留旧日志且重复加载无推进",
+          migrated.updated_at == loaded.updated_at and
+          loaded.axis_event_log == state.axis_event_log and
+          asdict(ctx.load_character_state("one")) == original)
+    with patch.object(cat.character_repo, "save", side_effect=OSError):
+        try:
+            ctx.explore_axis(loaded, "first")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("未尝试存档")
+    check("存档失败内存与磁盘均不扣费",
+          asdict(loaded) == original == asdict(cat.character_repo.load("one")))
+    from services.exploration.axis_explore import settle
+    outcomes = []
+    for coords in [(0., 0., 0.), (4.5, 4.5, 4.5)]:
+        rt = replace(AxisRuntime.from_snapshot(loaded), state=am.AxisState(coords))
+        result = settle(cat, ctx._addresses, ctx._arbiter, ctx._snapshot_core(loaded), rt,
+                        "same-world", {"塔": {"visible": True}})
+        outcomes.append(([a["action"] for a in result["batch"]["actions"]],
+                         result["landmark_durability"], result["batch"].get("exposure_lock")))
+    check("只换先验不改变行动、耐久或锁", outcomes[0] == outcomes[1])
+    receipt = ctx.explore_axis(loaded, "first")
+    check("无报告结算，实际接触仅更新接触轴，旧轨不变",
+          receipt["actions"] and loaded.axis_coordinates[0] > original["axis_coordinates"][0]
+          and loaded.axis_coordinates[1:] == original["axis_coordinates"][1:]
+          and asdict(loaded)["evolution"] == original["evolution"]
+          and loaded.action_points < original["action_points"])
+    restored = ctx.load_character_state("one")
+    saved = asdict(restored)
+    check("重启重试返回同一凭据", ctx.explore_axis(restored, "first") == receipt)
+    with patch("services.exploration.context.build_report_text", side_effect=ValueError):
+        try:
+            ctx.axis_report(restored, receipt)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("应模拟呈现中断")
+    check("呈现中断后仍能恢复同一凭据",
+          ctx.explore_axis(ctx.load_character_state("one"), "first") == receipt)
+    ctx.report_from_core_or_character(restored, [], [], True, request_id="first")
+    ctx.axis_report(restored, receipt)
+    check("重看不改存档", saved == asdict(restored) == asdict(cat.character_repo.load("one")))
+    ctx.dungeon_active = lambda: True
+    check("副本期间拒绝新探索", ctx.explore_axis(restored, "next") is None
+          and asdict(restored) == saved)
+    ctx.dungeon_active = lambda: False
+    restored.action_points = 0
+    check("预算不足整组拒绝", ctx.explore_axis(restored, "next") is None
+          and restored.axis_event_log == loaded.axis_event_log)
+    broken = CharacterSnapshot.from_dict({**saved, "axis_coordinates": [float("nan"), 1, 2],
+                                          "axis_event_log": 42})
+    check("损坏字段清理", broken.axis_coordinates is None and broken.axis_event_log == [])
+    cat.settings["axis_track"] = "legacy"
+    check("切回旧轨不接受新轨唤醒", ctx.explore_axis(loaded, "next") is None)
+    cat.settings["axis_track"] = "axis"
+    check("切回新轨保留原状态", asdict(ctx.load_character_state("one")) == saved)
+
+from core.axis_action import Mind, Target, explore, observe
+
+mind = Mind(1., 4., .9, .9, .9, 1.)
+target = Target("one", 3., True, 1., True)
+with patch("core.axis_action.Random") as rng:
+    rng.return_value.random.return_value = 0.
+    attempts = explore([target], mind, 5, "blocked")
+    check("遇阻只允许一次连续再试", [a.kind for a in attempts] == ["blocked", "blocked"])
+    rng.return_value.random.return_value = 1.
+    taken = explore([target], mind, 5, "blocked")
+    check("反馈改变后续机会", len(taken) == 1 and taken[0].after < target.durability)
+check("目标失效后等待", not explore([replace(target, durability=0.)], mind, 2, "wait"))
+for fact, axis in (("visible", 1), ("occupied", 2)):
+    scenario = replace(target, **{fact: True})
+    action, = explore([scenario], mind, 1, "social", unlocked=True)
+    before = (2., 2., 2.)
+    after = observe(before, action)
+    check("显式社会事实只更新对应轴", [i for i in range(3) if before[i] != after[i]] == [axis])
+locked, = explore([replace(target, visible=True)], mind, 1, "social")
+check("受限行动不提供证据", observe(before, locked) == before)
 
 # 旧轨逐位不变：不传 axis_runtime 时无 axis_runtime 返回、无 axis 字段。
 legacy_engine = report_mod.ReportEngine(

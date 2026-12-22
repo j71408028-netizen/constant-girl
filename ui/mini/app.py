@@ -96,6 +96,7 @@ class MiniApp:
         # 正在跑的副本窗口（由宿主端口登记）。挂件关闭时若它还在，要先停掉
         # DPG，否则独立视口会拖住进程。
         self._active_dungeon_window = None
+        context.dungeon_active = lambda: self._active_dungeon_window is not None
 
         self._apply_window()
         self._build_main()
@@ -535,7 +536,7 @@ class MiniApp:
                 # 行动点已在报告引擎里退回，这里只报告原因
                 self.notify(f"生成失败：\n{e}", tone="danger", title="出错了")
                 return
-            if report is not None:
+            if report is not None and not self.current_state.report_generated:
                 self.current_state.report_generated = True
                 self._character_repo.save(self.current_state)
         else:

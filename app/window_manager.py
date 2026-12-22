@@ -46,6 +46,7 @@ class MainWindowManager:
         self._settings_open = False
         self.settings_dialog = None
         self._active_dungeon_window = None
+        context.dungeon_active = lambda: self._active_dungeon_window is not None
         self._on_progress = on_progress
 
         self.context = context
