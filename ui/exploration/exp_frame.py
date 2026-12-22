@@ -26,6 +26,8 @@ from ui.ctk.theme import (
 from ui.ctk import fonts as ui_fonts
 from core.models import CharacterSnapshot
 from services.exploration.context import ExplorationContext
+from services.exploration.axis_explore import ExplorationBudget
+from services.axis_track import is_axis_track
 from core.address_model import world_of, distance_interval_m, format_addr
 
 
@@ -483,9 +485,8 @@ class ExplorationPanel(ctk.CTkFrame):
         try:
             report = self._build_report()
         except Exception as exc:
-            # 报告引擎抛错时已把本次行动点退回内存，这里只负责让用户看见原因
             ui.ctk.dialogs.showerror(
-                "生成失败", f"报告生成失败，本次未扣除行动点数。\n{exc}")
+                "生成失败", f"报告生成失败。\n{exc}")
             return
         if report is None:
             if getattr(self, "_report_aborted_stuck", False):
@@ -541,6 +542,12 @@ class ExplorationPanel(ctk.CTkFrame):
     def _update_report_cost_label(self):
         if self.current_state is None:
             self.report_cost_label.pack_forget()
+            return
+        if is_axis_track(self.app.settings):
+            budget = ExplorationBudget.quote(self.app.settings, self.current_state.report_generated)
+            cost = budget.estimate(self.current_state.personality)
+            self.report_cost_label.configure(text=f"预计消耗 {cost} AP")
+            self.report_cost_label.pack(side='right', padx=(0, 10))
             return
         report_cost = 5 * int(self.app.settings.get("comparison_count", 5))
         if self.current_state.report_generated:
@@ -720,6 +727,7 @@ class _StuckRelocateDialog(BaseDialog):
         super().__init__(host)
         self.title("角色无法行动")
         self.state = state
+        self.axis = is_axis_track(host.context.settings)
         self.stuck = stuck
         self.options = options
         self.state_service = state_service
@@ -783,13 +791,14 @@ class _StuckRelocateDialog(BaseDialog):
                           fg_color="transparent", border_width=1,
                           border_color=EXP_DUNGEON, text_color=EXP_DUNGEON,
                           hover_color=EXP_DUNGEON_HOVER).pack(side='left', padx=(0, 8))
-        ctk.CTkButton(btn_frame, text="💤 放弃（负向演化）", width=170,
+        ctk.CTkButton(btn_frame, text="取消探索" if self.axis else "💤 放弃（负向演化）", width=170,
                       font=ui_fonts.ui_font(12), command=self._decline,
                       fg_color="transparent", border_width=1, border_color=EXP_ERR,
                       text_color=EXP_ERR, hover_color=EXP_ERR_HOVER).pack(side='left')
 
         ctk.CTkLabel(self,
-                     text="切换地址消耗 = 0.05 × 距离 ÷ 身高 的行动点数；不切换则进入负向演化。",
+                     text=("切换地址消耗 = 0.05 × 距离 ÷ 身高 的行动点数。"
+                           + ("取消探索不扣费。" if self.axis else "不切换则进入负向演化。")),
                      font=ui_fonts.ui_font(10), text_color=EXP_TEXT_DISABLED).pack(
             anchor='w', padx=18, pady=(10, 0))
 
@@ -835,7 +844,7 @@ class _StuckRelocateDialog(BaseDialog):
             ui.ctk.dialogs.showerror(
                 "行动点数不足",
                 f"前往该地址需要 {cost} 行动点数，当前仅剩 {self.state.action_points}。\n"
-                "无法切换时将进入负向演化。")
+                + ("本次探索已取消，未扣费。" if self.axis else "无法切换时将进入负向演化。"))
             self._close_with(None)
             return
         self._close_with({"kind": "address", "address": it["address"]})
@@ -858,7 +867,7 @@ class _StuckRelocateDialog(BaseDialog):
             ui.ctk.dialogs.showerror(
                 "行动点数不足",
                 f"切换维度需要 125 行动点数，当前仅剩 {self.state.action_points}。\n"
-                "无法切换时将进入负向演化。")
+                + ("本次探索已取消，未扣费。" if self.axis else "无法切换时将进入负向演化。"))
             self._close_with(None)
             return
         self._close_with({"kind": "world", "address": anchor})

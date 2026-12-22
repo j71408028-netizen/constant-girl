@@ -35,6 +35,17 @@ class Action:
     axis: int
     sign: int
     after: float
+    reason: str
+    candidates: int
+    score: float
+    retry: bool
+
+
+@dataclass(frozen=True)
+class Exploration:
+    actions: tuple[Action, ...]
+    stop: str
+    remaining: int
 
 
 def observe(coords, action):
@@ -48,6 +59,10 @@ def observe(coords, action):
 
 
 def explore(targets, mind, budget, identity, unlocked=False):
+    return list(run_exploration(targets, mind, budget, identity, unlocked).actions)
+
+
+def run_exploration(targets, mind, budget, identity, unlocked=False) -> Exploration:
     remaining = {t.key: t for t in targets if t.durability > 0}
     history = []
     retry = None
@@ -69,9 +84,11 @@ def explore(targets, mind, budget, identity, unlocked=False):
                 options.append((.55 + mind.care - .22 * len(history), t.key, 2, ratio))
             if t.visible and t != retry:
                 options.append((.6 + mind.restraint - .22 * len(history), t.key, 1, ratio))
-        if not options or max(options)[0] <= 0:
-            break
-        _, key, axis, ratio = max(options)
+        if not options:
+            return Exploration(tuple(history), "unavailable", len(remaining))
+        score, key, axis, ratio = max(options)
+        if score <= 0:
+            return Exploration(tuple(history), "low_interest", len(remaining))
         t = remaining[key]
         again = t == retry
         if retry:
@@ -83,11 +100,15 @@ def explore(targets, mind, budget, identity, unlocked=False):
             show = unlocked and mind.restraint < .5
             kind = "show" if show else "conceal"
             sign = (1 if show else -1) if unlocked else 0
+            reason = "visibility" if unlocked else "locked"
         elif axis == 2:
+            reason = "occupied"
             kind, sign = ("yield", -1) if mind.care >= .5 else ("pass", 1)
         elif ratio > 1 or mind.contact < .32 + .12 * ratio + .08 * (density - 1):
+            reason = "scale" if ratio > 1 else "declined"
             kind, sign = "leave", -1 if ratio <= 1 else 0
         else:
+            reason = "contact"
             sign = 1
             blocked = Random(f"{identity}/{key}/{again}").random() < .3
             kind = "blocked" if blocked else "take"
@@ -96,5 +117,6 @@ def explore(targets, mind, budget, identity, unlocked=False):
                 remaining[key] = t
             elif not blocked and t.destructible:
                 after = max(0., after - .6 * min(1., mind.palm / t.size))
-        history.append(Action(t, kind, axis, sign, after))
-    return history
+        history.append(Action(t, kind, axis, sign, after, reason, density, score, again))
+    stop = "budget" if remaining else ("exhausted" if history else "no_target")
+    return Exploration(tuple(history), stop, len(remaining))

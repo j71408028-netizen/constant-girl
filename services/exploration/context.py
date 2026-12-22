@@ -26,6 +26,7 @@ God object。它既做目录聚合，又做报告引擎、地址规划、报告�
 
 from copy import deepcopy
 from dataclasses import replace
+from datetime import datetime
 from uuid import uuid4
 from typing import List, Dict, Any, Optional, Union
 
@@ -51,7 +52,7 @@ from services.exploration.catalog import ExplorationCatalog
 from services.exploration.character import CharacterAssembler
 from services.exploration.report import ReportEngine
 from services.exploration.report_text import (
-    build_report_text, build_detail_text, resolve_report_display,
+    compose_document, build_report_text, build_detail_text, resolve_report_display,
 )
 from services.exploration.export import (
     build_export_card_data as _build_export_card_data,
@@ -421,7 +422,7 @@ class ExplorationContext:
         if not is_axis_track(self.settings) or state.personality is None:
             return None
         for entry in reversed(state.axis_event_log):
-            if (entry.get("source") == "exploration" and entry.get("version") == 1
+            if (entry.get("source") == "exploration" and entry.get("version") in (1, 2)
                     and entry.get("request_id") == request_id):
                 return deepcopy(entry)
         if self.dungeon_active():
@@ -429,8 +430,9 @@ class ExplorationContext:
         revision = state.updated_at
         work = deepcopy(state)
         svc = state_service or self.state_service
-        count = int(self.settings.get("comparison_count", 5))
-        if count <= 0 or (consume_points and not svc.consume_action_points(work, 5 * count)):
+        budget = axis_explore.ExplorationBudget.quote(self.settings, consume_points)
+        if not budget.attempts or (consume_points and not svc.consume_action_points(
+                work, budget.nominal_ap)):
             return None
         migrate_snapshot_for_axis(work)
         runtime = replace(AxisRuntime.from_snapshot(work),
@@ -438,7 +440,7 @@ class ExplorationContext:
         core = self._snapshot_core(work)
         for _ in range(5):
             result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
-                                         core, runtime, request_id, social)
+                                         core, runtime, request_id, social, budget=budget)
             if not result.get("stuck"):
                 break
             decision = resolve_stuck(work, result["stuck"], self) if resolve_stuck else None
@@ -455,13 +457,18 @@ class ExplorationContext:
         work.landmark_addresses = result["landmark_addresses"]
         work.position = result["batch"]["position"]
         # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
+        before_refund = work.action_points
         measured = {a["comparison"]["part"] for a in result["batch"]["actions"]}
         new_parts = {part for part in measured if part != "身高"
                      and part in work.body_parts and not work.size_unlocks.get(part)}
         work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))
         if consume_points and new_parts:
             svc.refund_action_points(work, 3 * len(new_parts))
-        result["batch"].update(action_points_before=state.action_points,
+        result["batch"].update(occurred_at=datetime.now().isoformat(), paid=consume_points,
+                               exploration_cost=state.action_points - runtime.action_points,
+                               travel_cost=runtime.action_points - before_refund,
+                               refund=work.action_points - before_refund,
+                               action_points_before=state.action_points,
                                action_points_after=work.action_points)
         work.report_generated = True
         self._character.record_world_history(work)
@@ -481,6 +488,8 @@ class ExplorationContext:
 
     def axis_report(self, state, batch, consume_points=True):
         core = self._snapshot_core(state)
+        core.update(deepcopy(batch.get("header", {})))
+        consume_points = batch.get("paid", consume_points)
         core["height"] = batch["height"]
         data = axis_explore.present(core, batch)
         return self._render_report(data, consume_points)
@@ -488,6 +497,7 @@ class ExplorationContext:
     def _render_report(self, report_data, consume_points):
         # 展示门只派生展示文本与 trace；结算读的仍是 report_data 原条目。
         display_data = resolve_report_display(report_data, self.settings)
+        document = compose_document(display_data, self.settings, not consume_points)
         return ReportData(
             name=report_data["name"],
             nick=report_data["nick"],
@@ -502,8 +512,7 @@ class ExplorationContext:
             final_intrusion=report_data["curr_intrusion"],
             final_destruction=report_data["curr_destruction"],
             size_category=report_data["size_cat"],
-            report_text=build_report_text(display_data, self.settings,
-                                          show_will=not consume_points),
+            document=document, report_text=build_report_text(document),
             detail_text=build_detail_text(report_data["body_parts"], report_data["height"]),
             uploaded_image_path=report_data.get("uploaded_image"),
             greed=report_data.get("greed", 0),

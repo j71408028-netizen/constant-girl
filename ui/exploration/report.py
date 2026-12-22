@@ -12,6 +12,8 @@ from core import imaging
 from core.logic import ALL_PART_NAMES, format_size
 from core.models import CharacterSnapshot
 from persistence.character_repo import id_segment
+from persistence.report_layout import save_report
+from services.exploration.report_text import display_lines
 from ui.ctk.ctk_image import clear_ctk_label_image, format_image
 from ui.ctk.theme import (
     REPORT_PANEL_BG, REPORT_HEADER_BG, REPORT_BORDER, REPORT_BORDER_STRONG,
@@ -77,6 +79,11 @@ class ReportPanel(ctk.CTkFrame):
             command=self._save_report
         )
         self.save_report_btn.pack(side='left', padx=3, pady=(3, 2))
+
+        self.evidence_btn = ctk.CTkButton(
+            header_frame, text="依据", width=40, height=20, font=ui_fonts.ui_font(12),
+            fg_color="transparent", text_color=REPORT_TEXT_MUTED, hover_color=REPORT_HOVER,
+            command=self._show_evidence)
 
         # 标题栏右侧：详细尺寸切换标签
         self.details_toggle = ctk.CTkLabel(
@@ -164,11 +171,19 @@ class ReportPanel(ctk.CTkFrame):
         self.result_text.configure(state='disabled')
 
     # ---------- 公开方法 ----------
+    def _show_evidence(self):
+        if self.last_report and self.last_report.document:
+            ui.ctk.dialogs.showinfo("探索依据", "\n\n".join(self.last_report.document.evidence))
+
     def render_report(self, report):
         """渲染完整报告（正文 + 详细尺寸 + 形象图）。"""
         self.last_report = report
         self._report_saved = False
-        self._render_result_ui(report.report_text, report.height, report.body_parts)
+        if report.document and report.document.evidence:
+            self.evidence_btn.pack(side="left", padx=3)
+        else:
+            self.evidence_btn.pack_forget()
+        self._render_result_ui(report.document or report.report_text, report.height, report.body_parts)
         self._update_save_btn_state()
 
     def clear(self):
@@ -176,6 +191,7 @@ class ReportPanel(ctk.CTkFrame):
         self.result_text.configure(state='normal')
         self.result_text.delete("1.0", "end")
         self.result_text.configure(state='disabled')
+        self.evidence_btn.pack_forget()
         self._clear_details_table()
         clear_ctk_label_image(self.details_image_label)
         self.details_image_label.configure(text="")
@@ -197,7 +213,7 @@ class ReportPanel(ctk.CTkFrame):
         if self.last_report is None:
             return
         self._render_result_ui(
-            self.last_report.report_text,
+            self.last_report.document or self.last_report.report_text,
             self.last_report.height,
             self.last_report.body_parts,
         )
@@ -220,8 +236,7 @@ class ReportPanel(ctk.CTkFrame):
         filename = f"{id_segment(name) or '角色'}_报告_{timestamp}.txt"
         filepath = os.path.join(report_dir, filename)
 
-        with open(filepath, 'w', encoding='utf-8') as f:
-            f.write(report_text)
+        save_report(filepath, report_text, self.last_report.document)
 
         return filepath
 
@@ -344,34 +359,13 @@ class ReportPanel(ctk.CTkFrame):
                 pos = end + 9
             widget.insert(tk.END, "\n")
 
-        for line in text.split('\n'):
-            stripped = line.strip()
-            if stripped == "":
+        for line in display_lines(text, show_casualties):
+            if line.kind == "title":
+                insert_with_strike(text_widget, line.text, "title")
+            elif line.kind == "blank":
                 text_widget.insert(tk.END, "\n")
-            elif line.startswith("QUIP_LINE:"):
-                content = line.replace("QUIP_LINE:", "").replace('"', '').strip()
-                if content:
-                    text_widget.insert(tk.END, content + "\n", "quip")
-                else:
-                    text_widget.insert(tk.END, "（暂无事件记录）\n", "compare")
-            elif "身高：" in line:
-                insert_with_strike(text_widget, line, "title")
-            elif line.startswith("═"):
-                text_widget.insert(tk.END, line + "\n", "separator")
-            elif line.startswith("\u200b"):
-                text_widget.insert(tk.END, line + "\n", "intro")
-            elif any(m in line for m in ("✨", "💔", "✅")):
-                text_widget.insert(tk.END, line + "\n", "will")
-            elif "📏" in line:
-                text_widget.insert(tk.END, line + "\n", "measure")
-            elif "└─" in line:
-                text_widget.insert(tk.END, line + "\n", "compare")
-            elif stripped.startswith("─") and ("─" * 10) in stripped:
-                text_widget.insert(tk.END, line + "\n", "casualty_sep")
-            elif show_casualties and "本报告总计" in line:
-                text_widget.insert(tk.END, line + "\n", "casualty")
             else:
-                text_widget.insert(tk.END, line + "\n", "body")
+                text_widget.insert(tk.END, line.text + "\n", line.kind)
 
         self.result_text.configure(state='disabled')
 

@@ -684,7 +684,9 @@ class SettingsDialog(ModalDialog):
         self._section_label(body, row, "尺寸对比")
         row += 1
 
-        _, ctrl = self._make_row(body, row, "对比数量")
+        from services.axis_track import is_axis_track
+        label = "探索行动上限" if is_axis_track(self.settings) else "对比数量"
+        _, ctrl = self._make_row(body, row, label)
         row += 1
         self.count_var = tk.StringVar(value=str(self.comparison_count))
         self.count_entry = self._make_entry(ctrl, self.count_var, width=80)

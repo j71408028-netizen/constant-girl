@@ -4,6 +4,9 @@ import datetime
 import math
 import uuid
 
+from core.report_document import ReportDocument
+
+
 @dataclass
 class Landmark:
     name: str
@@ -639,6 +642,7 @@ class ReportData:
     depth_destruction: float = 0.0
     # 本次报告锚定的角色位置（完整地址）；空表示未锚定
     position: str = ""
+    document: Optional[ReportDocument] = field(default=None, compare=False, repr=False)
 
 
 @dataclass

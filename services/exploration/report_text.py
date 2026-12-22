@@ -1,17 +1,9 @@
-# -*- coding: utf-8 -*-
-"""报告文本的拼装（阶段 3.1 / S2 从 ``core/context.py`` 抽出）。
-
-**与 ``report.py`` 的分界**（最容易搞错的地方）：
-``report.ReportEngine`` 产出的是**结构化数据**（quip 结果、伤亡、坐标、地址规划）；
-本模块才把数据拼成**给人看的文本**——``[STRIKE]`` 标记、``QUIP_LINE:`` 前缀、
-emoji、``═`` 分隔线。所以本模块是**呈现**，不是领域计算。
-
-这两个函数是纯函数：除了 ``settings`` 与 ``data`` 之外不读任何其它状态，
-因此做成模块级函数而不是类。
-"""
+"""报告编排、纯文本输出与历史文本兼容读取。"""
 
 import datetime
+from itertools import groupby
 
+from core.report_document import ReportDocument, ReportGroup, ReportLine
 from core.content_rating import resolve_display_text
 from core.logic import format_size
 
@@ -35,70 +27,203 @@ def resolve_report_display(data: dict, settings: dict) -> dict:
     return {**data, "quip_results": results}
 
 
-def build_report_text(data: dict, settings: dict, show_will: bool = True) -> str:
-    """拼装报告纯文本。
+BLANK = ReportLine("blank")
+_STOP = {
+    "no_target": "本次没有可供探索的目标。",
+    "unavailable": "当前没有可执行的做法。",
+    "low_interest": "她没有继续关注其余目标。",
+    "budget": "本次探索已达到行动上限。",
+    "exhausted": "已查看本轮可选目标。",
+}
+_REASON = {
+    "scale": "目标超出操作范围，无法尝试",
+    "declined": "尺度允许，未选择接触",
+    "visibility": "可见情境下的自由选择",
+    "locked": "示人受限",
+    "occupied": "在场者已确认",
+    "contact": "尺度允许，选择尝试接触",
+}
 
-    show_will：是否输出意愿状态行（仅免费报告为 True）。
-    """
-    data = resolve_report_display(data, settings)
+
+def _header(data, world, show_will):
     name = data["name"]
-    nick = data["nick"]
-    height = data["height"]
-    original_height = data["original_height"]
-    will_status = data["will_status"]
-    intro_visible = data["intro_visible"]
-    quip_results = data["quip_results"]
-    today_str = datetime.date.today().strftime("%y/%m/%d")
-
-    report = []
-
-    world_setting = settings.get("world_setting", "appear")
-    if world_setting in ("abs_giant", "rel_giant") and original_height is not None:
-        strike_text = format_size(original_height)
-        height_line = f"{name}    身高：[STRIKE]{strike_text}[/STRIKE] {format_size(height)}"
-    else:
-        height_line = f"{name}    身高：{format_size(height)}"
-    report.append(height_line)
-    report.append(f"{'═' * (16 + len(name))}")
-
-    intro_display = intro_visible.strip()
-    will_msg = {
+    original = data["original_height"]
+    title = f"{name}    身高："
+    if world in ("abs_giant", "rel_giant") and original is not None:
+        title += f"[STRIKE]{format_size(original)}[/STRIKE] "
+    yield ReportLine("title", title + format_size(data["height"]))
+    yield ReportLine("separator", "═" * (16 + len(name)))
+    intro = data["intro_visible"].strip()
+    if intro:
+        yield BLANK
+        for line in intro.splitlines():
+            if line.strip():
+                yield ReportLine("intro", line, "\u200b")
+    will = {
         "implemented": f"✨ {name}表示内心渴望得到了回应。",
         "failed": f"💔 {name}似乎觉得还不够...",
-        "within": f"✅ 身体规模满足了{name}的预期。"
-    }.get(will_status, "")
+        "within": f"✅ 身体规模满足了{name}的预期。",
+    }.get(data["will_status"])
+    if show_will and will:
+        yield BLANK
+        yield ReportLine("will", will)
+    yield BLANK
 
-    # 分隔线与对比循环之间的内容：简介与（免费报告的）意愿状态
-    between = []
-    if intro_display:
-        between.append("")
-        for line in intro_display.splitlines():
-            if line.strip():
-                between.append(f"\u200b{line}")
-    if show_will and will_msg:
-        between.append("")
-        between.append(will_msg)
-    if between:
-        report.extend(between)
-    report.append("")
 
-    total_casualties = data.get("total_casualties", 0.0)
-    for res in quip_results:
-        shown = res.get("display_text", res["quip_text"])
-        report.append(f"📏 {res['part']} {res['size_str']}")
-        report.append(res['compare_text'])
-        quip_line = f"QUIP_LINE:\"{shown}\"\n" if shown else "QUIP_LINE:"
-        report.append(quip_line)
+def measurement(part, size, comparison):
+    return (ReportLine("measure", f"📏 {part} {size}"), ReportLine("compare", comparison))
 
-    report.append(f"    {'─' * 20}")
-    report.append(f"    {today_str}")
-    total_cas = int(total_casualties)
-    if total_cas > 999999999:
-        report.append("     本报告总计伤亡：999,999,999+")
+
+def _legacy_group(res):
+    part = res["part"]
+    shown = res.get("display_text", res["quip_text"])
+    lines = measurement(part, res["size_str"], res["compare_text"])
+    lines += (ReportLine("legacy_quip", shown or "", 'QUIP_LINE:"' if shown else "QUIP_LINE:",
+                         '"' if shown else ""),)
+    if shown:
+        lines += (BLANK,)
+    return ReportGroup("comparison", part, lines)
+
+
+def _action_group(items, data_height):
+    first, res = items[0]
+    last = items[-1][0]
+    lm = first["comparison"]["landmark"]
+    name = lm["name"]
+    kind = first["action"]
+    if len(items) > 1:
+        kind = "sequence"
+        actions = [a["action"] for a, _ in items]
+        if actions == ["blocked", "take"]:
+            detail = "第一次没能移动它。第二次，她把它抬了起来。"
+        elif actions == ["blocked", "blocked"]:
+            detail = "她试了两次，都没能挪动它。"
+        else:
+            detail = "".join(row["display_text"] for _, row in items)
+    elif first.get("reason") == "scale":
+        kind, detail = "limited", "尺寸超出了她能操作的范围。她没有触碰它就离开了。"
+    elif first.get("reason") == "locked":
+        kind, detail = "limited", res["display_text"]
     else:
-        report.append(f"    本报告总计伤亡：{total_cas:,}")
+        detail = res["display_text"]
+    dimension = "高" if lm["dimension"] == "vertical" else (
+        "宽" if lm.get("horizontal_type") == "width" else "长")
+    lines = [ReportLine("measure", name), ReportLine("quip", detail),
+             ReportLine("compare", f"{dimension} {format_size(lm['size'], base_size=data_height)} · "
+                        f"{res['part']} {res['size_str']}（{first['comparison']['ratio']:.2f} 倍）")]
+    start, end = first["durability_before"], last["durability_after"]
+    if end < start:
+        lines.append(ReportLine("body", f"耐久  {start:.1%} → {end:.1%}"))
+    lines.append(BLANK)
+    return ReportGroup(kind, res["part"], tuple(lines), tuple(a["tick"] for a, _ in items))
 
-    return "\n".join(report)
+
+def _axis_document(header, data, batch):
+    actions = batch["actions"]
+    paired = zip(actions, data["quip_results"], strict=True)
+    groups = tuple(_action_group(list(items), batch["height"]) for _, items in
+                   groupby(paired, key=lambda pair: pair[0]["key"]))
+    stop = _STOP.get(batch.get("stop"))
+    if not groups:
+        message = stop or "本次没有记录到行动。"
+        groups = (ReportGroup("wait", "", (ReportLine("body", message), BLANK)),)
+    footer = []
+    if actions and stop:
+        footer.append(ReportLine("body", stop))
+    if batch.get("position"):
+        footer.append(ReportLine("body", batch["position"]))
+    if "exploration_cost" in batch:
+        cost = f"探索消耗 {batch['exploration_cost']:g} AP"
+        if batch["travel_cost"]:
+            cost += f" · 移动消耗 {batch['travel_cost']:g} AP"
+        if batch["refund"]:
+            cost += f" · 测量返还 {batch['refund']:g} AP"
+        footer.append(ReportLine("body", cost))
+    if batch.get("occurred_at"):
+        footer.append(ReportLine("body", batch["occurred_at"][:16].replace("T", " ")))
+    evidence = []
+    if "budget" in batch:
+        evidence.append(f"可选目标 {batch['targets']} 个，行动 {len(actions)} 次，"
+                        f"上限 {batch['budget']['attempts']} 次，剩余目标 {batch['remaining']} 个。")
+    for a in actions:
+        if "reason" not in a:
+            continue
+        i = a["axis"]
+        axis = ("接触", "示人", "俯视")[i]
+        evidence.append(f"{a['tick'] + 1}. {a['comparison']['landmark']['name']} · "
+                        f"{'再次尝试，' if a['retry'] else ''}{_REASON[a['reason']]}。"
+                        f"候选 {a['candidates']} 个，关注得分 {a['score']:.2f}。"
+                        f"{axis} {a['before'][i]:.2f} → {a['coordinates'][i]:.2f}")
+    return ReportDocument(header, groups, tuple(footer), tuple(evidence), chronological=True)
+
+
+def build_report_document(data, settings, show_will=True):
+    return compose_document(resolve_report_display(data, settings), settings, show_will)
+
+
+def compose_document(data, settings, show_will):
+    """只编排已通过展示门的内容。"""
+    batch = data.get("axis_batch")
+    world = (batch or {}).get("world_setting", settings.get("world_setting", "appear"))
+    header = tuple(_header(data, world, show_will))
+    if batch is not None:
+        return _axis_document(header, data, batch)
+    total = int(data.get("total_casualties", 0.0))
+    summary = ("     本报告总计伤亡：999,999,999+" if total > 999999999
+               else f"    本报告总计伤亡：{total:,}")
+    footer = (ReportLine("casualty_sep", "    " + "─" * 20),
+              ReportLine("body", datetime.date.today().strftime("    %y/%m/%d")),
+              ReportLine("casualty", summary))
+    return ReportDocument(header, tuple(map(_legacy_group, data["quip_results"])), footer)
+
+
+def build_report_text(data, settings=None, show_will=True):
+    doc = data if isinstance(data, ReportDocument) else build_report_document(
+        data, settings or {}, show_will)
+    return "\n".join(line.plain() for line in doc.lines())
+
+
+def legacy_lines(text):
+    """仅历史纯文本需要识别排版标记。"""
+    for line in text.split("\n"):
+        if not line.strip():
+            yield BLANK
+        elif line.startswith("QUIP_LINE:"):
+            content = line.removeprefix("QUIP_LINE:").strip()
+            yield ReportLine("legacy_quip", content.removeprefix('"').removesuffix('"'))
+        elif line.startswith("\u200b"):
+            yield ReportLine("intro", line[1:])
+        elif "身高：" in line:
+            yield ReportLine("title", line)
+        elif line.startswith("═"):
+            yield ReportLine("separator", line)
+        elif any(m in line for m in ("✨", "💔", "✅")):
+            yield ReportLine("will", line)
+        elif "📏" in line:
+            yield ReportLine("measure", line)
+        elif "└─" in line:
+            yield ReportLine("compare", line)
+        elif line.strip().startswith("─" * 10):
+            yield ReportLine("casualty_sep", line)
+        elif "本报告总计" in line:
+            yield ReportLine("casualty", line)
+        else:
+            yield ReportLine("body", line)
+
+
+def display_lines(source, show_casualties=True):
+    if isinstance(source, ReportDocument):
+        source = source.lines()
+    elif isinstance(source, str):
+        source = legacy_lines(source)
+    for line in source:
+        if line.kind == "casualty" and not show_casualties:
+            continue
+        if line.kind == "legacy_quip":
+            yield (ReportLine("quip", line.text) if line.text
+                   else ReportLine("compare", "（暂无事件记录）"))
+        else:
+            yield line
 
 
 def build_detail_text(body_parts: dict, height: float) -> str:

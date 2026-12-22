@@ -204,7 +204,7 @@ with TemporaryDirectory() as folder:
     ctx._addresses = AddressPlanner(cat)
     ctx._arbiter = SelectionArbiter(cat, ctx._addresses)
     ctx._character = Mock()
-    state = CharacterSnapshot("one", "她", height=30., personality=replace(new_p, baseline_c=4.),
+    state = CharacterSnapshot("one", "她", height=30., personality=replace(new_p, baseline_c=4., explore_depth=.5),
                               body_parts={"臂长": 10., "手掌长度": 3.}, action_points=80)
     state.record_change(step=0., intrusion=1., destruction=2., casualties=0., source="test")
     state.axis_event_log = [{"source": "old"}]
@@ -234,7 +234,9 @@ with TemporaryDirectory() as folder:
         outcomes.append(([a["action"] for a in result["batch"]["actions"]],
                          result["landmark_durability"], result["batch"].get("exposure_lock")))
     check("只换先验不改变行动、耐久或锁", outcomes[0] == outcomes[1])
-    receipt = ctx.explore_axis(loaded, "first")
+    with patch("core.axis_action.Random") as rng:
+        rng.return_value.random.side_effect = [0., 1.]
+        receipt = ctx.explore_axis(loaded, "first")
     check("无报告结算，实际接触仅更新接触轴，旧轨不变",
           receipt["actions"] and loaded.axis_coordinates[0] > original["axis_coordinates"][0]
           and loaded.axis_coordinates[1:] == original["axis_coordinates"][1:]
@@ -255,6 +257,52 @@ with TemporaryDirectory() as folder:
     ctx.report_from_core_or_character(restored, [], [], True, request_id="first")
     ctx.axis_report(restored, receipt)
     check("重看不改存档", saved == asdict(restored) == asdict(cat.character_repo.load("one")))
+    from services.exploration.report_text import build_report_document, build_report_text, display_lines
+    from persistence.report_layout import read_layout, save_report
+    from services.character.archive_export import _build_reports_section
+    from pathlib import Path
+
+    report = ctx.axis_report(restored, receipt)
+    group, = report.document.groups
+    check("遇阻后抬起合并为一组，保留每次行动依据",
+          group.kind == "sequence" and group.ticks == (0, 1)
+          and len(report.document.evidence) > len(group.ticks)
+          and receipt["actions"][1]["retry"])
+    check("收支可核对", receipt["action_points_after"] == receipt["action_points_before"]
+          - receipt["exploration_cost"] - receipt["travel_cost"] + receipt["refund"])
+    changed = replace(restored, name="新名字", height=99., body_parts={}, intro_visible="新简介")
+    check("重看使用事件时的角色和测量快照",
+          ctx.axis_report(changed, receipt).report_text == report.report_text)
+    path = Path(folder) / "r.txt"
+    save_report(path, report.report_text, report.document)
+    check("归档按类型恢复", list(display_lines(read_layout(path, path.read_text(encoding="utf8"))))
+          == list(display_lines(report.document)))
+    edited = "修改后的文本"
+    path.write_text(edited, encoding="utf8")
+    check("手工修改后索引失效，档案以当前文本为准",
+          read_layout(path, edited) is None and edited in _build_reports_section([str(path)], True))
+    legacy_sample = {**ctx._snapshot_core(restored), "total_casualties": 10,
+                     "quip_results": [dict(part="身高", size_str="10", compare_text="对比",
+                                           quip_text='本报告总计 "引文"\n📏 身高：<test>')]}
+    doc = build_report_document(legacy_sample, {})
+    text = build_report_text(doc)
+    save_report(path, text, doc)
+    html = _build_reports_section([str(path)], False)
+    check("多行描述含排版符号仍保持类型，隐藏合计不误删正文",
+          "ln-casualty'" not in html and "ln-quip" in html and "&lt;test&gt;" in html
+          and list(display_lines(read_layout(path, text))) == list(display_lines(doc)))
+    old = {k: receipt[k] for k in ("source", "request_id", "position", "coordinates",
+                                   "height", "action_points", "action_points_before",
+                                   "action_points_after")}
+    old["version"] = 1
+    old["actions"] = [{k: v for k, v in action.items()
+                       if k not in ("reason", "retry", "candidates", "score")}
+                      for action in receipt["actions"]]
+    replay = ctx.explore_axis(replace(restored, axis_event_log=[old]), "first")
+    old_doc = ctx.axis_report(restored, replay).document
+    check("历史凭据仍可重看，不补造依据和分项收支",
+          replay == old and old_doc.groups == report.document.groups
+          and not old_doc.evidence and len(old_doc.footer) == bool(old["position"]))
     ctx.dungeon_active = lambda: True
     check("副本期间拒绝新探索", ctx.explore_axis(restored, "next") is None
           and asdict(restored) == saved)
@@ -269,6 +317,21 @@ with TemporaryDirectory() as folder:
     check("切回旧轨不接受新轨唤醒", ctx.explore_axis(loaded, "next") is None)
     cat.settings["axis_track"] = "axis"
     check("切回新轨保留原状态", asdict(ctx.load_character_state("one")) == saved)
+
+    cat.merged_landmarks = []
+    wait = ctx.explore_axis(loaded, "empty")
+    wait_report = ctx.axis_report(loaded, wait)
+    check("无目标可完成探索且不伪造测量或事件",
+          not wait["actions"] and not wait_report.comparisons
+          and wait_report.document.groups[0].kind == "wait"
+          and wait["stop"] == "no_target" and wait["exploration_cost"] > 0)
+    before_cancel = asdict(loaded)
+    disk_before = asdict(cat.character_repo.load("one"))
+    with patch.object(ctx._arbiter, "arbitrate", return_value={"stuck": {"reason": "no_reachable"}}):
+        cancelled = ctx.explore_axis(loaded, "cancel", resolve_stuck=lambda *_: None)
+    check("取消不等于等待，整组不扣费不入档",
+          cancelled is None and before_cancel == asdict(loaded)
+          and disk_before == asdict(cat.character_repo.load("one")))
 
 from core.axis_action import Mind, Target, explore, observe
 

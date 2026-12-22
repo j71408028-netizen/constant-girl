@@ -35,6 +35,8 @@ from persistence.settings_repo import SettingsRepo
 from services.character.profile_text import describe_rhythm, describe_spatial
 from services.character.spatial import build_spatial_profile
 from services.profile import identity_index
+from persistence.report_layout import read_layout
+from services.exploration.report_text import display_lines
 
 
 # -----------------------------------------------------------------
@@ -316,36 +318,13 @@ def _link_landmarks(html_str: str, lm_info: dict) -> str:
     return html_str
 
 
-def _render_report_text(text: str, lm_info: dict = None) -> str:
-    """按报告面板同一套行规则，把报告纯文本转成带样式的 HTML。"""
+def _render_report_text(text, lm_info: dict = None, show_casualties=True) -> str:
+    """结构化行与旧报告使用相同的 HTML 样式。"""
     out = []
-    for line in text.split("\n"):
-        stripped = line.strip()
-        if stripped == "":
-            out.append("<span class='ln-blank'></span>")
-        elif line.startswith("QUIP_LINE:"):
-            content = line.replace("QUIP_LINE:", "").replace('"', "").strip()
-            cls = "ln-quip" if content else "ln-compare"
-            content = content or "（暂无事件记录）"
-            out.append(f"<span class='{cls}'>{_strike_span(content)}</span>")
-        elif "身高：" in line:
-            out.append(f"<span class='ln-title'>{_strike_span(line)}</span>")
-        elif line.startswith("═"):
-            out.append(f"<span class='ln-sep'>{html.escape(line)}</span>")
-        elif line.startswith("\u200b"):
-            out.append(f"<span class='ln-intro'>{_strike_span(line.lstrip(chr(0x200b)))}</span>")
-        elif any(m in line for m in ("✨", "💔", "✅")):
-            out.append(f"<span class='ln-will'>{_strike_span(line)}</span>")
-        elif "📏" in line:
-            out.append(f"<span class='ln-measure'>{_strike_span(line)}</span>")
-        elif "└─" in line:
-            out.append(f"<span class='ln-compare'>{_strike_span(line)}</span>")
-        elif stripped.startswith("─") and ("─" * 10) in stripped:
-            out.append(f"<span class='ln-casualty-sep'>{html.escape(line)}</span>")
-        elif "本报告总计" in line:
-            out.append(f"<span class='ln-casualty'>{_strike_span(line)}</span>")
-        else:
-            out.append(f"<span class='ln-body'>{_strike_span(line)}</span>")
+    styles = {"separator": "sep", "casualty_sep": "casualty-sep"}
+    for line in display_lines(text, show_casualties):
+        cls = styles.get(line.kind, line.kind)
+        out.append(f"<span class='ln-{cls}'>{_strike_span(line.text)}</span>")
     html_str = "\n".join(out)
     if lm_info:
         html_str = _link_landmarks(html_str, lm_info)
@@ -917,10 +896,7 @@ def _build_reports_section(report_files: list, show_casualties: bool,
             print(f"[ArchiveExport] 报告读取失败 {path}: {e}")
             continue
         title, date_part = _file_caption(path)
-        if not show_casualties:
-            text = "\n".join(
-                ln for ln in text.split("\n") if "本报告总计" not in ln)
-        body = _render_report_text(text, lm_info)
+        body = _render_report_text(read_layout(path, text) or text, lm_info, show_casualties)
         pid = f"rpt-{i}"
         act = " active" if not made else ""
         made = True

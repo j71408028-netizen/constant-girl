@@ -198,10 +198,16 @@ def main():
         root.update_idletasks()
         report = app.report_view.last_report
         check("报告已生成", report is not None)
-        check("报告含尺寸对比", len(report.comparisons) >= 1,
-              f"{len(report.comparisons)} 条对比")
-        check("报告正文足够长", len(report.report_text.strip()) > 200,
-              f"{len(report.report_text)} 字")
+        if report.document and report.document.chronological:
+            groups = report.document.groups
+            check("新轨按事件组或等待原因呈现", bool(groups) and
+                  [t for g in groups for t in g.ticks] == list(range(len(report.comparisons)))
+                  and bool(report.report_text.strip()))
+        else:
+            check("报告含尺寸对比", len(report.comparisons) >= 1,
+                  f"{len(report.comparisons)} 条对比")
+            check("报告正文足够长", len(report.report_text.strip()) > 200,
+                  f"{len(report.report_text)} 字")
         archived = app.report_view.archive_report(state.giantess_id, state.name)
         check("报告自动归档", bool(archived) and os.path.exists(archived),
               os.path.relpath(archived) if archived else "")

@@ -1,16 +1,32 @@
 """新轨的世界快照、行动结算与可重放凭据。"""
 
-from dataclasses import asdict
+from copy import deepcopy
+from dataclasses import asdict, dataclass
 from random import Random
 
-from core.axis_action import Mind, Target, explore, observe
+from core.axis_action import Mind, Target, run_exploration, observe
 from core.axis_model import AxisState
 from core.logic import get_comparisons, get_size_category
 from core.models import Landmark, durability_of, is_indestructible
-from core.shallow_layer import exposure_unlock_prob
+from core.shallow_layer import exposure_unlock_prob, traits_from_personality, effective_action_point_cost
 from services.axis_track import axis_projection
 from services.exposure_lock import ExposureLockState
 from services.exploration.quips import comparison_lines
+
+
+@dataclass(frozen=True)
+class ExplorationBudget:
+    attempts: int
+    nominal_ap: int
+
+    @classmethod
+    def quote(cls, settings, paid=True):
+        attempts = max(0, int(settings.get("comparison_count", 5)))
+        return cls(attempts, 5 * attempts if paid else 0)
+
+    def estimate(self, personality):
+        """按内置耐受规则预估，实际扣费仍由状态服务的行为钩子决定。"""
+        return effective_action_point_cost(traits_from_personality(personality), self.nominal_ap)
 
 
 def _mind(core, runtime):
@@ -26,13 +42,14 @@ def _mind(core, runtime):
         max(0., min(1., .5 + core["personality_obj"].explore_depth)))
 
 
-def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None):
-    """只在本地副本上结算。社会事实由宿主按地标键显式提供。"""
+def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, *, budget=None):
+    """只在世界快照上结算。社会事实由宿主按地标键显式提供。"""
     height = core["height"]
     settings = catalog.settings
-    budget = int(settings.get("comparison_count", 5))
+    budget = budget or ExplorationBudget.quote(settings)
+    limit = budget.attempts
     candidates = get_comparisons(
-        catalog.merged_landmarks, core["body_parts"], limit=max(100, budget * 8),
+        catalog.merged_landmarks, core["body_parts"], limit=max(100, limit * 8),
         selected_parts=settings.get("selected_parts"),
         blocked_words=settings.get("blocked_words", []))
     # 同一地标可匹配多个部位，保留最合身的一次，避免挤掉其它目标。
@@ -43,7 +60,7 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None):
     locations = dict(core["landmark_addresses"])
     plan = arbiter.arbitrate(
         list(unique_candidates.values()), core["position"], height, durability,
-        profile=core.get("spatial_profile"), world_only=True, limit=max(4, budget),
+        profile=core.get("spatial_profile"), world_only=True, limit=max(4, limit),
         skip_base_prob=core["personality_obj"].skip_base_prob)
     if plan["stuck"]:
         return {"stuck": plan["stuck"]}
@@ -67,7 +84,8 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None):
 
     lock = ExposureLockState.from_event_log(runtime.event_log)
     mind = _mind(core, runtime)
-    actions = explore(targets.values(), mind, budget, request_id, lock.unlocked)
+    run = run_exploration(targets.values(), mind, limit, request_id, lock.unlocked)
+    actions = run.actions
     records = []
     coords = runtime.state.coordinates
     for tick, action in enumerate(actions):
@@ -81,10 +99,17 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None):
         before = coords
         coords = observe(coords, action)
         records.append(dict(tick=tick, key=t.key, comparison=comp,
-                            action=action.kind, axis=action.axis, sign=action.sign,
+                            action=action.kind, reason=action.reason, retry=action.retry,
+                            candidates=action.candidates, score=action.score,
+                            axis=action.axis, sign=action.sign,
                             before=list(before), coordinates=list(coords),
                             durability_before=t.durability, durability_after=action.after))
-    batch = dict(source="exploration", version=1, request_id=request_id,
+    batch = dict(source="exploration", version=2, request_id=request_id,
+                 budget=asdict(budget),
+                 stop=run.stop, remaining=run.remaining, targets=len(targets),
+                 header={k: deepcopy(core[k]) for k in ("name", "original_height", "body_parts",
+                                              "intro_visible", "will_status") if k in core},
+                 world_setting=settings.get("world_setting", "appear"),
                  position=plan["position"] if records else core["position"],
                  actions=records, coordinates=list(coords),
                  height=height, action_points=runtime.action_points)
@@ -120,6 +145,6 @@ def present(core, batch):
                           axis_coordinates=coords, event_type=item["action"],
                           axis_coordinates_before=tuple(item["before"])))
     c, r = axis_projection(batch["coordinates"])
-    return dict(core, comparisons=comparisons, quip_results=slots, total_casualties=0.,
+    return dict(core, axis_batch=batch, comparisons=comparisons, quip_results=slots, total_casualties=0.,
                 curr_intrusion=c, curr_destruction=r, position=batch["position"],
                 size_cat=get_size_category(core["height"]), stuck=None)

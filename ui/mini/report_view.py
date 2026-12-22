@@ -2,7 +2,7 @@
 
 报告按「一步一屏」给出：正文生成后先切成若干步，面板每次只显示一步，点一下看
 下一步（单向，不能回退）；前三步看完先问一句是否继续，继续则再给两步。第一步
-固定是身高对比——开头的标题、意愿与引言都不进播放；播完之后面板清空，报告全文
+先展示身高，新轨按行动次序播放——开头的标题、意愿与引言都不进播放；播完之后面板清空，报告全文
 任何时候都不显示（要数值请切「尺寸」栏）。
 
 顶部只有一个按钮：还在分步时是「下一步 / 继续」，分步结束后变回「报告 / 尺寸」
@@ -16,6 +16,9 @@ import tkinter as tk
 
 from core.logic import ALL_PART_NAMES, format_size, get_comparisons
 from services.exploration.quips import comparison_lines
+from services.exploration.report_text import BLANK, display_lines, measurement
+from core.report_document import ReportLine
+from persistence.report_layout import save_report
 from core.models import CharacterSnapshot, ReportData
 from paths import data_dir
 from persistence.character_repo import id_segment
@@ -95,84 +98,42 @@ TAG_SPACING = {
 LATIN_TAG_FMT = "latin{}"
 
 
-def _balance(atoms: list, count: int) -> list:
-    """把若干自然段按字数均分到 ``count`` 步，保持原顺序。
-
-    切点是「最接近该步应占字数的段落边界」，因此各步长短相当，也不会出现空步。
-    """
-    if not atoms:
+def _balance(groups, count):
+    """按行文字总长均分整组，同一组的经过和后果保持在同一屏。"""
+    if not groups:
         return []
-    if count <= 1:
-        return ["\n\n".join(atoms)]
-    if len(atoms) <= count:
-        return list(atoms)                 # 段落比步数还少：一段一步
-
-    total = sum(len(atom) for atom in atoms)
+    count = max(1, min(len(groups), count))
     prefix = [0]
-    for atom in atoms:
-        prefix.append(prefix[-1] + len(atom))
-
-    cuts, start = [], 1
+    for group in groups:
+        prefix.append(prefix[-1] + sum(len(row.text) + 1 for row in group.lines))
+    cuts = [0]
     for index in range(1, count):
-        upper = len(atoms) - (count - index)      # 给后面每步留一个段落
-        if start > upper:
-            break
-        ideal = total * index / count
-        best = min(range(start, upper + 1), key=lambda c: abs(prefix[c] - ideal))
-        cuts.append(best)
-        start = best + 1
-
-    bounds = [0] + cuts + [len(atoms)]
-    return ["\n\n".join(atoms[bounds[i]:bounds[i + 1]])
-            for i in range(len(bounds) - 1)]
+        upper = len(groups) - (count - index)
+        ideal = prefix[-1] * index / count
+        cuts.append(min(range(cuts[-1] + 1, upper + 1), key=lambda c: abs(prefix[c] - ideal)))
+    cuts.append(len(groups))
+    return [(BLANK,) + tuple(row for group in groups[start:end] for row in group.lines)
+            for start, end in zip(cuts, cuts[1:])]
 
 
-def _compare_part(atom: str) -> str:
-    """取对比段第一行的部位名（正文里写成 ``📏 部位 尺寸``）。"""
-    lines = atom.strip().splitlines()
-    tokens = lines[0].split() if lines else []
-    if len(tokens) > 1 and tokens[0] == COMPARE_MARK:
-        return tokens[1]
-    return ""
-
-
-def split_steps(text: str, count: int = STEP_TOTAL, opening: str = None) -> list:
-    """把报告正文切成若干步。
-
-    第一步固定是身高对比，且与其他步毫无二致：报告正文里若已有「身高」那一节
-    （位置不定）就直接把它提到最前；正文没有挑中身高（罕见）才用 ``opening``
-    按同一格式补一条。其余对比段均分到剩下的步里。报告开头的标题、意愿与引言
-    不进播放，收尾的尾注（分隔线、时间、伤亡）同样不播。正文里 QUIP_LINE 自带
-    的行尾换行使后续段落天然顶着一个空行，切完统一抹平再补一个，保证每一步
-    （含提出来的身高）都是「空一行 + 📏 对比」的同一种形态。
-    """
-    steps = _split_steps_raw(text, count, opening)
-    return ["\n" + step.strip() for step in steps if step.strip()]
-
-
-def _split_steps_raw(text: str, count: int, opening: str) -> list:
-    """``split_steps`` 的切分本体：只负责分段与均分，形态由外层统一。"""
-    atoms = [block for block in (text or "").split("\n\n") if block.strip()]
-    if not atoms:
-        return [opening] if opening else []
-
-    first = next((index for index, atom in enumerate(atoms)
-                  if _compare_part(atom)), None)
-    if first is None:                      # 没有对比段（罕见）：整篇按字数均分
-        body = atoms
-        return ([opening] if opening else []) + _balance(
-            body, count - 1 if opening else count)
-
-    body = atoms[first:]
-    compares = [atom for atom in body if _compare_part(atom)]
-    height = next((atom for atom in compares if _compare_part(atom) == "身高"), None)
-    rest = [atom for atom in compares if atom is not height]
-
-    if height is not None:
-        return [height] + _balance(rest, count - 1)
-    if opening:
-        return [opening] + _balance(rest, count - 1)
-    return _balance(compares, count)
+def report_steps(report, opening, count=STEP_TOTAL):
+    doc = report.document
+    if doc is None:
+        return [report.report_text] if report.report_text else []
+    groups = list(doc.groups)
+    if doc.chronological:
+        # 新轨不能把后来的身高事件挪到开头，也不额外抽取地标。
+        height = ReportLine("measure", f"{COMPARE_MARK} 身高 {format_size(report.height)}")
+        pages = [(BLANK, height)] + _balance(groups, count - 1)
+        pages[-1] += doc.footer
+        return pages
+    first = next((g for g in groups if g.part == "身高"), None)
+    if first is not None:
+        groups.remove(first)
+        intro = first.lines
+    else:
+        intro = opening(report)
+    return ([(BLANK,) + intro] if intro else []) + _balance(groups, count - bool(intro))
 
 
 class MiniReportView(px.Panel):
@@ -249,14 +210,14 @@ class MiniReportView(px.Panel):
         """显示一份新报告：从身高对比开始，逐条点下去。"""
         self.last_report = report
         self._archived_path = ""
-        self._steps = split_steps(report.report_text, opening=self.opening_step(report))
+        self._steps = report_steps(report, self.opening_step)
         self._step = 0
         self._finished = False
         self._view = "report"
         self._configure_tags()
         self._render_current()
 
-    def opening_step(self, report: ReportData) -> str:
+    def opening_step(self, report: ReportData) -> tuple:
         """开场的身高对比。
 
         报告正文的部位是按匹配度挑的，未必给身高留一节，而播放的第一屏要固定是
@@ -266,9 +227,9 @@ class MiniReportView(px.Panel):
         rows = get_comparisons(self.context.merged_landmarks,
                                {"身高": report.height}, limit=1)
         if not rows:
-            return ""
+            return ()
         size_str, compare_text = comparison_lines(rows[0], report.height)
-        return f"{COMPARE_MARK} 身高 {size_str}\n{compare_text}"
+        return measurement("身高", size_str, compare_text)
 
     def show_details(self, state: CharacterSnapshot = None):
         """渲染尺寸一览；无报告时回退到当前角色的部位数据。"""
@@ -294,7 +255,7 @@ class MiniReportView(px.Panel):
 
         pending = len(self._steps) - (self._step + 1)
         if self._step + 1 == STEP_FIRST and pending:
-            self.app.ask(f"继续生成后续 {pending} 步？", self._next_step,
+            self.app.ask(f"继续查看后续 {pending} 步？", self._next_step,
                          self._finish_steps)
             return
         self._next_step()
@@ -336,7 +297,7 @@ class MiniReportView(px.Panel):
         elif self._steps:
             self._render_report_text(self._steps[self._step])
         elif self.last_report is not None:
-            self._render_report_text(self.last_report.report_text)
+            self._render_report_text(self.last_report.document or self.last_report.report_text)
 
     def toggle_view(self):
         if self._view == "report":
@@ -369,8 +330,7 @@ class MiniReportView(px.Panel):
             # 显示名可以任意，文件名不能：分隔符与 Windows 保留字符在这里兜住
             path = os.path.join(report_dir,
                                 f"{id_segment(name) or '角色'}_报告_{timestamp}.txt")
-            with open(path, 'w', encoding='utf-8') as handle:
-                handle.write(self.last_report.report_text)
+            save_report(path, self.last_report.report_text, self.last_report.document)
         except OSError as e:
             print(f"[Warning] 归档报告失败: {e}")
             return ""
@@ -446,35 +406,14 @@ class MiniReportView(px.Panel):
         widget.insert(tk.END, "\n")
         widget.configure(state='disabled')
 
-    def _render_report_text(self, text: str):
+    def _render_report_text(self, source):
         self.textbox.configure(state='normal')
         self.textbox.delete("1.0", "end")
-        for line in (text or "").split('\n'):
-            stripped = line.strip()
-            if stripped == "":
-                self._write("")
-            elif line.startswith("QUIP_LINE:"):
-                content = line.replace("QUIP_LINE:", "").replace('"', '').strip()
-                self._write(content if content else "（暂无事件记录）",
-                            "quip" if content else "compare")
-            elif "身高：" in line:
-                self._write_with_strike(line, "title")
-            elif line.startswith("═"):
-                self._write(line, "separator")
-            elif line.startswith("\u200b"):
-                self._write(line, "intro")
-            elif any(mark in line for mark in ("✨", "💔", "✅")):
-                self._write(line, "will")
-            elif "📏" in line:
-                self._write(line, "measure")
-            elif "└─" in line:
-                self._write(line, "compare")
-            elif stripped.startswith("─") and ("─" * 10) in stripped:
-                self._write(line, "casualty_sep")
-            elif self._show_casualties and "本报告总计" in line:
-                self._write(line, "casualty")
+        for line in display_lines(source, self._show_casualties):
+            if line.kind == "title":
+                self._write_with_strike(line.text, "title")
             else:
-                self._write(line, "body")
+                self._write(line.text, None if line.kind == "blank" else line.kind)
         self.textbox.configure(state='disabled')
 
     def _render_details(self, state: CharacterSnapshot = None):
