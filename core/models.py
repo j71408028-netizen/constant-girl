@@ -507,12 +507,16 @@ class CharacterSnapshot:
         if isinstance(coords, (list, tuple)) and len(coords) == 3:
             try:
                 self.axis_coordinates = tuple(float(v) for v in coords)
-            except (TypeError, ValueError):
+                if not all(0 <= v <= 4.5 for v in self.axis_coordinates):
+                    self.axis_coordinates = None
+            except (TypeError, ValueError, OverflowError):
                 self.axis_coordinates = None
         else:
             self.axis_coordinates = None
         self.axis_params = (self.axis_params
                             if isinstance(self.axis_params, dict) else None)
+        if not isinstance(self.axis_event_log, (list, tuple)):
+            self.axis_event_log = []
         self.axis_event_log = [e for e in (self.axis_event_log or [])
                                if isinstance(e, dict)]
 

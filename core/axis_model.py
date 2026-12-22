@@ -23,7 +23,7 @@
 螺旋场在基线邻域按半径淡出，混合后的偏转限幅并保持旋转释放后非零轴分量不变号。
 
 全程确定性，无 RNG、无隐藏朝向状态；每次调用返回完整中间量。
-常数取机制验证初值，见 ``.workbuddy/next-version/axis-model-design.md`` §4。
+常数取机制验证初值，见 ``.workbuddy/next-version/axis/axis-model-design.md`` §4。
 """
 
 import math
