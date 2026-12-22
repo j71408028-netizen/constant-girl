@@ -2,8 +2,12 @@
 
 ``--model axes``（默认）——三轴状态模型（接触/示人/俯视 + 派生破坏）：
 性格读 ``developer_tools/axis_personalities.py`` 的影子表（机械迁移 + 人工微调），
-模拟走 ``StateService`` 五个三轴门面；事件效果用占位向量（非真实语料），mode 按
-25% 取 exclusive。退化口径：NaN/Inf、坐标越界、坐标贴边/静止、派生破坏不可复算。
+模拟走 ``StateService`` 五个三轴门面；报告步进按报告事件试跑（占步数 50%：
+旧臂 ``--report-arm channel`` 走读出位 + 性格增益、``vulgar`` 走庸俗期待固定向量，
+均叠加 AP 通道并每条实时扣 AP；新臂 ``simple_add`` 接沙盒地标事实简单加算、
+``rhc`` 接沙盒场景机会 -> 选择/结算/评价 -> 原解析 RHC，二者共用同一沙盒场景序列），
+副本/地标事件仍用占位向量（非真实语料），mode 按 25% 取 exclusive。
+退化口径：NaN/Inf、坐标越界、坐标贴边/静止、派生破坏不可复算。
 这是设计稿 §8.1 的影子验证，**不接游戏调用侧**。
 
 ``--model old``——旧两轴模型：对**默认性格表**预设持续模拟各类行为
@@ -146,6 +150,39 @@ AXIS_STEP_SIZES = (0.15, 0.35, 0.55, 0.85, 1.05)
 AXIS_EXCLUSIVE_RATIO = 0.25
 AXIS_AP_NEUTRAL = axis_model.NEUTRAL_ACTION_POINTS
 
+# 报告事件试跑（2026-12-21）：把报告步进按描述通道事件处理——
+# - 事件解释 = (入射, 出射) 两个 0/1 读出位；方向/符号由性格 r_in/r_out 决定；
+# - AP 通道 = AP / 100 × 探索深度（explore_depth，经 RHC.alpha_a 带入），沿对角轴；
+# - 每出一条描述实时扣 5 AP（与游戏报告 5 AP/比较项一致），再按扣后 AP 计算本步；
+# - 非报告事件（副本段 / 地标切换）仍走原向量 + RHC 路径。
+AXIS_REPORT_EVENT_SHARE = 0.5
+AXIS_REPORT_AP_COST = 5
+AXIS_AP_CHANNEL_GAIN = 1.0
+AXIS_REPORT_READOUTS = (
+    ((1, 0), "入射1出射0"),
+    ((0, 1), "入射0出射1"),
+    ((1, 1), "入射1出射1"),
+    ((0, 0), "入射0出射0"),
+)
+
+# 报告事件方向的两条旧对照臂（同一 RNG 序列、步长池与 AP 通道，仅方向来源不同）：
+# - channel：读出位进 r_in/r_out 生成方向（性格决定符号）；
+# - vulgar：庸俗期待演化指令（事件条件直接给固定向量，符号写在表里、与性格无关）。
+# 四类骨架沿用 readout 位，对应 状态(清醒/迷糊) × 结果(成功/受挫)，表可按需改。
+# 沙盒报告臂替代旧的报告事件推进：
+# - simple_add：沙盒地标事实 -> 直加谓词/极性/性格增益/尺度 -> 坐标增量（不造 q、不走 RHC）；
+# - rhc：沙盒场景机会 -> 选择/结算/评价 q -> 原解析 RHC（含按行为族的重复衰减）。
+AXIS_SANDBOX_REPORT_ARMS = ("simple_add", "rhc")
+AXIS_REPORT_ARMS = ("channel", "vulgar") + AXIS_SANDBOX_REPORT_ARMS
+AXIS_REPORT_ARM = "channel"
+AXIS_VULGAR_GAIN = 1.0 / 3.0
+AXIS_VULGAR_EVENTS = {
+    (1, 1): ("清醒·成功破坏（全加）", (1.0, 1.0, 1.0)),
+    (0, 1): ("迷糊·成功破坏（不加凌驾）", (1.0, 1.0, 0.0)),
+    (1, 0): ("清醒·受挫（全减）", (-1.0, -1.0, -1.0)),
+    (0, 0): ("迷糊·受挫（不加凌驾）", (-1.0, -1.0, 0.0)),
+}
+
 # RHC 对照参数：内核已移除开关、默认即采纳配置。本字典供内核开发期在 Python 里
 # 做同口径对照（证据链保留），不通过命令行暴露——对外的三个工具一律固定走 on。
 # on 为采纳配置（纯切向螺旋场 + 角色 explore_depth 作为轴向分量 alpha_a）；
@@ -173,6 +210,14 @@ PHASE_DUNGEON = "副本演化"
 PHASE_IDLE = "闲置衰减"
 PHASE_OFFLINE = "恢复结算"
 PHASE_WEIGHTS = {PHASE_REPORT: 0.45, PHASE_DUNGEON: 0.30, PHASE_IDLE: 0.25}
+# 三轴试跑：报告步进占比改由 AXIS_REPORT_EVENT_SHARE 控制，其余两类按原比例缩放。
+_AXIS_OTHER_SCALE = ((1.0 - AXIS_REPORT_EVENT_SHARE)
+                     / (1.0 - PHASE_WEIGHTS[PHASE_REPORT]))
+AXIS_PHASE_WEIGHTS = {
+    PHASE_REPORT: AXIS_REPORT_EVENT_SHARE,
+    PHASE_DUNGEON: PHASE_WEIGHTS[PHASE_DUNGEON] * _AXIS_OTHER_SCALE,
+    PHASE_IDLE: PHASE_WEIGHTS[PHASE_IDLE] * _AXIS_OTHER_SCALE,
+}
 PHASE_COLORS = {PHASE_REPORT: "#d9e8fb", PHASE_DUNGEON: "#fde2e2",
                 PHASE_IDLE: "#e2f7e2", PHASE_OFFLINE: "#fff3cc"}
 
@@ -372,6 +417,563 @@ def axis_traits_for(preset: dict) -> tuple:
         warnings.append(f"sigma={sigma:g} 超出 [0,5]，已夹取")
         sigma = min(5.0, max(0.0, sigma))
     return shallow_layer.ShallowTraits(trait_anchor=sigma), warnings
+
+
+# ==================== 沙盒报告臂（simple_add / rhc） ====================
+
+# 原型位于仓库 .temp/axis_proto（被 gitignore 排除，未入库）；只有选择沙盒
+# 报告臂时才延迟导入，保证 channel / vulgar / old 路径不依赖它。
+AXIS_PROTO_DIR = Path(__file__).resolve().parents[1] / ".temp" / "axis_proto"
+_SANDBOX_PROTO = None
+
+
+def _axis_proto():
+    """延迟加载沙盒原型模块包；缺失时给出可操作的错误提示。"""
+    global _SANDBOX_PROTO
+    if _SANDBOX_PROTO is not None:
+        return _SANDBOX_PROTO
+    if not AXIS_PROTO_DIR.is_dir():
+        raise SystemExit(
+            "沙盒报告臂需要 .temp/axis_proto 原型模块，但当前未找到：\n"
+            f"    {AXIS_PROTO_DIR}")
+    proto_root = AXIS_PROTO_DIR.parent
+    if str(proto_root) not in sys.path:
+        sys.path.insert(0, str(proto_root))
+    from types import SimpleNamespace
+    from axis_proto import (adapter, arms, brain, chain, contracts,
+                            direct_add, scenarios, timeline, world)
+    _SANDBOX_PROTO = SimpleNamespace(
+        adapter=adapter, arms=arms, brain=brain, chain=chain,
+        contracts=contracts, direct_add=direct_add, scenarios=scenarios,
+        timeline=timeline, world=world)
+    return _SANDBOX_PROTO
+
+
+def _clamp01(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+def _sandbox_traits_character(r_in: float, r_out: float, explore_depth: float,
+                              baseline, sigma: float):
+    """构造沙盒臂的浅层特质与 RHC 角色参数（表行/内核参数共用同一映射）。"""
+    proto = _axis_proto()
+    base = tuple(
+        2.5 if value is None else max(0.0, min(4.5, float(value)))
+        for value in baseline)
+    r_in = max(-3.0, min(3.0, float(r_in)))
+    r_out = max(-3.0, min(3.0, float(r_out)))
+    depth = max(-0.5, min(0.5, float(explore_depth)))
+    if not math.isfinite(float(sigma)):
+        sigma = shallow_layer.TRAIT_ANCHOR_REFERENCE
+    sigma = max(0.0, min(5.0, float(sigma)))
+    traits = proto.contracts.TraitProfile(
+        # r_in 高 -> 人前约束低；r_out 高 -> 接触耐受高；俯视基线低 -> 人际需求高。
+        interpersonal_need=_clamp01(0.5 - 0.15 * (base[2] - 2.5)),
+        tolerance=_clamp01(0.5 + 0.25 * r_out),
+        public_restraint=_clamp01(0.5 - 0.25 * r_in),
+        trait_anchor=sigma,
+    )
+    character = proto.arms.RhcCharacter(
+        r_in=r_in, r_out=r_out, explore_depth=depth, baseline=base)
+    return traits, character
+
+
+def axis_sandbox_profile(preset: dict) -> tuple:
+    """影子表一行 -> (TraitProfile, RhcCharacter)，不新增表字段。"""
+    row = preset["axis_row"]
+    try:
+        sigma = float(row.get("sigma", shallow_layer.TRAIT_ANCHOR_REFERENCE))
+    except (TypeError, ValueError):
+        sigma = shallow_layer.TRAIT_ANCHOR_REFERENCE
+    return _sandbox_traits_character(
+        row["r_in"], row["r_out"], row.get("explore_depth", 0.0),
+        row["baseline"], sigma)
+
+
+def _sandbox_profile_from_sim(sim):
+    """直调报告步时从 AxisSimState 兜底还原沙盒臂输入。"""
+    params = sim.params
+    sigma = getattr(getattr(sim, "traits", None), "trait_anchor",
+                    shallow_layer.TRAIT_ANCHOR_REFERENCE)
+    return _sandbox_traits_character(
+        params.inbound_feedback_gain, params.outbound_feedback_gain,
+        params.rhc.alpha_a, params.baseline, sigma)
+
+
+class _SandboxTimeline:
+    """按需扩展的沙盒场景时间线；两臂共用同一 build_world_timeline 序列。"""
+
+    def __init__(self, initial_rounds: int = 2):
+        self._proto = _axis_proto()
+        self._rounds = max(1, int(initial_rounds))
+        self.specs = self._proto.timeline.build_world_timeline(self._rounds)
+
+    def ensure(self, index: int) -> None:
+        if index < len(self.specs):
+            return
+        self._rounds = max(self._rounds + 2, int(self._rounds * 1.5))
+        self.specs = self._proto.timeline.build_world_timeline(self._rounds)
+
+
+class SimpleAddArm:
+    """报告步进简单加算臂：沙盒事实 -> DirectFact -> apply_direct_add。"""
+
+    def __init__(self, traits):
+        self.proto = _axis_proto()
+        self.traits = traits
+        self.timeline = _SandboxTimeline()
+        self.adapter = self.proto.adapter.SandboxSceneAdapter()
+        self.scene_index = 0
+        self.durabilities = {}
+        self._pending = []
+        self.fact_count = 0
+        self.predicate_counts = {}
+        self.channel_counts = {}
+        self.axis_applied = [0.0, 0.0, 0.0]
+        self.masked_count = 0
+
+    def summary(self) -> dict:
+        return {
+            "arm": "simple_add",
+            "facts": self.fact_count,
+            "predicates": dict(self.predicate_counts),
+            "channels": dict(self.channel_counts),
+            "axis_applied": tuple(self.axis_applied),
+            "masked": self.masked_count,
+        }
+
+    def _snapshot(self, spec, sim):
+        for item in spec.landmarks:
+            self.durabilities.setdefault(
+                item.landmark_id, float(item.durability))
+        return self.adapter.snapshot(
+            spec, coordinates=tuple(sim.axis_state.coordinates),
+            action_points=float(sim.action_points),
+            durabilities=self.durabilities)
+
+    def _facts_for_scene(self, spec, snapshot):
+        proto = self.proto
+        facts = []
+        blocked = set(spec.blocked_actions)
+        for item in spec.landmarks:
+            lid = item.landmark_id
+            for fact in proto.world.scene_facts(snapshot, lid):
+                facts.append((fact, spec.scene_id, lid, "scene",
+                              spec.allowed_axes))
+            landmark = snapshot.landmark(lid)
+            if ("contact.take" in blocked
+                    or not proto.world.can_take_scene(spec.height_m, landmark)):
+                continue
+            opp = proto.scenarios.build_contact_opportunity(
+                snapshot, lid, f"{spec.scene_id}:{lid}:contact")
+            if not any(action.action_id == "try_take"
+                       for action in opp.legal_actions):
+                continue
+            outcome = proto.scenarios.settle_contact(
+                snapshot, opp, "try_take", actual_value=0.0,
+                evidence=proto.contracts.EvidenceKind.NEW, resisted=False)
+            if abs(outcome.durability_after - landmark.durability) > 1e-9:
+                self.durabilities[lid] = outcome.durability_after
+            for fact in proto.world.contact_facts(snapshot, lid, outcome):
+                facts.append((fact, spec.scene_id, lid,
+                              f"contact:{outcome.landmark_state}",
+                              spec.allowed_axes))
+        return facts
+
+    def _next_fact(self, sim):
+        for _ in range(256):
+            if not self._pending:
+                self.timeline.ensure(self.scene_index)
+                if self.scene_index >= len(self.timeline.specs):
+                    break
+                spec = self.timeline.specs[self.scene_index]
+                self.scene_index += 1
+                snapshot = self._snapshot(spec, sim)
+                self._pending.extend(self._facts_for_scene(spec, snapshot))
+                continue
+            return self._pending.pop(0)
+        return None
+
+    def step(self, sim, rng=None):
+        del rng
+        proto = self.proto
+        before = sim.axis_state
+        record = self._next_fact(sim)
+        if record is None:
+            return {
+                "predicate": None, "scene_id": None, "landmark_id": None,
+                "channel": None, "axis": None, "axis_name": None,
+                "polarity": 0, "gain": 0.0, "scale": 0.0, "raw_delta": 0.0,
+                "capped_delta": 0.0, "applied_delta": 0.0, "masked": False,
+                "origin": "empty", "step_size": 0.0, "rotation_angle": 0.0,
+                "coordinates_before": before.coordinates,
+                "coordinates_after": before.coordinates,
+                "effect": (0.0, 0.0, 0.0), "applied": (0.0, 0.0, 0.0),
+                "effect_label": "无可用沙盒事实",
+                "allowed_axes": (True, True, True),
+            }
+        fact, scene_id, landmark_id, origin, allowed_axes = record
+        log = proto.direct_add.apply_direct_add(
+            before.coordinates, fact, self.traits, allowed_axes)
+        sim.axis_state = axis_model.AxisState(log.coordinates_after)
+        self.fact_count += 1
+        self.predicate_counts[log.predicate] = (
+            self.predicate_counts.get(log.predicate, 0) + 1)
+        self.channel_counts[log.channel] = (
+            self.channel_counts.get(log.channel, 0) + 1)
+        self.axis_applied[log.axis] += log.applied_delta
+        if log.masked:
+            self.masked_count += 1
+        capped = [0.0, 0.0, 0.0]
+        applied = [0.0, 0.0, 0.0]
+        capped[log.axis] = log.capped_delta
+        applied[log.axis] = log.applied_delta
+        return {
+            "predicate": log.predicate, "scene_id": scene_id,
+            "landmark_id": landmark_id, "channel": log.channel,
+            "axis": log.axis, "axis_name": log.axis_name,
+            "polarity": log.polarity, "gain": log.gain,
+            "scale": log.scale, "raw_delta": log.raw_delta,
+            "capped_delta": log.capped_delta,
+            "applied_delta": log.applied_delta, "masked": log.masked,
+            "origin": origin, "step_size": log.scale,
+            "rotation_angle": 0.0,
+            "coordinates_before": before.coordinates,
+            "coordinates_after": log.coordinates_after,
+            "effect": tuple(capped), "applied": tuple(applied),
+            "effect_label": f"{log.predicate}·{landmark_id}",
+            "allowed_axes": tuple(bool(v) for v in allowed_axes),
+        }
+
+
+class RhcArm:
+    """报告步进 RHC 臂：共享沙盒场景 -> 选择/结算/评价 q -> 原解析 RHC。"""
+
+    def __init__(self, traits, character, seed: int = 0):
+        self.proto = _axis_proto()
+        self.traits = traits
+        self.character = character
+        self.config = self.proto.chain.ChainConfig(seed=int(seed))
+        self.timeline = _SandboxTimeline()
+        self.adapter = self.proto.adapter.SandboxSceneAdapter()
+        self.scene_index = 0
+        self.seen_ids = set()
+        self.durabilities = {}
+        self.behavior_counts = {}
+        self.endgame_reason = None
+        self.receipts = []
+        self.comparisons = []
+        self.action_ap_spent = 0.0
+
+    def summary(self) -> dict:
+        settled = len(self.receipts)
+        comparison_reasons = {}
+        for item in self.comparisons:
+            reason = item.get("reason", "unknown")
+            comparison_reasons[reason] = comparison_reasons.get(reason, 0) + 1
+        direct_axes = [0, 0, 0]
+        choices = {}
+        predicates = {}
+        activation = {"single": 0, "dual": 0, "none": 0}
+        repeat_decayed = 0
+        max_rotation = 0.0
+        max_field = 0.0
+        for receipt in self.receipts:
+            for axis in receipt.direct_axes:
+                direct_axes[axis] += 1
+            choices[receipt.choice.chosen_action_id] = (
+                choices.get(receipt.choice.chosen_action_id, 0) + 1)
+            for predicate in receipt.predicates:
+                predicates[predicate] = predicates.get(predicate, 0) + 1
+            has_in = receipt.activation_in > 1e-9
+            has_out = receipt.activation_out > 1e-9
+            if has_in and has_out:
+                activation["dual"] += 1
+            elif has_in or has_out:
+                activation["single"] += 1
+            else:
+                activation["none"] += 1
+            if receipt.repeat_before > 0:
+                repeat_decayed += 1
+            log = receipt.kernel_log
+            if log is not None:
+                max_rotation = max(
+                    max_rotation, math.degrees(log.rotation_angle))
+                max_field = max(max_field, log.field_weight)
+        return {
+            "arm": "rhc",
+            "rule_version": self.config.rule_version,
+            "kernel_arm": self.config.arm,
+            "scale": self.config.scale,
+            "repeat_decay": self.config.repeat_decay,
+            "repeat_floor": self.config.repeat_floor,
+            "settled": settled,
+            "comparison_only": len(self.comparisons),
+            "comparison_reasons": comparison_reasons,
+            "behaviors": dict(self.behavior_counts),
+            "choices": choices,
+            "direct_axes": tuple(direct_axes),
+            "predicates": predicates,
+            "activation": activation,
+            "repeat_decayed": repeat_decayed,
+            "max_rotation_deg": max_rotation,
+            "max_field_weight": max_field,
+            "action_ap_spent": self.action_ap_spent,
+            "endgame_reason": self.endgame_reason,
+        }
+
+    def _snapshot(self, spec, sim):
+        for item in spec.landmarks:
+            self.durabilities.setdefault(
+                item.landmark_id, float(item.durability))
+        return self.adapter.snapshot(
+            spec, coordinates=tuple(sim.axis_state.coordinates),
+            action_points=float(sim.action_points),
+            durabilities=self.durabilities)
+
+    def _next_opportunity(self, sim):
+        proto = self.proto
+        for _ in range(256):
+            self.timeline.ensure(self.scene_index)
+            if self.scene_index >= len(self.timeline.specs):
+                return None
+            spec = self.timeline.specs[self.scene_index]
+            snapshot = self._snapshot(spec, sim)
+            for opp in proto.adapter.derive_opportunities(snapshot):
+                if opp.opportunity_id in self.seen_ids:
+                    continue
+                return spec, snapshot, opp
+            self.scene_index += 1
+        return None
+
+    def _inactive(self, begin, reason):
+        return {
+            "comparison_only": True, "reason": reason,
+            "opportunity_id": None, "scene_id": None,
+            "landmark_id": None, "kind": None,
+            "legal_action_ids": (), "excluded": (),
+            "choice_action_id": None, "action_kind": None,
+            "q_direct": (0.0, 0.0, 0.0), "direct_axes": (),
+            "scale": self.config.scale, "effective_scale": 0.0,
+            "repeat_before": 0, "repeat_factor": 1.0,
+            "repeat_decay": self.config.repeat_decay,
+            "repeat_floor": self.config.repeat_floor,
+            "rotation_angle": 0.0, "field_weight": 0.0,
+            "activation_in": 0.0, "activation_out": 0.0,
+            "activation_in_sources": (),
+            "activation_out_sources": (), "predicates": (),
+            "grounding": reason,
+            "step_size": 0.0, "coordinates_before": begin.coordinates,
+            "coordinates_after": begin.coordinates,
+            "effect": (0.0, 0.0, 0.0), "applied": (0.0, 0.0, 0.0),
+            "effect_label": ("终局·无后续机会" if reason == "endgame"
+                             else "无可用沙盒机会"),
+            "rule_version": self.config.rule_version,
+            "kernel_arm": self.config.arm,
+            "durability_before": None, "durability_after": None,
+            "landmark_state": None, "endgame_after": self.endgame_reason,
+            "allowed_axes": (True, True, True),
+            "action_ap_cost": 0.0,
+            "snapshot": None, "opportunity": None, "choice": None,
+            "outcome": None, "experience": None,
+        }
+
+    def step(self, sim, rng=None):
+        del rng
+        proto = self.proto
+        begin = sim.axis_state
+        if self.endgame_reason is not None:
+            return self._inactive(begin, "endgame")
+        found = self._next_opportunity(sim)
+        if found is None:
+            return self._inactive(begin, "no_opportunity")
+        spec, snapshot, opp = found
+        self.seen_ids.add(opp.opportunity_id)
+        legal, excluded = proto.brain.constrain_opportunity(snapshot, opp)
+        landmark = snapshot.landmark(opp.landmark_id)
+        del spec
+        if len(legal) < 2:
+            choice = (proto.brain.choose(snapshot, opp, self.traits)
+                      if legal else None)
+            reason = "no_real_choice" if legal else "no_legal_action"
+            self.comparisons.append({
+                "opportunity_id": opp.opportunity_id,
+                "scene_id": opp.scene_id,
+                "landmark_id": opp.landmark_id,
+                "kind": opp.kind,
+                "reason": reason,
+                "legal_action_ids": tuple(a.action_id for a in legal),
+                "choice_action_id": (None if choice is None
+                                     else choice.chosen_action_id),
+            })
+            return {
+                "comparison_only": True, "reason": reason,
+                "opportunity_id": opp.opportunity_id,
+                "scene_id": opp.scene_id, "landmark_id": opp.landmark_id,
+                "kind": opp.kind,
+                "legal_action_ids": tuple(a.action_id for a in legal),
+                "excluded": tuple(
+                    (item.action_id, item.reason) for item in excluded),
+                "choice_action_id": (None if choice is None
+                                     else choice.chosen_action_id),
+                "action_kind": None, "q_direct": (0.0, 0.0, 0.0),
+                "direct_axes": (), "scale": self.config.scale,
+                "effective_scale": 0.0, "repeat_before": 0,
+                "repeat_factor": 1.0,
+                "repeat_decay": self.config.repeat_decay,
+                "repeat_floor": self.config.repeat_floor,
+                "rotation_angle": 0.0, "field_weight": 0.0,
+                "activation_in": 0.0, "activation_out": 0.0,
+                "activation_in_sources": (),
+                "activation_out_sources": (), "predicates": (),
+                "grounding": reason, "step_size": 0.0,
+                "coordinates_before": begin.coordinates,
+                "coordinates_after": begin.coordinates,
+                "effect": (0.0, 0.0, 0.0), "applied": (0.0, 0.0, 0.0),
+                "effect_label": f"仅比较·{reason}",
+                "rule_version": self.config.rule_version,
+                "kernel_arm": self.config.arm,
+                "durability_before": landmark.durability,
+                "durability_after": landmark.durability,
+                "landmark_state": "intact", "endgame_after": None,
+                "allowed_axes": snapshot.allowed_axes,
+                "action_ap_cost": 0.0,
+                "snapshot": snapshot, "opportunity": opp,
+                "choice": choice, "outcome": None, "experience": None,
+            }
+
+        choice = proto.brain.choose(snapshot, opp, self.traits)
+        action = opp.action(choice.chosen_action_id)
+        repeat_before = self.behavior_counts.get(action.kind, 0)
+        repeat_factor = (
+            1.0 if repeat_before <= 0 else max(
+                self.config.repeat_floor,
+                self.config.repeat_decay ** repeat_before))
+        effective_scale = self.config.scale * repeat_factor
+        outcome = proto.chain.resolve_outcome(
+            snapshot, opp, action.action_id, seed=self.config.seed,
+            rule_version=self.config.rule_version)
+        # 报告步进已统一先扣 AXIS_REPORT_AP_COST；选中动作再按沙盒链扣
+        # action.ap_cost（原型 AP 为浮点预算，与报告成本分列）。
+        ap_before_action = float(sim.action_points)
+        ap_after = max(0.0, ap_before_action - float(action.ap_cost))
+        if ap_after != ap_before_action:
+            sim.action_points = (int(ap_after) if ap_after.is_integer()
+                                 else ap_after)
+            self.action_ap_spent += ap_before_action - ap_after
+        ap_after = float(sim.action_points)
+        experience = proto.brain.evaluate(snapshot, opp, choice, outcome)
+        q_direct = tuple(experience.q)
+        kernel_log = proto.chain.advance_kernel(
+            proto.arms.ARM_ORIGINAL_RHC, begin.coordinates, q_direct,
+            self.character, effective_scale, ap_after,
+            snapshot.allowed_axes)
+        activation = proto.arms.activation_from_scene(
+            snapshot, opp.landmark_id, outcome)
+        predicates = tuple(
+            fact.predicate
+            for fact in proto.world.scene_facts(
+                snapshot, opp.landmark_id))
+        predicates += tuple(
+            fact.predicate
+            for fact in proto.world.contact_facts(
+                snapshot, opp.landmark_id, outcome))
+        if abs(outcome.durability_after - landmark.durability) > 1e-9:
+            self.durabilities[opp.landmark_id] = outcome.durability_after
+        endgame_after = self.endgame_reason
+        if (endgame_after is None and outcome.landmark_state == "collapsed"
+                and landmark.has_people):
+            endgame_after = "occupied_landmark_collapsed"
+            self.endgame_reason = endgame_after
+        sim.axis_state = axis_model.AxisState(kernel_log.coordinates_after)
+        self.behavior_counts[action.kind] = repeat_before + 1
+        receipt = proto.chain.Receipt(
+            rule_version=self.config.rule_version,
+            opportunity_id=opp.opportunity_id, scene_id=opp.scene_id,
+            landmark_id=opp.landmark_id, tick=self.scene_index,
+            arm=self.config.arm, snapshot=snapshot, opportunity=opp,
+            pre_coordinates=begin.coordinates,
+            pre_action_points=float(snapshot.action_points),
+            post_coordinates=kernel_log.coordinates_after,
+            post_action_points=ap_after, choice=choice, outcome=outcome,
+
+            experience=experience, q_direct=q_direct,
+            direct_axes=tuple(experience.direct_axes),
+            behavior_family=action.kind, repeat_before=repeat_before,
+            repeat_decay=self.config.repeat_decay,
+            repeat_floor=self.config.repeat_floor,
+            repeat_factor=repeat_factor, scale=self.config.scale,
+            effective_scale=effective_scale,
+            activation_in=activation.inbound,
+            activation_out=activation.outbound,
+            activation_in_sources=tuple(activation.inbound_sources),
+            activation_out_sources=tuple(activation.outbound_sources),
+            predicates=predicates, kernel_log=kernel_log,
+            durability_before=outcome.durability_before,
+            durability_after=outcome.durability_after,
+            landmark_state=outcome.landmark_state,
+            endgame_after=endgame_after)
+        self.receipts.append(receipt)
+        return {
+            "comparison_only": False, "reason": None,
+            "opportunity_id": opp.opportunity_id, "scene_id": opp.scene_id,
+            "landmark_id": opp.landmark_id, "kind": opp.kind,
+            "legal_action_ids": tuple(a.action_id for a in legal),
+            "excluded": tuple(
+                (item.action_id, item.reason) for item in excluded),
+            "choice_action_id": choice.chosen_action_id,
+            "action_kind": action.kind, "q_direct": q_direct,
+            "direct_axes": tuple(experience.direct_axes),
+            "scale": self.config.scale,
+            "effective_scale": effective_scale,
+            "repeat_before": repeat_before,
+            "repeat_factor": repeat_factor,
+            "repeat_decay": self.config.repeat_decay,
+            "repeat_floor": self.config.repeat_floor,
+            "rotation_angle": kernel_log.rotation_angle,
+            "field_weight": kernel_log.field_weight,
+            "activation_in": activation.inbound,
+            "activation_out": activation.outbound,
+            "activation_in_sources": tuple(activation.inbound_sources),
+            "activation_out_sources": tuple(activation.outbound_sources),
+            "predicates": predicates,
+            "grounding": experience.grounding,
+            "step_size": effective_scale,
+            "coordinates_before": begin.coordinates,
+            "coordinates_after": kernel_log.coordinates_after,
+            "effect": q_direct,
+            "applied": tuple(kernel_log.applied_effect),
+            "effect_label": f"{action.kind}·{opp.landmark_id}",
+            "rule_version": self.config.rule_version,
+            "kernel_arm": self.config.arm,
+            "durability_before": outcome.durability_before,
+            "durability_after": outcome.durability_after,
+            "landmark_state": outcome.landmark_state,
+            "endgame_after": endgame_after,
+            "allowed_axes": snapshot.allowed_axes,
+            "action_ap_cost": float(action.ap_cost),
+            "snapshot": snapshot, "opportunity": opp,
+            "choice": choice, "outcome": outcome,
+            "experience": experience,
+        }
+
+
+def _make_sandbox_arm(preset: dict, arm: str, seed: int):
+    traits, character = axis_sandbox_profile(preset)
+    if arm == "simple_add":
+        return SimpleAddArm(traits)
+    return RhcArm(traits, character, seed=seed)
+
+
+def _sandbox_arm_for_sim(sim, arm: str):
+    driver = getattr(sim, "sandbox_driver", None)
+    if driver is not None:
+        return driver
+    traits, character = _sandbox_profile_from_sim(sim)
+    driver = (SimpleAddArm(traits) if arm == "simple_add"
+              else RhcArm(traits, character, seed=0))
+    sim.sandbox_driver = driver
+    return driver
 
 
 # ==================== 行为包（把覆盖实现加载进进程内运行时） ====================
@@ -743,6 +1345,19 @@ def simulate(preset: dict, steps: int, seed: int, profile: dict,
 
 # ==================== 三轴行为模拟（--model axes） ====================
 
+class AxisHistory(list):
+    """三轴模拟历史（list 子类，兼容既有调用方）。
+
+    沙盒报告臂会在实例上附带 ``arm`` 与 ``arm_summary``，供报告输出该臂的
+    独立审计摘要；旧臂不带摘要，行为与普通 list 一致。
+    """
+
+    def __init__(self, rows=(), arm: str = "channel"):
+        super().__init__(rows)
+        self.arm = arm
+        self.arm_summary = None
+
+
 @dataclass
 class AxisSimState:
     """三轴模拟的可变状态：核心 AxisState + 行动点。
@@ -861,10 +1476,191 @@ def _axis_settle(sim, minutes, ap=None):
     return bool(result.ticks)
 
 
+def _axis_channel_direction(params, readout, action_points):
+    """报告事件通道方向：读出位进入 r_in/r_out 响应，AP 通道乘探索深度。
+
+    返回 ``(归一方向, (drive_in, drive_out, drive_ap))``：
+    - 入射读出 ``a_in`` → ``drive_in = -(r_in/3)·a_in``，r_in>0 时压示人/俯视；
+    - 出射读出 ``a_out`` → ``drive_out = (r_out/3)·a_out``，r_out>0 时推接触/俯视；
+    - AP 通道 ``drive_ap = gain · (AP/100) · explore_depth``，沿三轴对角
+      （探索深度正值趋向高坐标、负值趋向低坐标）；俯视取两通道半权 + AP。
+    """
+    a_in, a_out = readout
+    drive_in = -(float(params.inbound_feedback_gain) / 3.0) * a_in
+    drive_out = (float(params.outbound_feedback_gain) / 3.0) * a_out
+    ap_factor = max(0.0, min(1.0, float(action_points) / 100.0))
+    drive_ap = AXIS_AP_CHANNEL_GAIN * ap_factor * float(params.rhc.alpha_a)
+    raw = (drive_out + drive_ap,
+           drive_in + drive_ap,
+           0.5 * (drive_in + drive_out) + drive_ap)
+    normalized, _ = axis_model.normalize_effect(raw)
+    return normalized, (drive_in, drive_out, drive_ap)
+
+
+def _axis_apply_direction(state, direction, step_size):
+    """按给定方向做一步位移：余量饱和 + 单步上限 + 夹取（与内核同口径）。"""
+    before = state.coordinates
+    moved = list(before)
+    for i, amount in enumerate(direction):
+        if abs(amount) < 1e-12:
+            continue
+        coordinate = before[i]
+        if amount > 0:
+            margin = min(1.0, max(
+                0.0, (axis_model.MAX_COORDINATE - coordinate)
+                / axis_model.EDGE_MARGIN))
+        else:
+            margin = min(1.0, max(
+                0.0, (coordinate - axis_model.MIN_COORDINATE)
+                / axis_model.EDGE_MARGIN))
+        displacement = step_size * amount * margin
+        displacement = max(-axis_model.MAX_STEP_DISPLACEMENT,
+                           min(axis_model.MAX_STEP_DISPLACEMENT, displacement))
+        moved[i] = max(axis_model.MIN_COORDINATE, min(
+            axis_model.MAX_COORDINATE, coordinate + displacement))
+    return axis_model.AxisState(tuple(moved))
+
+
+def _axis_channel_step(state, params, readout, step_size, action_points):
+    """通道事件位移：读出位经性格增益生成方向，再叠加 AP 通道。"""
+    direction, drives = _axis_channel_direction(
+        params, readout, action_points)
+    return (_axis_apply_direction(state, direction, step_size),
+            direction, drives)
+
+
+def _axis_expectation_direction(params, readout, action_points):
+    """庸俗期待方向：事件骨架直接映射固定效果向量，再叠加 AP 通道。
+
+    固定向量按 AXIS_VULGAR_GAIN 缩放后与 AP 通道（同通道臂）相加再归一；
+    性格只通过 explore_depth 的 AP 通道与其余事件路径参与，不参与本向量。
+    返回 ``(归一方向, (v_contact, v_exposure, v_regard, drive_ap))``。
+    """
+    _, template = AXIS_VULGAR_EVENTS[tuple(readout)]
+    ap_factor = max(0.0, min(1.0, float(action_points) / 100.0))
+    drive_ap = AXIS_AP_CHANNEL_GAIN * ap_factor * float(params.rhc.alpha_a)
+    scaled = tuple(AXIS_VULGAR_GAIN * float(part) for part in template)
+    raw = (scaled[0] + drive_ap, scaled[1] + drive_ap,
+           scaled[2] + drive_ap)
+    normalized, _ = axis_model.normalize_effect(raw)
+    return normalized, (scaled[0], scaled[1], scaled[2], drive_ap)
+
+
+def _axis_expectation_step(state, params, readout, step_size, action_points):
+    """庸俗期待事件位移。"""
+    direction, drives = _axis_expectation_direction(
+        params, readout, action_points)
+    return (_axis_apply_direction(state, direction, step_size),
+            direction, drives)
+
+
+def _do_axis_sandbox_report_step(sim, events, step_index, phase):
+    """沙盒报告臂单步：直加事实（simple_add）或原解析 RHC（rhc）。
+
+    两臂共用同一沙盒场景时间线（``timeline.build_world_timeline``），AP 口径
+    与其他报告臂一致：进入本函数前已实时扣掉 ``AXIS_REPORT_AP_COST``。
+    """
+    arm = AXIS_REPORT_ARM
+    driver = _sandbox_arm_for_sim(sim, arm)
+    before = sim.axis_state
+    result = driver.step(sim, None)
+    after = sim.axis_state
+    allowed = tuple(result.get("allowed_axes", (True, True, True)))
+    if arm == "simple_add":
+        mode = "simple_add"
+    elif result.get("comparison_only"):
+        mode = "compare"
+    elif all(allowed):
+        mode = axis_model.MODE_NATURAL
+    else:
+        mode = axis_model.MODE_EXCLUSIVE
+    effect = tuple(float(v) for v in result.get("effect", (0.0, 0.0, 0.0)))
+    applied = tuple(float(v) for v in result.get("applied", (0.0, 0.0, 0.0)))
+    rotation_angle = float(result.get("rotation_angle", 0.0) or 0.0)
+    step_size = float(result.get("step_size", 0.0) or 0.0)
+    effect_label = result.get("effect_label") or arm
+    log = {
+        "mode": mode, "normalized_effect": effect,
+        "applied_effect": applied, "rotation_angle": rotation_angle,
+    }
+    if events is not None:
+        parts = destruction_parts((before.coordinates, after.coordinates),
+                                  sim.params, sim.action_points)
+        row = {
+            "step_index": step_index, "phase": phase, "source": "axis_report",
+            "arm": arm, "mode": mode,
+            "effect": effect, "applied": applied, "applied_effect": applied,
+            "effect_label": effect_label, "step_size": step_size,
+            "rotation_angle": rotation_angle,
+            "c": before.coordinates[0], "e": before.coordinates[1],
+            "r": before.coordinates[2],
+            "dc": after.coordinates[0] - before.coordinates[0],
+            "de": after.coordinates[1] - before.coordinates[1],
+            "dr": after.coordinates[2] - before.coordinates[2],
+            "d": parts["d_before"], "dd": parts["dd"],
+            "dd_contact": parts["dd_contact"],
+            "dd_regard": parts["dd_regard"],
+            "gate_out": parts["gate_out"],
+            "action_points": sim.action_points,
+        }
+        for key, value in result.items():
+            if key not in ("snapshot", "opportunity", "choice",
+                           "outcome", "experience"):
+                row[key] = value
+        events.append(row)
+    return log
+
+
 def do_axis_report_step(sim, rng, profile, events, step_index, phase):
-    log = _axis_event(sim, rng, "axis_report", events, step_index, phase)
-    lo, hi = profile["report_cost"]
-    StateService.consume_action_points(sim, rng.randint(lo, hi))
+    """报告步进试跑：每出一条描述先实时扣报告成本，再按当前对照臂推进。
+
+    channel 臂：读出位经 r_in/r_out 生成方向（读出位与步长从同一池抽取）；
+    vulgar 臂：同一读出位映射庸俗期待固定向量（见 ``AXIS_VULGAR_EVENTS``）。
+    两臂均叠加 AP 通道、不经过 RHC 旋转；``AXIS_REPORT_ARM`` 为
+    ``simple_add`` / ``rhc`` 时改由沙盒原型接管报告事件。``profile['report_cost']``
+    不再按整份报告预付。返回轻量日志对象（字段与 ``_axis_event`` 返回的 EventLog 对齐）。
+    """
+    del profile
+    StateService.consume_action_points(sim, AXIS_REPORT_AP_COST)
+    if AXIS_REPORT_ARM in AXIS_SANDBOX_REPORT_ARMS:
+        return _do_axis_sandbox_report_step(sim, events, step_index, phase)
+    readout, readout_label = rng.choice(AXIS_REPORT_READOUTS)
+    step_size = rng.choice(AXIS_STEP_SIZES)
+    before = sim.axis_state
+    if AXIS_REPORT_ARM == "vulgar":
+        after, direction, drives = _axis_expectation_step(
+            before, sim.params, readout, step_size, sim.action_points)
+        event_mode = "vulgar"
+        readout_label = AXIS_VULGAR_EVENTS[tuple(readout)][0]
+    else:
+        after, direction, drives = _axis_channel_step(
+            before, sim.params, readout, step_size, sim.action_points)
+        event_mode = "channel"
+    sim.axis_state = after
+    log = {
+        "mode": event_mode, "normalized_effect": direction,
+        "applied_effect": direction, "rotation_angle": 0.0,
+    }
+    if events is not None:
+        parts = destruction_parts((before.coordinates, after.coordinates),
+                                  sim.params, sim.action_points)
+        events.append({
+            "step_index": step_index, "phase": phase, "source": "axis_report",
+            "mode": event_mode, "effect": tuple(direction),
+            "applied": tuple(direction), "applied_effect": tuple(direction),
+            "effect_label": readout_label, "step_size": step_size,
+            "rotation_angle": 0.0,
+            "c": before.coordinates[0], "e": before.coordinates[1],
+            "r": before.coordinates[2],
+            "dc": after.coordinates[0] - before.coordinates[0],
+            "de": after.coordinates[1] - before.coordinates[1],
+            "dr": after.coordinates[2] - before.coordinates[2],
+            "d": parts["d_before"], "dd": parts["dd"],
+            "dd_contact": parts["dd_contact"], "dd_regard": parts["dd_regard"],
+            "gate_out": parts["gate_out"],
+            "action_points": sim.action_points,
+            "readout": tuple(readout), "channel_drives": drives,
+        })
     return log
 
 
@@ -894,15 +1690,22 @@ def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
                   events: Optional[list] = None):
     """三轴模拟：返回 history；每步一条 dict。与旧 simulate 平级，互不调用。
 
-    时间口径：一个模拟步对应一次推进（报告一次、副本一段、闲置一分钟拍）。
-    副本 5~12 段逐段跨步执行；回落统一由 settle_idle 的分钟拍承担，行动点
-    只经门控权重影响方向，不再追加额外回落拍。
-    随机种子按 ``seed:key`` 派生，避免同种子下各预设共用同一条事件序列、
-    把一次抽样偏置放大成全体同向漂移。
+    时间口径：一个模拟步对应一次推进（报告一条描述 / 副本一段 / 闲置一分钟拍）。
+    报告步进按 ``AXIS_PHASE_WEIGHTS`` 占 ``AXIS_REPORT_EVENT_SHARE``（试跑 50%），
+    走报告事件（``AXIS_REPORT_ARM`` 选通道臂、庸俗期待臂或沙盒直加/RHC 臂；
+    每条实时扣 AP）；副本段与地标切换仍走原向量 + RHC 路径。副本 5~12 段逐段
+    跨步执行；回落统一由 settle_idle 的分钟拍承担。随机种子按 ``seed:key`` 派生，
+    避免同种子下各预设共用同一条事件序列、把一次抽样偏置放大成全体同向漂移。
     """
     rng = random.Random(f"{seed}:{preset['key']}")
     sim, _ = make_axis_sim(preset)
-    history = []
+    driver = None
+    if AXIS_REPORT_ARM in AXIS_SANDBOX_REPORT_ARMS:
+        history = AxisHistory(arm=AXIS_REPORT_ARM)
+        driver = _make_sandbox_arm(preset, AXIS_REPORT_ARM, seed)
+        sim.sandbox_driver = driver
+    else:
+        history = []
     prev_coords = sim.axis_state.coordinates
     dungeon_left = 0
     for i in range(steps):
@@ -918,8 +1721,8 @@ def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
                 do_axis_dungeon_segment(sim, rng, events, i, phase)
                 dungeon_left -= 1
             else:
-                phase = rng.choices(list(PHASE_WEIGHTS),
-                                    weights=PHASE_WEIGHTS.values())[0]
+                phase = rng.choices(list(AXIS_PHASE_WEIGHTS),
+                                    weights=AXIS_PHASE_WEIGHTS.values())[0]
                 if phase == PHASE_REPORT:
                     do_axis_report_step(sim, rng, profile, events, i, phase)
                     if rng.random() < 0.15:
@@ -949,6 +1752,8 @@ def simulate_axes(preset: dict, steps: int, seed: int, profile: dict,
             "neg_evolved": neg_evolved,
         })
         prev_coords = coords
+    if driver is not None:
+        history.arm_summary = driver.summary()
     return history
 
 
@@ -1601,6 +2406,78 @@ def write_report(results, out_dir: Path, args, profile_key: str,
     return out
 
 
+def _counts_text(counts: dict) -> str:
+    if not counts:
+        return "—"
+    return "、".join(
+        f"{key} {value}"
+        for key, value in sorted(counts.items(),
+                                 key=lambda item: (-item[1], str(item[0]))))
+
+
+def _sandbox_report_arm_lines(results) -> list:
+    """沙盒报告臂的独立汇总表；旧臂无摘要时返回空。"""
+    if AXIS_REPORT_ARM not in AXIS_SANDBOX_REPORT_ARMS:
+        return []
+    summaries = [getattr(history, "arm_summary", None)
+                 for _, history, _ in results]
+    if all(summary is None for summary in summaries):
+        return []
+    lines = []
+    if AXIS_REPORT_ARM == "simple_add":
+        lines += ["", "## 沙盒直加臂汇总（报告步进）", "",
+                  "> 事实谓词来自共享沙盒场景时间线；增量 = 极性 × 性格增益 × 尺度 × 0.25，"
+                  "单轴夹取，禁用轴先屏蔽；不构造 q、不走 RHC。",
+                  "",
+                  "| 角色 | 事实数 | 谓词分布 | 通道分布 | 三轴累计实际增量 | 屏蔽数 |",
+                  "|---|---|---|---|---|---|"]
+        for (preset, _, _), summary in zip(results, summaries):
+            if not summary:
+                continue
+            axis = summary.get("axis_applied", (0.0, 0.0, 0.0))
+            lines.append(
+                f"| {_preset_ident(preset)} | {summary.get('facts', 0)} "
+                f"| {_counts_text(summary.get('predicates', {}))} "
+                f"| {_counts_text(summary.get('channels', {}))} "
+                f"| ({axis[0]:+.2f}/{axis[1]:+.2f}/{axis[2]:+.2f}) "
+                f"| {summary.get('masked', 0)} |")
+        return lines
+
+    lines += ["", "## 沙盒 RHC 臂汇总（报告步进）", ""]
+    first = next((summary for summary in summaries if summary), None)
+    if first:
+        lines += [
+            f"> 规则版本 `{first.get('rule_version', '')}`，内核臂 "
+            f"`{first.get('kernel_arm', '')}`，尺度 {first.get('scale', 0):g}，"
+            f"重复衰减 {first.get('repeat_decay', 0):g}/下限 "
+            f"{first.get('repeat_floor', 0):g}；合法项不足 2 时只比较不行动。",
+            ""]
+    lines += [
+        "| 角色 | 结算 | 仅比较 | 仅比较原因 | 行为分布 | 选择分布 | "
+        "直接轴计数(接/示/俯) | 激活(单/双/无) | 重复折减 | 最大转角(°) | "
+        "最大场权 | 终局 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for (preset, _, _), summary in zip(results, summaries):
+        if not summary:
+            continue
+        direct = summary.get("direct_axes", (0, 0, 0))
+        activation = summary.get("activation", {})
+        lines.append(
+            f"| {_preset_ident(preset)} | {summary.get('settled', 0)} "
+            f"| {summary.get('comparison_only', 0)} "
+            f"| {_counts_text(summary.get('comparison_reasons', {}))} "
+            f"| {_counts_text(summary.get('behaviors', {}))} "
+            f"| {_counts_text(summary.get('choices', {}))} "
+            f"| ({direct[0]}/{direct[1]}/{direct[2]}) "
+            f"| ({activation.get('single', 0)}/"
+            f"{activation.get('dual', 0)}/{activation.get('none', 0)}) "
+            f"| {summary.get('repeat_decayed', 0)} "
+            f"| {summary.get('max_rotation_deg', 0.0):.2f} "
+            f"| {summary.get('max_field_weight', 0.0):.2f} "
+            f"| {summary.get('endgame_reason') or '—'} |")
+    return lines
+
+
 def write_report_axes(results, out_dir: Path, args, profile_key: str,
                       pack: Optional[BehaviorPackInfo] = None) -> Path:
     profile = AP_PROFILES[profile_key]
@@ -1619,26 +2496,96 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
             warned.append(f"- {preset['name']}：" + "；".join(warnings))
     warn_block = (["## 参数校验提示", ""] + warned + [""] ) if warned else []
 
-    ed_note = ("角色 explore_depth 写入 RHC 轴向分量 alpha_a，"
-               "正值趋向高坐标、负值趋向低坐标")
+    if AXIS_REPORT_ARM == "simple_add":
+        ed_note = ("非报告事件把角色 explore_depth 写入 RHC 轴向分量 alpha_a；"
+                   "simple_add 报告臂不经过 RHC 场，探索深度不参与直加位移")
+    elif AXIS_REPORT_ARM == "rhc":
+        ed_note = ("非报告事件与沙盒 RHC 报告臂把角色 explore_depth 写入 RHC "
+                   "轴向分量 alpha_a（螺旋场），报告步的 AP 只进入反馈权重")
+    else:
+        ed_note = ("非报告事件把角色 explore_depth 写入 RHC 轴向分量 alpha_a；"
+                   "报告事件改为 AP 通道 = (AP/100) × explore_depth 沿对角轴乘算")
+    if AXIS_REPORT_ARM == "vulgar":
+        arm_note = ("- **本轮试跑（庸俗期待臂 vulgar）**：报告步进事件按固定期望"
+                    "向量演化，占事件 "
+                    f"{AXIS_REPORT_EVENT_SHARE:.0%}；其余副本/地标事件仍走原向量 + RHC")
+        event_note = (
+            "- 报告事件（庸俗期待演化指令：条件→固定向量，符号不来自性格）："
+            + "；".join(
+                f"{label}→({vec[0]:+.0f},{vec[1]:+.0f},{vec[2]:+.0f})"
+                for _, (label, vec) in AXIS_VULGAR_EVENTS.items())
+            + f"；四类均衡抽取，向量×{AXIS_VULGAR_GAIN:g} 后叠加 AP 通道再归一；"
+            "不经过 RHC 旋转；每出一条描述先实时扣 "
+            f"{AXIS_REPORT_AP_COST} AP 再结算")
+        ap_note = (f"- AP 通道：gain={AXIS_AP_CHANNEL_GAIN:g} × (AP/100) × explore_depth，"
+                   "沿三轴对角（三轴同加）；"
+                   "性格仅经 AP 通道（explore_depth）与非报告事件参与")
+    elif AXIS_REPORT_ARM == "simple_add":
+        arm_note = ("- **本轮试跑（沙盒直加臂 simple_add）**：报告步进事件由沙盒"
+                    "地标事实直加取代，占事件 "
+                    f"{AXIS_REPORT_EVENT_SHARE:.0%}；其余副本/地标事件仍走原向量 + RHC")
+        event_note = (
+            "- 报告事件（沙盒事实 → 直加谓词，不构造 q、不走 RHC、无固定期待向量）："
+            "共用沙盒场景时间线 `build_world_timeline`；谓词 `beheld_enter`（被看情境→示人）、"
+            "`contact_effect`/`contact_resisted`（接触损坏/被扛住→接触）、"
+            "`occupants_above`/`occupied_structure_damaged`（含人地标→俯视）；"
+            "增量 = 极性 × 性格增益 × 尺度 × 0.25，单轴夹取、禁用轴先屏蔽；"
+            f"每报告步先实时扣 {AXIS_REPORT_AP_COST} AP 再结算")
+        ap_note = ("- AP：simple_add 的位移不读取 AP（直加只看事实谓词、性格增益与尺度）；"
+                   "AP 仅随报告步进/非报告事件变化，并参与非报告事件的 RHC 路径；"
+                   "角色浅层特质由影子表 r_in/r_out/基线/探索深度映射，"
+                   "不新增表字段")
+    elif AXIS_REPORT_ARM == "rhc":
+        arm_note = ("- **本轮试跑（沙盒 RHC 臂 rhc）**：报告步进事件由沙盒比较链"
+                    "取代，占事件 "
+                    f"{AXIS_REPORT_EVENT_SHARE:.0%}；其余副本/地标事件仍走原向量 + RHC")
+        event_note = (
+            "- 报告事件（沙盒场景机会 → 选择 → 世界结算一次 → 评价 q → 原解析 RHC）："
+            "共用沙盒场景时间线 `build_world_timeline`；机会按 `scene:landmark:kind` "
+            "派生并去重，合法项不足 2 时只比较不行动；世界随机流按机会 ID 派生；"
+            "重复折减按行为族累计，默认 `ARM_ORIGINAL_RHC`（`abs_torque=False`）；"
+            f"每报告步先实时扣 {AXIS_REPORT_AP_COST} AP，再以扣后 AP 送入内核")
+        ap_note = (f"- AP：每报告步统一先实时扣 {AXIS_REPORT_AP_COST} AP 报告成本；"
+                   "选中动作再按沙盒链扣 `action_ap_cost`（记入事件审计字段），"
+                   "扣后 AP 送入 RHC 反馈权重；"
+                   "角色浅层特质由影子表 r_in/r_out/基线/探索深度映射，不新增表字段")
+    else:
+        arm_note = ("- **本轮试跑（描述通道臂 channel）**：报告步进事件按描述通道"
+                    f"解释，占事件 {AXIS_REPORT_EVENT_SHARE:.0%}；"
+                    "其余副本/地标事件仍走原向量 + RHC")
+        event_note = (
+            f"- 报告事件：读出 (入射, 出射) 四类均衡（"
+            f"{', '.join(label for _, label in AXIS_REPORT_READOUTS)}）；"
+            "r_in/r_out 直接按增益生成方向（r_in>0 压示人/俯视、r_out>0 推接触/俯视）；"
+            "不经过 RHC 旋转；每出一条描述先实时扣 "
+            f"{AXIS_REPORT_AP_COST} AP 再结算")
+        ap_note = (f"- AP 通道：gain={AXIS_AP_CHANNEL_GAIN:g} × (AP/100) × explore_depth，"
+                   "沿三轴对角；俯视取入射/出射半权 + AP")
     lines = ["# 三轴状态模型影子模拟报告", "",
-             "- 内核模型：RHC 采纳配置（唯一口径，无对照臂命令行开关；"
-             "off / abs 对照参数仅供内核开发期 Python 引用）",
-             f"- 探索深度：{ed_note}",
-             "- 性格数据来源：`developer_tools/axis_personalities.py`（影子表，非游戏 CSV），"
-             "参数经 `StateService.axis_params_from_personality` 机械迁移后人工微调",
-             "- 事件效果：**正负成对占位向量**（零均值；单轴/双轴推拉，非真实语料标注），"
+             arm_note,
+             event_note,
+             ap_note,
+             "- 非报告事件效果：**正负成对占位向量**（零均值；单轴/双轴推拉，非真实语料标注），"
              "`natural`/`exclusive` 按 25% 抽样；不代表真实手感",
-             f"- 消耗习惯：{profile['label']}（报告 {profile['report_cost']} 点/次，"
+             f"- 消耗习惯：{profile['label']}（报告事件 {AXIS_REPORT_AP_COST} 点/条实时扣，"
+             f"原报告成本 {profile['report_cost']} 点/次暂不用于报告步进；"
              f"副本 {profile['dungeon_cost']} 点/次，"
              f"每步回复 {profile['per_step_recovery']} 点）",
              f"- 预设构成：{source_summary}，共 {len(results)} 条",
              f"- 模拟步数：{args.steps}，随机种子：{args.seed}",
              f"- 离线块：每 {OFFLINE_INTERVAL} 步插入 {OFFLINE_BLOCK} 步",
-             "- 时间口径：一个模拟步 = 一次推进（报告一次 / 副本一段 / 闲置一分钟拍），"
+             "- 时间口径：一个模拟步 = 一次推进（报告一条描述 / 副本一段 / 闲置一分钟拍），"
              "副本 5~12 段逐段跨步执行",
-             "- 行为构成（空闲步抽新动作）：报告步进 45%（含 15% 地标切换）、"
-             "副本演化 30%、闲置衰减 25%；行动点只经门控权重影响方向，不再追加额外回落拍",
+             "- 行为构成（空闲步抽新动作，离线块除外）："
+             f"报告步进 {AXIS_PHASE_WEIGHTS[PHASE_REPORT]:.1%}（含 15% 地标切换）、"
+             f"副本演化 {AXIS_PHASE_WEIGHTS[PHASE_DUNGEON]:.1%}、"
+             f"闲置衰减 {AXIS_PHASE_WEIGHTS[PHASE_IDLE]:.1%}；"
+             "报告事件实时扣 AP / 非报告事件仍按原 AP 规则",
+             "- 内核模型（非报告事件）：RHC 采纳配置（唯一口径，无对照臂命令行开关；"
+             "off / abs 对照参数仅供内核开发期 Python 引用）",
+             f"- 探索深度：{ed_note}",
+             "- 性格数据来源：`developer_tools/axis_personalities.py`（影子表，非游戏 CSV），"
+             "参数经 `StateService.axis_params_from_personality` 机械迁移后人工微调",
              ""]
     lines += pack_report_lines(pack)
     lines += warn_block
@@ -1658,6 +2605,8 @@ def write_report_axes(results, out_dir: Path, args, profile_key: str,
             f"| {dest['net_delta']:+.2f} | {dest['contact_contrib']:+.2f} "
             f"| {dest['regard_contrib']:+.2f} | {last['gate_out']:.2f} "
             f"| {_axis_params_title(preset)} | {verdict} |")
+
+    lines += _sandbox_report_arm_lines(results)
 
     # 图样诊断：RHC 的目标是让角色走出不同形状，而不是只平移同一图样
     lines += ["", "## 图样诊断（接触×俯视）", "",
@@ -1905,13 +2854,29 @@ def plot_trajectory_axes(preset, events, out_dir: Path, profile: dict,
 def write_trajectory_report_axes(results, out_dir: Path, args, profile_key: str,
                                  pack: Optional[BehaviorPackInfo] = None) -> Path:
     profile = AP_PROFILES[profile_key]
+    if AXIS_REPORT_ARM == "simple_add":
+        report_note = (
+            "- 报告步进事件为沙盒直加臂试跑（地标事实谓词 → 极性×性格增益×尺度，"
+            f"单轴直加，每报告步实时扣 {AXIS_REPORT_AP_COST} AP）；"
+            "其余事件效果为**正负成对的占位向量**（零均值，非真实语料标注）")
+    elif AXIS_REPORT_ARM == "rhc":
+        report_note = (
+            "- 报告步进事件为沙盒 RHC 臂试跑（沙盒场景机会 → 选择/结算/评价 q → "
+            "原解析 RHC，重复折减按行为族；每报告步实时扣 "
+            f"{AXIS_REPORT_AP_COST} AP）；"
+            "其余事件效果为**正负成对的占位向量**（零均值，非真实语料标注）")
+    else:
+        report_note = (
+            "- 报告步进事件为描述通道试跑（读出位 + AP 通道，每描述实时扣 "
+            f"{AXIS_REPORT_AP_COST} AP）；"
+            "其余事件效果为**正负成对的占位向量**（零均值，非真实语料标注）")
     lines = ["# 三轴短步数坐标移动轨迹报告", "",
              f"- 消耗习惯：{profile['label']}",
              f"- 预设：{'、'.join(_preset_ident(p) for p, _ in results)}",
              f"- 模拟步数：{args.trajectory}，随机种子：{args.seed}",
              f"- 行为包：{pack.label if pack else '（未加载，走核心默认实现）'}",
-             "- 事件效果为**正负成对的占位向量**（零均值，非真实语料标注）；mode 为 natural/exclusive",
-             "- 一个模拟步 = 一次推进（副本一段占一步）",
+             report_note,
+             "- 一个模拟步 = 一次推进（副本一段占一步，报告一步一条描述）",
              "",
              "- Δd 按「先动接触、再动俯视」拆分，两段之和严格等于净 Δd；"
              "出射门控取自事件前 d（d 越高 out 权重越大）",
@@ -1960,12 +2925,77 @@ def write_trajectory_report_axes(results, out_dir: Path, args, profile_key: str,
             f"| {sum(1 for a in angles if a > 1.0) / len(angles):.0%} "
             f"| {sum(cosines) / len(cosines):.3f} "
             f"| {sum(1 for e in events if e['mode'] == 'exclusive') / len(events):.0%} |")
+
+    if AXIS_REPORT_ARM in AXIS_SANDBOX_REPORT_ARMS:
+        arm_events = [
+            (preset, e) for preset, events in results for e in events
+            if e.get("arm") == AXIS_REPORT_ARM]
+        if AXIS_REPORT_ARM == "simple_add":
+            lines += [
+                "", "## 沙盒直加臂逐事件明细", "",
+                "| 事件 | 角色 | 步 | 场景 | 地标 | 谓词 | 通道 | 轴 | 极性 | "
+                "增益 | 尺度 | 原始增量 | 策略增量 | 实际增量 | 屏蔽 |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+            for n, (preset, e) in enumerate(arm_events, 1):
+                lines.append(
+                    f"| {n} | {_preset_ident(preset)} | {e['step_index']} "
+                    f"| {e.get('scene_id') or '—'} "
+                    f"| {e.get('landmark_id') or '—'} "
+                    f"| {e.get('predicate') or '—'} "
+                    f"| {e.get('channel') or '—'} "
+                    f"| {e.get('axis_name') or '—'} "
+                    f"| {e.get('polarity', 0):+d} "
+                    f"| {e.get('gain', 0.0):+.3f} "
+                    f"| {e.get('scale', 0.0):.3f} "
+                    f"| {e.get('raw_delta', 0.0):+.4f} "
+                    f"| {e.get('capped_delta', 0.0):+.4f} "
+                    f"| {e.get('applied_delta', 0.0):+.4f} "
+                    f"| {'是' if e.get('masked') else '否'} |")
+        elif AXIS_REPORT_ARM == "rhc":
+            lines += [
+                "", "## 沙盒 RHC 臂逐事件明细", "",
+                "| 事件 | 角色 | 步 | 场景 | 地标 | 机会 | 约束 | 选择 | q(c,e,r) | "
+                "直接轴 | 有效尺度 | 重复(前/因子) | 激活(入/出) | 落地 | "
+                "耐久(前→后) | 地标状态 | 终局 |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+            for n, (preset, e) in enumerate(arm_events, 1):
+                q = "/".join(f"{float(v):+.2f}"
+                             for v in e.get("q_direct", (0.0, 0.0, 0.0)))
+                direct = "/".join(
+                    AXIS_LABELS[i] for i in e.get("direct_axes", ())
+                    if 0 <= i < len(AXIS_LABELS)) or "—"
+                legal = "/".join(e.get("legal_action_ids", ())) or "—"
+                excluded = "；".join(
+                    f"{action_id}:{reason}"
+                    for action_id, reason in e.get("excluded", ())) or "—"
+                if e.get("durability_before") is None:
+                    durability = "—"
+                else:
+                    durability = (f"{e['durability_before']:.2f}→"
+                                  f"{e.get('durability_after', 0.0):.2f}")
+                state = e.get("action_kind") or e.get("reason") or "—"
+                lines.append(
+                    f"| {n} | {_preset_ident(preset)} | {e['step_index']} "
+                    f"| {e.get('scene_id') or '—'} "
+                    f"| {e.get('landmark_id') or '—'} "
+                    f"| {e.get('opportunity_id') or '—'} "
+                    f"| 合法 {legal}；排除 {excluded} "
+                    f"| {e.get('choice_action_id') or '—'} | {q} | {direct} "
+                    f"| {e.get('effective_scale', 0.0):.3f} "
+                    f"| {e.get('repeat_before', 0)}/"
+                    f"{e.get('repeat_factor', 1.0):.2f} "
+                    f"| {e.get('activation_in', 0.0):.0f}/"
+                    f"{e.get('activation_out', 0.0):.0f} "
+                    f"| {e.get('grounding') or '—'} | {durability} "
+                    f"| {e.get('landmark_state') or state} "
+                    f"| {e.get('endgame_after') or '—'} |")
     out = out_dir / "trajectory.md"
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
 
 
 def main():
+    global AXIS_REPORT_ARM
     parser = argparse.ArgumentParser(
         description="演化模型退化模拟（三轴 2.x / 旧两轴；默认性格表；可加载行为包）",
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1983,6 +3013,13 @@ def main():
     parser.add_argument("--profile", type=str, default="both",
                         choices=list(AP_PROFILES) + ["both"],
                         help="行动点消耗习惯（both=两种都跑并分目录输出）")
+    parser.add_argument("--report-arm", type=str, default=AXIS_REPORT_ARM,
+                        choices=AXIS_REPORT_ARMS,
+                        help="报告事件推进臂：channel=读出位经性格增益 / "
+                             "vulgar=庸俗期待固定向量 / "
+                             "simple_add=沙盒地标事实简单加算 / "
+                             "rhc=沙盒场景机会→选择/结算/评价→原解析 RHC"
+                             "（默认 channel）")
     parser.add_argument("--trajectory", type=int, default=0,
                         help="短步数轨迹模式：每角色模拟指定步数，逐事件输出"
                              "坐标移动路径图与逐步数据表（0=关闭）")
@@ -2008,11 +3045,16 @@ def main():
         print_catalog()
         return
 
+    AXIS_REPORT_ARM = args.report_arm
     axes_mode = args.model == MODEL_AXES
     if axes_mode:
         bias = check_axis_effect_pool()
         print(f"[axes] 效果池零均值校验通过，期望向量=({bias[0]:+.3f}, "
               f"{bias[1]:+.3f}, {bias[2]:+.3f})")
+        print(f"[axes] 报告事件对照臂：{AXIS_REPORT_ARM}")
+        if AXIS_REPORT_ARM in AXIS_SANDBOX_REPORT_ARMS:
+            print(f"[axes] 报告步进已切换为沙盒臂 {AXIS_REPORT_ARM}"
+                  "（共享 build_world_timeline 场景序列）")
     if axes_mode:
         presets = select_axis_presets(args.only)
         for preset in presets:
@@ -2041,7 +3083,8 @@ def main():
                     else [args.profile])
     out_root = args.out / pack.tag if pack else args.out
     if axes_mode:
-        out_root = out_root / "axes"
+        out_root = out_root / ("axes" if AXIS_REPORT_ARM == "channel"
+                               else f"axes_{AXIS_REPORT_ARM}")
 
     print(f"\n[{args.model}] 预设 {len(presets)} 条："
           + "、".join(_preset_ident(p) for p in presets))

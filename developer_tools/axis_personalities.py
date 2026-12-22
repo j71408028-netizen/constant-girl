@@ -2,7 +2,7 @@
 """三轴默认性格影子表（2.x，供 evolution_dump.py 后续接入）。
 
 本表由 ``StateService.axis_params_from_personality`` 对旧性格表机械迁移而来
-（见 .workbuddy/next-version/axis-model-design.md §7），再经人工微调。
+（见 .workbuddy/next-version/axis/axis-model-design.md §7），再经人工微调。
 它不进 ``data/``，不改 ``Personality`` 的字段，也不影响现行两轴路径；
 只作为三轴模型影子验证的性格数据源。
 
