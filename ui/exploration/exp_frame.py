@@ -1,5 +1,4 @@
 # ui/exploration/exp_frame.py
-import math
 
 import ui.ctk.dialogs
 
@@ -26,7 +25,7 @@ from ui.ctk.theme import (
 from ui.ctk import fonts as ui_fonts
 from core.models import CharacterSnapshot
 from services.exploration.context import ExplorationContext
-from services.exploration.axis_explore import ExplorationBudget
+from services.exploration.axis_explore import ExplorationBudget, WORLD_SWITCH_AP, estimate_cost, move_cost
 from services.axis_track import is_axis_track
 from core.address_model import world_of, distance_interval_m, format_addr
 
@@ -786,7 +785,7 @@ class _StuckRelocateDialog(BaseDialog):
                           fg_color="transparent", border_width=1, border_color=EXP_OK,
                           text_color=EXP_OK, hover_color=EXP_OK_HOVER).pack(side='left', padx=(0, 8))
         if self.options.get("worlds"):
-            ctk.CTkButton(btn_frame, text="🌍 切换维度（125 AP）", width=200,
+            ctk.CTkButton(btn_frame, text=f"🌍 切换维度（约 {self._estimate(WORLD_SWITCH_AP)} AP）", width=200,
                           font=ui_fonts.ui_font(12), command=self._apply_world_switch,
                           fg_color="transparent", border_width=1,
                           border_color=EXP_DUNGEON, text_color=EXP_DUNGEON,
@@ -813,7 +812,7 @@ class _StuckRelocateDialog(BaseDialog):
             if interval is None:
                 return f"{base}　（跨维度，请用「切换维度」）"
             nearest, farthest = interval
-            cost = self._move_cost(farthest)
+            cost = self._estimate(move_cost(farthest, self.state.height))
             if nearest == farthest:
                 dist_text = (f"{nearest / 1000:.1f} 千米" if nearest >= 10000
                              else f"{nearest:.0f} 米")
@@ -821,11 +820,11 @@ class _StuckRelocateDialog(BaseDialog):
                 hi = (f"{farthest / 1000:.1f} 千米" if farthest >= 10000
                       else f"{farthest:.0f} 米")
                 dist_text = f"0–{hi}（定位精度）"
-            return f"{base}　距离 {dist_text}　-{cost} AP"
+            return f"{base}　距离 {dist_text}　约 -{cost} AP"
         return f"{base}　（锚定位置，0 AP）"
 
-    def _move_cost(self, distance_meters: float) -> int:
-        return max(1, int(math.ceil(0.05 * distance_meters / max(0.01, self.state.height))))
+    def _estimate(self, nominal):
+        return estimate_cost(self.state.personality, nominal)
 
     def _apply_move(self):
         if not self.combo or not self._entries:
@@ -835,16 +834,16 @@ class _StuckRelocateDialog(BaseDialog):
         if it is None:
             return
         interval = (distance_interval_m(self.state.position, it["address"])
-                    if self.state.position else None)
+                    if self.state.position else (0, 0))
         if interval is None:
             ui.ctk.dialogs.showerror("无法直接前往", "该地址与角色位置不在同一维度，请使用「切换维度」。")
             return
-        cost = self._move_cost(interval[1])
-        if not self.state_service.consume_action_points(self.state, cost):
+        cost = move_cost(interval[1], self.state.height) if self.state.position else 0
+        if not self.axis and cost and not self.state_service.consume_action_points(self.state, cost):
             ui.ctk.dialogs.showerror(
                 "行动点数不足",
-                f"前往该地址需要 {cost} 行动点数，当前仅剩 {self.state.action_points}。\n"
-                + ("本次探索已取消，未扣费。" if self.axis else "无法切换时将进入负向演化。"))
+                f"前往该地址预计需要 {self._estimate(cost)} 行动点数，当前仅剩 {self.state.action_points}。\n"
+                "无法切换时将进入负向演化。")
             self._close_with(None)
             return
         self._close_with({"kind": "address", "address": it["address"]})
@@ -863,11 +862,11 @@ class _StuckRelocateDialog(BaseDialog):
         if anchor is None:
             ui.ctk.dialogs.showerror("无法切换维度", "目标维度内没有已注册地标可作为落脚点。")
             return
-        if not self.state_service.consume_action_points(self.state, 125):
+        if not self.axis and not self.state_service.consume_action_points(self.state, WORLD_SWITCH_AP):
             ui.ctk.dialogs.showerror(
                 "行动点数不足",
-                f"切换维度需要 125 行动点数，当前仅剩 {self.state.action_points}。\n"
-                + ("本次探索已取消，未扣费。" if self.axis else "无法切换时将进入负向演化。"))
+                f"切换维度预计需要 {self._estimate(WORLD_SWITCH_AP)} 行动点数，当前仅剩 {self.state.action_points}。\n"
+                "无法切换时将进入负向演化。")
             self._close_with(None)
             return
         self._close_with({"kind": "world", "address": anchor})

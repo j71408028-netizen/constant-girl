@@ -3,6 +3,9 @@
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from random import Random
+from math import ceil
+
+from core.address_model import distance_interval_m, world_of
 
 from core.axis_action import Mind, Target, run_exploration, observe
 from core.axis_model import AxisState
@@ -12,6 +15,33 @@ from core.shallow_layer import exposure_unlock_prob, traits_from_personality, ef
 from services.axis_track import axis_projection
 from services.exposure_lock import ExposureLockState
 from services.exploration.quips import comparison_lines
+
+
+WORLD_SWITCH_AP = 125
+
+
+def move_cost(distance_meters, height):
+    return max(1, ceil(0.05 * distance_meters / max(0.01, height)))
+
+
+def travel_quote(state, decision):
+    """返回单段名义费用，无法按所选方式到达时返回 None。"""
+    target = decision.get("address")
+    if not target or not world_of(target):
+        return None
+    kind = decision.get("kind", "address")
+    if kind == "world":
+        return WORLD_SWITCH_AP if world_of(state.position) != world_of(target) else None
+    if kind != "address":
+        return None
+    if not state.position:
+        return 0
+    interval = distance_interval_m(state.position, target)
+    return move_cost(interval[1], state.height) if interval is not None else None
+
+
+def estimate_cost(personality, nominal):
+    return effective_action_point_cost(traits_from_personality(personality), nominal)
 
 
 @dataclass(frozen=True)
@@ -26,7 +56,7 @@ class ExplorationBudget:
 
     def estimate(self, personality):
         """按内置耐受规则预估，实际扣费仍由状态服务的行为钩子决定。"""
-        return effective_action_point_cost(traits_from_personality(personality), self.nominal_ap)
+        return estimate_cost(personality, self.nominal_ap)
 
 
 def _mind(core, runtime):

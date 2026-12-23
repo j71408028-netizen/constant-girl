@@ -333,6 +333,54 @@ with TemporaryDirectory() as folder:
           cancelled is None and before_cancel == asdict(loaded)
           and disk_before == asdict(cat.character_repo.load("one")))
 
+    from services.exploration.axis_explore import travel_quote, estimate_cost
+
+    origin, mid, end = ("10000_100_10@W-" + part for part in ("A", "B", "B-C"))
+    route = replace(loaded, position=origin, action_points=300)
+    cat.character_repo.save(route)
+    stuck = {"stuck": {"reason": "no_reachable"}}
+    empty = {"stuck": None, "chosen": [], "position": end}
+    seen = []
+
+    def choose(snapshot, *_):
+        seen.append((snapshot.position, snapshot.action_points))
+        destination = mid if snapshot.position == origin else end
+        snapshot.action_points = 0
+        return {"kind": "address", "address": destination}
+
+    with patch.object(ctx._arbiter, "arbitrate", side_effect=[stuck, stuck, empty]):
+        moved = ctx.explore_axis(route, "route", resolve_stuck=choose)
+    first, second = [estimate_cost(route.personality, travel_quote(
+        replace(route, position=start), {"address": target}))
+        for start, target in ((origin, mid), (mid, end))]
+    available = moved["action_points_before"] - moved["exploration_cost"]
+    check("连续移动逐段扣费，最终等待也保留落点和实际余额",
+          seen == [(origin, available), (mid, available - first)]
+          and moved["travel_cost"] == first + second and not moved["actions"]
+          and moved["action_points"] == route.action_points == available - first - second
+          and route.position == end and ctx.explore_axis(ctx.load_character_state("one"), "route") == moved)
+
+    for dest in (None, {"address": "Other"}, {"kind": "world", "address": "Other"}):
+        trial = replace(route, action_points=first)
+        cat.character_repo.save(trial)
+        baseline = asdict(trial)
+        disk = asdict(cat.character_repo.load("one"))
+        with patch.object(ctx._arbiter, "arbitrate", return_value=stuck):
+            result = ctx.explore_axis(trial, "rollback", consume_points=False,
+                                      resolve_stuck=Mock(side_effect=[{"address": mid}, dest]))
+        check("改址后取消、跨维度方式错误或余款不足均不提交",
+              result is None and asdict(trial) == baseline
+              and asdict(cat.character_repo.load("one")) == disk)
+
+    cat.character_repo.save(route)
+    switch = {"kind": "world", "address": "Other"}
+    quoted = estimate_cost(route.personality, travel_quote(route, switch))
+    with patch.object(ctx._arbiter, "arbitrate", side_effect=[stuck, empty]):
+        switched = ctx.explore_axis(route, "switch", consume_points=False,
+                                    resolve_stuck=lambda *_: switch)
+    check("免费探索仍单独结算切换维度", switched["travel_cost"] == quoted > 0
+          and route.position == switch["address"] and not switched["exploration_cost"])
+
 from core.axis_action import Mind, Target, explore, observe
 
 mind = Mind(1., 4., .9, .9, .9, 1.)

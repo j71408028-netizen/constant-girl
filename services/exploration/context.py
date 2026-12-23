@@ -269,7 +269,8 @@ class ExplorationContext:
         world_mismatch）时的决策回调。回调签名 (state, stuck, ctx) -> dict 或 None：
           - 返回 {"kind": "address", "address": 完整地址}：角色移动到该地址；
           - 返回 {"kind": "world", "address": 完整地址}：角色切换到该维度地址；
-          - 返回 None：角色拒绝切换 → 进入负向演化并取消本次报告。
+          - 返回 None：取消本次报告，旧轨进入负向演化。
+        新轨回调仅选择目的地，各段移动由探索服务在同一工作副本扣费。
         """
         if isinstance(source, CharacterSnapshot):
             state = source
@@ -435,18 +436,25 @@ class ExplorationContext:
                 work, budget.nominal_ap)):
             return None
         migrate_snapshot_for_axis(work)
+        after_exploration = work.action_points
         runtime = replace(AxisRuntime.from_snapshot(work),
                           params=svc.axis_params_for_character(work.personality))
         core = self._snapshot_core(work)
-        for _ in range(5):
+        for attempt in range(5):
             result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
                                          core, runtime, request_id, social, budget=budget)
             if not result.get("stuck"):
                 break
-            decision = resolve_stuck(work, result["stuck"], self) if resolve_stuck else None
+            if attempt == 4 or not resolve_stuck:
+                return None
+            decision = resolve_stuck(deepcopy(work), result["stuck"], self)
             if not decision:
                 return None
-            core["position"] = decision.get("address") or core["position"]
+            cost = axis_explore.travel_quote(work, decision)
+            if cost is None or (cost and not svc.consume_action_points(work, cost)):
+                return None
+            work.position = core["position"] = decision["address"]
+            runtime = replace(runtime, action_points=work.action_points)
         else:
             return None
         final = result["axis_runtime"]
@@ -465,8 +473,8 @@ class ExplorationContext:
         if consume_points and new_parts:
             svc.refund_action_points(work, 3 * len(new_parts))
         result["batch"].update(occurred_at=datetime.now().isoformat(), paid=consume_points,
-                               exploration_cost=state.action_points - runtime.action_points,
-                               travel_cost=runtime.action_points - before_refund,
+                               exploration_cost=state.action_points - after_exploration,
+                               travel_cost=after_exploration - before_refund,
                                refund=work.action_points - before_refund,
                                action_points_before=state.action_points,
                                action_points_after=work.action_points)
