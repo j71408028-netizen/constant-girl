@@ -685,7 +685,7 @@ class ExplorationPanel(ctk.CTkFrame):
         # 文件框由 spawner 在父进程代劳，结果以 SessionResult 返回。
         result = launch_dungeon_subprocess(
             host_window=self.app.root, app=self.app,
-            dialogs=ui.ctk.dialogs,
+            dialogs=ui.ctk.dialogs, before_resume=self._reload_character_after_dungeon,
             name=data["name"], nick=data.get("nick", ""),
             height=data["height"], personality=data["personality_obj"],
             preset=data.get("preset_obj"), greed=data.get("greed", 0),
@@ -708,20 +708,15 @@ class ExplorationPanel(ctk.CTkFrame):
         # 入口阶段失败（配置缺失/行动点数不足/校验错误）：子进程已退出，提示
         if result.failed:
             ui.ctk.dialogs.showerror("错误", result.launch_error)
-        # 会话可能在子进程里改动了角色（扣 AP、结局索引落盘），重载刷新
-        self._reload_character_after_dungeon()
 
     def _reload_character_after_dungeon(self):
         """子进程已把角色改动写盘，重载当前角色并刷新主界面状态面板。"""
         state = self.current_state
         if state is None or not getattr(state, "giantess_id", None):
             return
-        try:
-            fresh = self.app._character_repo.load(state.giantess_id)
-        except Exception:
-            fresh = None
+        fresh = self.app._character_repo.load(state.giantess_id)
         if fresh is None:
-            return
+            raise OSError("找不到角色档案。")
         self.current_state = fresh
         if hasattr(self, "state_panel"):
             self.state_panel.update_state(fresh)

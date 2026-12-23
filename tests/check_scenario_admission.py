@@ -256,9 +256,25 @@ def _source(rel_path):
 for _rel in ("dungeon/window/base.py", "ui/mini/app.py", "ui/challenge/__init__.py"):
     check(f"{_rel} 调用了进入准入检查",
           "check_entry_requirements" in _source(_rel))
-check("窗口入口在扣行动点之前检查准入",
-      _source("dungeon/window/base.py").index("check_entry_requirements")
-      < _source("dungeon/window/base.py").index("entry_cost = max(0"))
+from unittest.mock import Mock
+from dungeon.window.base import DungeonWindowBase
+
+window = Mock()
+window.scenario_repo.load_config.return_value = _clean
+window.scenario_repo.asset_dir.return_value = _tmp
+window.character.position = _FAR_WORLD
+window.character.height = 100
+check("窗口拒绝异维度入场且不调用扣费入口",
+      not DungeonWindowBase._load_session_config(window, "default")
+      and not window._on_dungeon_selected.called
+      and admission.check_entry_requirements(_clean, position=_FAR_WORLD, height=100)
+      in window._launch_error)
+window.character.position = _ADDR_1
+window._on_dungeon_selected.return_value = False
+check("合法准入后扣费失败时不初始化会话",
+      not DungeonWindowBase._load_session_config(window, "default")
+      and window._on_dungeon_selected.call_count == 1
+      and not window._init_session.called)
 
 # ---------------- 结论 ----------------
 _log.flush()

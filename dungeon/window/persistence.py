@@ -15,7 +15,8 @@ from persistence.json_store import load_json_with_backup, write_json_atomic, wri
 from persistence.resources.envelope import load_envelope
 from dungeon.scene import landing_position
 from dungeon.terms import SCENARIO_RESOURCE_KEY, scenario_id_of
-from services.state_service import StateService
+from services.axis_runtime import initial_axis_fields
+from services.state_service import StateService, save_dungeon_character
 
 
 class DungeonPersistence:
@@ -109,11 +110,21 @@ class DungeonPersistence:
             return  # 同一结局只记录首次达成
         char.achieved_endings = list(char.achieved_endings or []) + [record]
         self._achievement_record = record
-        if self.character_repo is not None:
-            try:
-                self.character_repo.save(char)
-            except Exception as e:
-                process_log.log(f"[Ending] 结局索引写入角色档案失败: {e}")
+
+    def _save_character(self, *, creating=False):
+        """结算与结局索引一起保存；失败后禁止回放回填重试整档写入。"""
+        if self.character_repo is None:
+            return True
+        if getattr(self, "_character_save_failed", False):
+            return False
+        try:
+            save_dungeon_character(self.character_repo, self.character, creating=creating)
+        except Exception as exc:
+            self._character_save_failed = True
+            process_log.log(f"[Ending] 角色保存失败: {exc}")
+            self._dialog_warning("角色保存失败", f"本次角色变更未保存。{exc}")
+            return False
+        return True
 
     def _backfill_replay_path(self, replay_path: str):
         """保存回放后，把回放路径回填到本次达成的结局索引记录。"""
@@ -125,15 +136,12 @@ class DungeonPersistence:
         if mode == "challenge":
             update_user_ending_record(record)
         elif self.character is not None and self.character_repo is not None:
-            try:
-                self.character_repo.save(self.character)
-            except Exception as e:
-                process_log.log(f"[Ending] 结局索引回填角色档案失败: {e}")
+            self._save_character()
 
     # ------------------ 结局结算 ------------------
 
-    def _apply_ending_effects(self):
-        """触发结局后最后一次结算增量：介入度、破坏性、伤亡、自定义属性、行动点数返还。"""
+    def _apply_ending_effects(self) -> bool:
+        """结算局内增量，返回是否需要保存已有角色。"""
         effects = getattr(self, "ending_effects", None) or {}
 
         def _num(v, default=0.0):
@@ -164,12 +172,21 @@ class DungeonPersistence:
             except (TypeError, ValueError):
                 pass
 
+        process_log.log(f"[Ending] 局内结算：介入度{intr_d:+.2f}，破坏性{dest_d:+.2f}，"
+                        f"伤亡{cas_d:+.2f}，配置返还{refund:+d}")
+
         char = self.character
         # 结局传送：副本改写主世界位置的唯一入口。
         # 空 / 解不出的地址一律不动位置——那是绝大多数结局的默认行为。
         exit_position = landing_position(effects.get("exit_address"))
-        if char is not None:
-            StateService.refund_action_points(char, refund)
+        if char is not None and getattr(self, "mode", "explore") == "explore":
+            if refund or not getattr(self, "axis_track", False):
+                StateService.refund_action_points(char, refund)
+            if exit_position:
+                char.position = exit_position
+            if getattr(self, "axis_track", False):
+                # 场景按地址索引，传送只切换位置，保留各地点记录。
+                return bool(refund or exit_position)
             # 结局结算记为一行完整演化：步进取结局配置的伤亡步进；
             # 角色坐标增量经统一方法平移并夹取到 0.5~4.5 边界
             intr_after, dest_after = StateService.shift_coordinates(
@@ -183,33 +200,27 @@ class DungeonPersistence:
                 # 到访地址供空间档案学习区域；未传送则为空（不作为到访证据）
                 position=exit_position,
             )
-            if exit_position:
-                char.position = exit_position
-                process_log.log(f"[Ending] 结局传送：位置写回 {exit_position}")
             # 副本会话内演化的深度同步到角色存储（未演化为 None 时保留角色现值）
             ds = self.dungeon_state
             if getattr(ds, "depth_intrusion", None) is not None:
                 char.depth_intrusion = ds.depth_intrusion
             if getattr(ds, "depth_destruction", None) is not None:
                 char.depth_destruction = ds.depth_destruction
-            if self.character_repo is not None:
-                try:
-                    self.character_repo.save(char)
-                except Exception as e:
-                    process_log.log(f"[Ending] 角色数据保存失败: {e}")
+            return True
         elif exit_position:
             # 本局还没建角色（挑战模式 / 入口阶段）：先记下，
             # 由 _create_character_from_session 作为初始位置写入
             self._pending_exit_position = exit_position
 
-        process_log.log(f"[Ending] 结局增量已结算：介入度{intr_d:+.2f}，破坏性{dest_d:+.2f}，"
-              f"伤亡{cas_d:+.2f}，行动点数返还{refund:+d}")
+        return False
 
     def _build_scenario_report_text(self) -> str:
         """副本报告的正文。只由走到结局的一局生成。"""
         lines = [f"{self.name}    副本报告"]
         lines.append("═" * (12 + max(0, len(str(self.name)) * 2)))
         lines.append("")
+        if getattr(self, "axis_track", False) and self.mode == "explore":
+            lines.append("本局属性和伤亡仅用于副本，不计入角色档案。")
         lines.append(f"介入度：{self.dungeon_state.intrusion:.2f}")
         lines.append(f"破坏性：{self.dungeon_state.destruction:.2f}")
         if self.dungeon_state.custom_attrs:
@@ -244,6 +255,13 @@ class DungeonPersistence:
             position=exit_position,
         )
         self._pending_exit_position = ""
+        if getattr(self, "axis_track", False):
+            char.__dict__.update(initial_axis_fields(self.personality))
+            intr, dest = StateService.clamp_coordinates(
+                self.personality.init_intrusion, self.personality.init_destruction)
+            char.record_change(intrusion=intr, destruction=dest,
+                               source="_create_character_from_session")
+            return char
         # 初始演化行：记录副本结束时的介入度/破坏性/累计伤亡
         # （副本会话内坐标为 0~5，写入角色时统一夹取到角色的 0.5~4.5 边界）
         session_intr, session_dest = StateService.clamp_coordinates(
@@ -395,6 +413,11 @@ class DungeonPersistence:
                 return
             char = self._create_character_from_session()
             self.character = char
+            if getattr(self, "axis_track", False):
+                self._record_ending_achievement()
+            if not self._save_character(creating=True):
+                self.character = None
+                return
         if mode == "challenge":
             # 挑战模式：不更新角色状态，只把回放写入 data/user
             replay_path = self._write_user_replay_file()
@@ -406,11 +429,6 @@ class DungeonPersistence:
                 self._dialog_info(
                     "保存成功", f"挑战包回放已保存。\n回放：{replay_path}")
             return
-        if self.character_repo is not None:
-            try:
-                self.character_repo.save(char)
-            except Exception as e:
-                process_log.log(f"[Replay] 角色保存失败: {e}")
         replay_path = self._write_replay_file(char)
         report_path = self._write_report_file(char)
         self._replay_saved = True
@@ -436,16 +454,19 @@ class DungeonPersistence:
         接不上的半成品只会让玩家手里多一个读不懂的文件。调用方负责先确认玩家
         确实要放弃（见 :meth:`_handle_exit`）。
         """
-        if getattr(self, "_finalized", False):
+        if getattr(self, "is_replay", False) or getattr(self, "_finalized", False):
             return
         self._finalized = True
         self._ending_generating = False
         if completed:
             self.dungeon_ended = True
             # 最后结算一次增量并写入角色
-            self._apply_ending_effects()
+            changed = self._apply_ending_effects()
             # 记录本次达成的重要结局索引（探索模式写角色档案，挑战模式写 data/user）
             self._record_ending_achievement()
+            if (self.mode == "explore" and self.character is not None
+                    and (changed or self._achievement_record)):
+                self._save_character()
             # 自动保存回放开关
             if self._auto_replay_enabled():
                 self._save_replay_record(auto=True)

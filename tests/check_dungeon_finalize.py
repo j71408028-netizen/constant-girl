@@ -363,6 +363,105 @@ ex = exit_stub(pending_ending=None, is_replay=True)
 ex._handle_exit()
 check("退出：回放模式跳过收尾", ex.finalize_calls == [], ex.finalize_calls)
 
+# ---------------- 双轨返还与修订冲突 ----------------
+from copy import deepcopy
+from unittest.mock import patch
+
+from core.models import CharacterSnapshot, Personality
+from dungeon.models import DungeonState
+from persistence.character_repo import CharacterRepo
+from services.state_service import charge_dungeon_entry
+
+repo = CharacterRepo(session_root)
+personality = Personality("测试", 2, 1, 2, 1, .2, .1)
+hero = CharacterSnapshot("axis-session", "测试", action_points=50, personality=personality,
+                         axis_coordinates=(1, 2, 3), axis_params={"test": 1},
+                         axis_event_log=[{"kind": "sample"}], axis_scene={"tick": 7},
+                         depth_intrusion=.7, depth_destruction=.8)
+hero.record_change(intrusion=2, destruction=2, casualties=12)
+repo.save(hero)
+
+
+def session_for_track(axis=True):
+    session = StubSession()
+    session.character_repo = repo
+    session.character = repo.load(hero.giantess_id)
+    session.personality = personality
+    session.axis_track = axis
+    session.dungeon_state = DungeonState(2, 2, depth_intrusion=.3, depth_destruction=.4)
+    session.ending_effects = dict(intrusion_delta=1, destruction_delta=-1,
+                                  casualty_step=-2, action_points_refund=3,
+                                  exit_address="1e3_1e2_1e1@RW-CN1-HD-9")
+    return session
+
+
+cost = {"entry_action_cost": 7}
+before = deepcopy(vars(hero))
+with patch.object(repo, "save", side_effect=OSError("写入失败")):
+    check("扣费保存失败阻止入场且不改内存",
+          charge_dungeon_entry(repo, hero, cost) and vars(hero) == before)
+s = session_for_track()
+check("入场扣费成功", not charge_dungeon_entry(repo, s.character, cost))
+paid = s.character.action_points
+s._finalize(False)
+check("取消仅保留入场费", paid < hero.action_points
+      and repo.load(hero.giantess_id).action_points == paid)
+check("旧快照不能再次扣费", bool(charge_dungeon_entry(repo, hero, cost)))
+s = session_for_track()
+s.ending_effects = {}
+revision = s.character.updated_at
+s._finalize(True)
+check("新轨零效果不改档", repo.load(hero.giantess_id).updated_at == revision)
+s = session_for_track()
+s.ending_icon_path = "icon.png"
+s._ending_trigger_index = 1
+s._finalize(True)
+s._finalize(True)
+s._backfill_replay_path("sample.json")
+after = repo.load(hero.giantess_id)
+check("新轨只返一次并传送", after.action_points == paid + 3
+      and after.position == s.ending_effects["exit_address"])
+check("重要结局与回放路径保留", len(after.achieved_endings) == 1
+      and after.achieved_endings[0]["replay_path"] == "sample.json")
+check("有符号伤亡与属性仅局内生效", s.dungeon_state.total_casualties < 0
+      and s.dungeon_state.intrusion == 3 and all(
+          getattr(after, key) == before[key] for key in (
+              "evolution", "depth_intrusion", "depth_destruction", "axis_coordinates",
+              "axis_params", "axis_event_log", "axis_scene")))
+s = session_for_track()
+s.is_replay = True
+s._finalize(True)
+check("回放拒绝结算", repo.load(hero.giantess_id).updated_at == after.updated_at)
+s = session_for_track()
+s.ending_icon_path = "second.png"
+s._ending_trigger_index = 2
+after.nick = "外部变更"
+repo.save(after)
+s._finalize(True)
+s._backfill_replay_path("stale.json")
+check("结算和回填不覆盖更新的档案", repo.load(hero.giantess_id).updated_at == after.updated_at
+      and repo.load(hero.giantess_id).nick == after.nick)
+s = session_for_track(False)
+s._finalize(True)
+legacy = repo.load(hero.giantess_id)
+check("切回旧轨仍结算旧轴和深度", legacy.intrusion == 3 and legacy.destruction == 1
+      and legacy.depth_intrusion == s.dungeon_state.depth_intrusion
+      and legacy.axis_coordinates == after.axis_coordinates)
+s = session_for_track()
+s.character = None
+s.ending_icon_path = "new.png"
+s._ending_trigger_index = 4
+s.dungeon_settings = {"auto_save_replay": True}
+HOST.answer = True
+s._finalize(True)
+HOST.answer = False
+created = repo.load(s.character.giantess_id)
+check("新轨副本建角使用独立初值", created.axis_coordinates is not None
+      and not created.axis_event_log and created.total_casualties == 0
+      and created.depth_intrusion is None and created.position == s.ending_effects["exit_address"])
+check("建档后保留重要结局和回放", len(created.achieved_endings) == 1
+      and os.path.isfile(created.achieved_endings[0]["replay_path"]))
+
 # ---------------- 结论 ----------------
 _log.flush()
 sys.stdout = sys.__stdout__

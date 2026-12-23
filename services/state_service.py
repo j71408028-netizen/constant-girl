@@ -1,5 +1,6 @@
 import datetime
 import math
+from copy import deepcopy
 from dataclasses import replace
 from typing import Any, Dict, Optional, Tuple
 
@@ -37,6 +38,36 @@ def _parse_log_time(value: Any) -> Optional[datetime.datetime]:
     if value.tzinfo is not None:
         value = value.astimezone(datetime.timezone.utc).replace(tzinfo=None)
     return value
+
+
+def save_dungeon_character(repo, state: CharacterSnapshot, *, creating=False):
+    """副本使用独立快照，写入前核对宿主档案修订。"""
+    disk = repo.load(state.giantess_id)
+    if creating:
+        if disk is not None:
+            raise ValueError("同名角色档案已存在。")
+    elif disk is None or disk.updated_at != state.updated_at:
+        raise ValueError("角色档案已变更，无法覆盖保存。")
+    repo.save(state)
+
+
+def charge_dungeon_entry(repo, state: CharacterSnapshot, config, service=None) -> str:
+    """两种入口共用。成功返回空串，扣费落盘前不改变调用方快照。"""
+    try:
+        cost = int(config.get("entry_action_cost", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+        cost = 0
+    if cost <= 0:
+        return ""
+    work = deepcopy(state)
+    if not (service or StateService).consume_action_points(work, cost):
+        return f"进入该副本需要 {cost} 行动点数，当前仅剩 {state.action_points} 点。"
+    try:
+        save_dungeon_character(repo, work)
+    except Exception as exc:
+        return f"副本入场扣费未能保存，已取消进入。{exc}"
+    state.__dict__.update(vars(work))
+    return ""
 
 
 class StateService:

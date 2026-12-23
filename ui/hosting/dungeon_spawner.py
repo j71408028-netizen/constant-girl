@@ -111,7 +111,7 @@ def _parent_dpi_aware() -> bool:
 
 
 def launch_dungeon_subprocess(host_window, *, dialogs, app=None,
-                              client_size=None, **window_kwargs) -> SessionResult:
+                              client_size=None, before_resume=None, **window_kwargs) -> SessionResult:
     """在独立子进程里跑一局副本，返回与窗口 ``run()`` 同形的结果。
 
     ``host_window``：主窗口（Tk/CTk 根）——spawn 前量视口尺寸并藏起、等待期
@@ -124,6 +124,7 @@ def launch_dungeon_subprocess(host_window, *, dialogs, app=None,
     缺省量 ``host_window`` 的客户区（专业模式的原位替换）；挂件宿主（ME 模式）
     本体只有挂件大小，必须传入与专业模式启动一致的尺寸，否则副本窗口会按
     挂件的比例启动。缩放系数仍取宿主实测值。
+    before_resume 在子进程返回或异常退出后、解除宿主写保护前重载角色。
     其余关键字参数与 ``DungeonSessionWindow`` 构造参数一致（``parent`` /
     ``host`` / ``gui`` / 两个仓库会被序列化剔除，子进程自行提供）。
     """
@@ -163,14 +164,17 @@ def launch_dungeon_subprocess(host_window, *, dialogs, app=None,
         result_data = _wait_loop(host_window, dialogs, conn_parent, proc,
                                  send_lock)
     finally:
-        _ACTIVE = None
-        if registered:
-            _register(owner, None)
-        _show_window(host_window)
         try:
+            if before_resume is not None:
+                before_resume()
+        except Exception as exc:
+            dialogs.showerror("角色重载失败", f"未能读取副本结束后的角色档案。{exc}")
+        finally:
+            _ACTIVE = None
+            if registered:
+                _register(owner, None)
+            _show_window(host_window)
             conn_parent.close()
-        except Exception:
-            pass
 
     result = result_from_dict(result_data)
     if result_data is None and proc.exitcode not in (0, None):

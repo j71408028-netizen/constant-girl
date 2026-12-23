@@ -62,7 +62,8 @@ from dungeon.summary import StorySummarizer
 from dungeon.admission import check_entry_requirements
 from dungeon.validate import format_diagnostics, has_errors, validate_scenario_config
 from core.logic import get_size_category
-from services.state_service import StateService
+from services.axis_track import is_axis_track
+from services.state_service import StateService, charge_dungeon_entry
 
 
 class DungeonWindowBase:
@@ -163,6 +164,7 @@ class DungeonWindowBase:
             self.settings = getattr(gui, "settings", None) or {}
         else:
             self.settings = {}
+        self.axis_track = is_axis_track(self.settings)
         # 玩家侧音频总线电平（副本独占设置）装进混音层：三条播放路径（BGM /
         # 朗读 / 语音效果渲染）都从 buses 取，不必逐处透传。
         buses.set_bus_levels(buses.levels_from_settings(self.dungeon_settings))
@@ -614,29 +616,12 @@ class DungeonWindowBase:
         """
         character = self.character
         if self.mode == "explore" and character is not None:
-            try:
-                entry_cost = max(0, int(config.get("entry_action_cost", 0) or 0))
-            except (TypeError, ValueError):
-                entry_cost = 0
-            if entry_cost > 0:
-                state_service = getattr(self.gui, "context", None)
-                state_service = getattr(state_service, "state_service", None) if state_service else None
-                consume = (state_service.consume_action_points(character, entry_cost)
-                           if state_service is not None
-                           else StateService.consume_action_points(character, entry_cost))
-                if not consume:
-                    # 不在 DPG 循环内弹 Tk 对话框：记录错误，关闭窗口后由调用方提示
-                    self._launch_error = (
-                        f"进入该副本需要 {entry_cost} 行动点数，"
-                        f"当前仅剩 {character.action_points} 点。")
-                    return False
-                if self.character_repo is not None:
-                    try:
-                        self.character_repo.save(character)
-                    except Exception as e:
-                        process_log.log(f"[Dungeon] 角色保存失败: {e}")
-                # 同步刷新主界面状态面板
-                self._refresh_external_state()
+            context = getattr(self.gui, "context", None)
+            self._launch_error = charge_dungeon_entry(
+                self.character_repo, character, config, getattr(context, "state_service", None))
+            if self._launch_error:
+                return False
+            self._refresh_external_state()
         return True
 
     def _refresh_external_state(self):

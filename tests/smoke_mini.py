@@ -201,7 +201,7 @@ def main():
         if report.document and report.document.chronological:
             groups = report.document.groups
             check("新轨按事件组或等待原因呈现", bool(groups) and
-                  [t for g in groups for t in g.ticks] == list(range(len(report.comparisons)))
+                  [t for g in groups for t in g.ticks] == list(range(len(report.quip_results)))
                   and bool(report.report_text.strip()))
         else:
             check("报告含尺寸对比", len(report.comparisons) >= 1,
@@ -563,7 +563,9 @@ def _install_dungeon_stub():
         failed = False
         launch_error = ""
 
-    def _stub_launch(host_window=None, app=None, dialogs=None, **kwargs):
+    def _stub_launch(host_window=None, app=None, dialogs=None, before_resume=None, **kwargs):
+        if before_resume:
+            before_resume()
         _LAST_CALL["kwargs"] = kwargs
         return _StubResult()
 

@@ -24,6 +24,7 @@ from core.models import BodyPreset, CharacterSnapshot, Personality
 from core.resource_spec import type_labels
 from paths import APP_NAME
 from services.axis_track import is_axis_track
+from services.state_service import charge_dungeon_entry
 from services.chat import events as chat_events
 from services.challenges import ChallengeService, landmarks_from_pack
 from core import appearance
@@ -453,6 +454,8 @@ class MiniApp:
             detail += f" · 线索 {inv.world_hint_name}"
         if inv.address_note:
             detail += f"　（{inv.address_note}）"
+        if inv.has_scenario and is_axis_track(self.context.settings):
+            detail = "副本属性与伤亡仅本局有效 · " + detail
         self._set_status("调查完成：" + detail)
 
     def _refresh_investigation_ui(self):
@@ -924,20 +927,12 @@ class MiniApp:
 
         # 进入消耗：探索模式且已加载角色时按副本配置扣除行动点数
         if character is not None:
-            try:
-                entry_cost = max(0, int(config.get("entry_action_cost", 0) or 0))
-            except (TypeError, ValueError):
-                entry_cost = 0
-            if entry_cost > 0:
-                if not self.context.state_service.consume_action_points(
-                        character, entry_cost):
-                    self.notify(
-                        f"进入该副本需要 {entry_cost} 行动点，"
-                        f"当前仅剩 {character.action_points} 点。",
-                        tone="danger", title="行动点不足")
-                    return
-                self._character_repo.save(character)
-                self.state_card.update_state(character)
+            error = charge_dungeon_entry(
+                self._character_repo, character, config, self.context.state_service)
+            if error:
+                self.notify(error, tone="danger", title="无法进入")
+                return
+            self.state_card.update_state(character)
 
         self._launch_dungeon(
             payload=payload, config=config, scenario_id=inv.scenario_id,
@@ -1090,6 +1085,7 @@ class MiniApp:
         result = launch_dungeon_subprocess(
             host_window=self.root, app=self,
             dialogs=MiniDialogs(self.root),
+            before_resume=self._reload_character_after_dungeon if character else None,
             # 挂件尺寸不作为视口基准：副本窗口与专业模式启动同尺寸
             client_size=DUNGEON_CLIENT_SIZE,
             name=payload["name"], nick=payload.get("nick", ""),
@@ -1112,20 +1108,15 @@ class MiniApp:
         if result.failed:
             self.notify(result.launch_error, tone="danger", title="无法进入")
             return
-        # 副本窗口期间主窗口被隐藏，返回后重新贴回并同步行动点数。
-        self.root.deiconify()
-        self.root.lift()
-        if self.current_state is not None:
-            # 会话可能在子进程里改动了角色（结局索引落盘），重载再刷新
-            fresh = None
-            if getattr(self.current_state, "giantess_id", None):
-                try:
-                    fresh = self._character_repo.load(self.current_state.giantess_id)
-                except Exception:
-                    fresh = None
-            if fresh is not None:
-                self.current_state = fresh
-            self.state_card.update_state(self.current_state)
+
+    def _reload_character_after_dungeon(self):
+        if self.current_state is None:
+            return
+        fresh = self._character_repo.load(self.current_state.giantess_id)
+        if fresh is None:
+            raise OSError("找不到角色档案。")
+        self.current_state = fresh
+        self.state_card.update_state(fresh)
 
     # ==================== 世界包 ====================
     def active_world_id(self) -> str:

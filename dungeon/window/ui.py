@@ -1067,7 +1067,8 @@ class DungeonWindowUI:
         s = self._dpi_scale
         margin = round(_ENTRY_PANEL_MARGIN * s)
         cw = float(round(_ENTRY_PANEL_W * s))
-        ch = float(round(_ENTRY_PANEL_H * s))
+        hint = self.axis_track and self.mode == "explore"
+        ch = float(round((_ENTRY_PANEL_H + (32 if hint else 0)) * s))
         x = max(0.0, w - cw - margin)
         y = max(0.0, h - ch - margin)
 
@@ -1100,6 +1101,8 @@ class DungeonWindowUI:
 
         imgui.push_style_color(imgui.Col_.text, iu.u32(*_ENTRY_INFO))
         imgui.text_wrapped(self._entry_info_text())
+        if hint:
+            imgui.text_wrapped("三轴模式下，属性变化与伤亡仅在本局生效。")
         imgui.pop_style_color()
         imgui.spacing()
 
