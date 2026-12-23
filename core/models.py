@@ -491,6 +491,7 @@ class CharacterSnapshot:
         default=None, compare=False, repr=False)
     axis_event_log: List[Dict[str, Any]] = field(
         default_factory=list, compare=False, repr=False)
+    axis_scene: Dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self):
         # 允许以字典列表构造（从 JSON 加载），统一规范化为 EvolutionRecord
@@ -518,6 +519,8 @@ class CharacterSnapshot:
             self.axis_coordinates = None
         self.axis_params = (self.axis_params
                             if isinstance(self.axis_params, dict) else None)
+        if not isinstance(self.axis_scene, dict):
+            self.axis_scene = {}
         if not isinstance(self.axis_event_log, (list, tuple)):
             self.axis_event_log = []
         self.axis_event_log = [e for e in (self.axis_event_log or [])

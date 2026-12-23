@@ -385,6 +385,7 @@ class ExplorationContext:
     def _snapshot_core(self, state):
         personality = state.personality
         return {
+            "axis_scene": state.axis_scene,
             "name": state.name,
             "nick": state.nick,
             "appellation": state.appellation,
@@ -423,7 +424,7 @@ class ExplorationContext:
         if not is_axis_track(self.settings) or state.personality is None:
             return None
         for entry in reversed(state.axis_event_log):
-            if (entry.get("source") == "exploration" and entry.get("version") in (1, 2)
+            if (entry.get("source") == "exploration" and entry.get("version") in (1, 2, 3)
                     and entry.get("request_id") == request_id):
                 return deepcopy(entry)
         if self.dungeon_active():
@@ -458,6 +459,7 @@ class ExplorationContext:
         else:
             return None
         final = result["axis_runtime"]
+        work.axis_scene = result["axis_scene"]
         work.axis_coordinates = final.state.coordinates
         work.axis_params = params_to_snapshot(final.params)
         work.axis_event_log = list(final.event_log)
@@ -466,7 +468,8 @@ class ExplorationContext:
         work.position = result["batch"]["position"]
         # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
         before_refund = work.action_points
-        measured = {a["comparison"]["part"] for a in result["batch"]["actions"]}
+        measured = {a["comparison"]["part"] for a in result["batch"]["actions"]
+                    if a.get("comparison")}
         new_parts = {part for part in measured if part != "身高"
                      and part in work.body_parts and not work.size_unlocks.get(part)}
         work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))

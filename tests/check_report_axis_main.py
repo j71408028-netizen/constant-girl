@@ -234,8 +234,7 @@ with TemporaryDirectory() as folder:
         outcomes.append(([a["action"] for a in result["batch"]["actions"]],
                          result["landmark_durability"], result["batch"].get("exposure_lock")))
     check("只换先验不改变行动、耐久或锁", outcomes[0] == outcomes[1])
-    with patch("core.axis_action.Random") as rng:
-        rng.return_value.random.side_effect = [0., 1.]
+    with patch("core.axis_scene.reaction_roll", side_effect=[0., 1.]):
         receipt = ctx.explore_axis(loaded, "first")
     check("无报告结算，实际接触仅更新接触轴，旧轨不变",
           receipt["actions"] and loaded.axis_coordinates[0] > original["axis_coordinates"][0]
@@ -264,10 +263,11 @@ with TemporaryDirectory() as folder:
 
     report = ctx.axis_report(restored, receipt)
     group, = report.document.groups
-    check("遇阻后抬起合并为一组，保留每次行动依据",
+    check("遇阻后再试合并为一组，无破坏不测量",
           group.kind == "sequence" and group.ticks == (0, 1)
           and len(report.document.evidence) > len(group.ticks)
-          and receipt["actions"][1]["retry"])
+          and receipt["actions"][1]["retry"] and not report.comparisons
+          and not receipt["refund"] and all("comparison" not in a for a in receipt["actions"]))
     check("收支可核对", receipt["action_points_after"] == receipt["action_points_before"]
           - receipt["exploration_cost"] - receipt["travel_cost"] + receipt["refund"])
     changed = replace(restored, name="新名字", height=99., body_parts={}, intro_visible="新简介")
@@ -295,14 +295,21 @@ with TemporaryDirectory() as folder:
                                    "height", "action_points", "action_points_before",
                                    "action_points_after")}
     old["version"] = 1
-    old["actions"] = [{k: v for k, v in action.items()
-                       if k not in ("reason", "retry", "candidates", "score")}
-                      for action in receipt["actions"]]
+    old["actions"] = [dict(tick=0, key="old", action="take", before=[2.] * 3,
+                           coordinates=[2.] * 3, durability_before=1., durability_after=.5,
+                           comparison=dict(landmark=asdict(cat.merged_landmarks[0]),
+                                           part="手掌长度", size=3., ratio=1.))]
     replay = ctx.explore_axis(replace(restored, axis_event_log=[old]), "first")
     old_doc = ctx.axis_report(restored, replay).document
     check("历史凭据仍可重看，不补造依据和分项收支",
-          replay == old and old_doc.groups == report.document.groups
+          replay == old and old_doc.groups[0].kind == "take"
           and not old_doc.evidence and len(old_doc.footer) == bool(old["position"]))
+    v2 = dict(old, version=2, budget=receipt["budget"], targets=1, remaining=0,
+              actions=[dict(old["actions"][0], reason="contact", axis=0,
+                            retry=False, candidates=1, score=.8)])
+    check("第二版沿用地标和原选取依据",
+          ctx.explore_axis(replace(restored, axis_event_log=[v2]), "first") == v2
+          and ctx.axis_report(restored, v2).document.evidence)
     ctx.dungeon_active = lambda: True
     check("副本期间拒绝新探索", ctx.explore_axis(restored, "next") is None
           and asdict(restored) == saved)
@@ -380,6 +387,129 @@ with TemporaryDirectory() as folder:
                                     resolve_stuck=lambda *_: switch)
     check("免费探索仍单独结算切换维度", switched["travel_cost"] == quoted > 0
           and route.position == switch["address"] and not switched["exploration_cost"])
+
+    # 用相同现场分别核对唯一归属、歧义、对比部位不可用和普通接触。
+    from services.exploration.axis_explore import ExplorationBudget
+    from core.axis_scene import explore as journey, observe_level, negotiate, build_zone, relations
+    from core.axis_action import Mind
+    from copy import deepcopy
+    import json
+
+    site = origin + "-B-C"
+    landmark = Landmark("东塔", 3., "vertical", "unique", address=site)
+    other = replace(landmark, name="西塔")
+    scene_core = dict(ctx._snapshot_core(loaded), position=site, axis_scene={})
+    runtime = AxisRuntime.from_snapshot(loaded)
+
+    def damage_sample(objects, roll):
+        rulings = [SlotRuling(cand={"landmark": lm}, addr=site, lanes=[], env_estimate=None)
+                   for lm in objects]
+        plan = dict(chosen=rulings, position=site, stuck=None)
+        with patch.object(ctx._arbiter, "arbitrate", return_value=plan),                 patch("core.axis_scene.reaction_roll", return_value=roll):
+            return settle(cat, ctx._addresses, ctx._arbiter, scene_core, runtime,
+                          "damage", budget=ExplorationBudget(1, 0))
+
+    unique = damage_sample([landmark], .3)
+    ambiguous = damage_sample([landmark, other], .3)
+    undamaged = damage_sample([landmark], .9)
+    protected = damage_sample([replace(landmark, destructible="no")], .3)
+    check("不可损线索不产生当地破坏或具名归属",
+          not protected["axis_scene"]["damage"] and not protected["landmark_durability"])
+    hit = unique["batch"]["actions"][0]
+    check("唯一同址破坏产生对比，歧义只留当地后果",
+          bool(unique["landmark_durability"]) and hit.get("comparison")
+          and not ambiguous["landmark_durability"]
+          and "comparison" not in ambiguous["batch"]["actions"][0]
+          and unique["axis_scene"] == ambiguous["axis_scene"])
+    check("响应先改变现场与内部偏移，不额外改变本次观测",
+          not undamaged["landmark_durability"] and "comparison" not in undamaged["batch"]["actions"][0]
+          and unique["batch"]["coordinates"] == undamaged["batch"]["coordinates"]
+          and unique["axis_scene"]["offsets"] != undamaged["axis_scene"]["offsets"])
+    cat.settings["selected_parts"] = []
+    unmeasured = damage_sample([landmark], .3)
+    del cat.settings["selected_parts"]
+    check("测量不可用不抹掉地标破坏",
+          unmeasured["landmark_durability"] == unique["landmark_durability"]
+          and "comparison" not in unmeasured["batch"]["actions"][0])
+    check("有无对比均能重看",
+          len(ctx.axis_report(loaded, unique["batch"]).comparisons) == 1
+          and not ctx.axis_report(loaded, ambiguous["batch"]).comparisons)
+
+    clue = dict(kind="货箱", size=1., dimension="vertical", local=True)
+    drive = Mind(2., 6., .95, .1, .1, 1.)
+
+    def step(saved, budget, coords, depth=.2):
+        return journey(saved, "place", [clue], drive, depth, coords, 30., budget, True, "seed")
+
+    with patch("core.axis_scene.reaction_roll", return_value=.3):
+        midway, first_half, _, _ = step({}, 1, [2.] * 3)
+        resumed, second_half, _, _ = step(json.loads(json.dumps(midway)), 1, first_half[-1]["coordinates"])
+        full, complete, _, _ = step({}, 2, [2.] * 3)
+        reverse, _, _, _ = step({}, 1, [2.] * 3, -.2)
+    check("预算暂停保留已取用对象、角度、损坏和带符号偏移",
+          resumed == full and second_half[0]["key"] == first_half[0]["key"]
+          and second_half[0]["durability_before"] == first_half[0]["durability_after"]
+          and second_half[0]["facts"]["occupied"] and second_half[0]["interrupted"]
+          and midway["offsets"][0] > reverse["offsets"][0]
+          and complete[0]["level"] < complete[1]["level"])
+    check("单侧限制不产生虚假的回落或提高",
+          observe_level([4.] * 3, 0, 3, [1, 2, 3], 30.) == [4.] * 3
+          and observe_level([1.] * 3, 1, 2, [2], 30.) == [1.] * 3)
+
+    zone = build_zone("test", 0, 42, [dict(clue, kind="街区")])
+    person, observer = zone["agents"]
+    person["x"], observer["x"] = 15., 5.
+    zone["objects"] = [dict(x=10., size=20., dimension="vertical", key="wall",
+                            durability=1., done=True)]
+    view, _ = relations(zone, 30.)
+    check("通行者可被遮挡，旁观者不阻路",
+          view["crossing"] == [person["key"]] and view["visible"] == [observer["key"]])
+    negotiate(person, 3, .65)
+    remaining = deepcopy(person)
+    negotiate(person, 4, .65)
+    check("放弃抵抗保留未决诉求，最后处置后交涉结束",
+          remaining["request"] and remaining["surrendered"] and not person["request"])
+
+
+    # 制造一次同组先受阻、再破坏的成功请求，完整经过扣款、解锁和重载。
+    sample = replace(loaded, giantess_id="sample", position=site, axis_scene={},
+                     axis_event_log=[], action_points=80, size_unlocks={})
+    cat.character_repo.save(sample)
+    ruling = SlotRuling(cand={"landmark": landmark}, addr=site, lanes=[], env_estimate=None)
+    with patch.object(ctx._arbiter, "arbitrate", return_value=dict(
+            chosen=[ruling], position=site, stuck=None)),             patch("core.axis_scene.reaction_roll", side_effect=[0., .3]):
+        paid = ctx.explore_axis(sample, "paid-damage")
+    resumed = ctx.load_character_state("sample")
+    paid_report = ctx.axis_report(resumed, paid)
+    check("先受阻再破坏只测量返还一次，跨次重看不重扣",
+          "comparison" not in paid["actions"][0] and paid["actions"][1].get("comparison")
+          and paid["refund"] > 0 and len(paid_report.comparisons) == 1
+          and len(paid_report.document.groups) == 1 and resumed.axis_scene == sample.axis_scene
+          and resumed.landmark_durability == sample.landmark_durability
+          and ctx.explore_axis(resumed, "paid-damage") == paid
+          and resumed.action_points == paid["action_points_after"])
+
+    from core.axis_scene import encounter
+
+    def expression(previous, unlocked, tendency, cover):
+        area = build_zone("test", 0, 42, [dict(clue, kind="街区")])
+        viewer = area["agents"][1]
+        viewer["x"] = -1.
+        area["agents"] = [viewer]
+        area["objects"] = [dict(x=2., size=20., dimension="vertical", key="wall",
+                                durability=1., done=True)] if cover else []
+        view, ahead = relations(area, 3.)
+        return encounter(area, view, ahead, [0., tendency, 0.], [0, previous, 0],
+                         unlocked, 3., drive, 1)
+
+    hidden = expression(2, False, 0., True)
+    locked = expression(2, False, 1., False)
+    expressive = expression(2, True, 1., False)
+    full = expression(expressive[3], True, 1., False)
+    check("遮挡可隐身，锁定不可越级，无处遮挡也能逐次主动展露",
+          hidden[4] == "conceal" and locked[4] == "ordinary"
+          and expressive[4] == "expressive" and full[4] == "full")
+
 
 from core.axis_action import Mind, Target, explore, observe
 

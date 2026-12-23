@@ -85,7 +85,48 @@ def _legacy_group(res):
     return ReportGroup("comparison", part, lines)
 
 
+def _scene_group(items):
+    first = items[0][0]
+    lines = [ReportLine("measure", first["label"])]
+    part = ""
+    measured = set()
+    for item, row in items:
+        text = row["display_text"]
+        if item.get("reason") == "scale":
+            text = "超出了可操作范围，她没有触碰它。"
+        elif item.get("reason") == "terrain":
+            text = "她沿坡面经过。"
+        lines.append(ReportLine("quip", text))
+        if item.get("comparison"):
+            part = row["part"]
+            identity = (item["landmark_damage"]["key"], part)
+            if identity not in measured:
+                lines.extend(measurement(part, row["size_str"], row["compare_text"]))
+                measured.add(identity)
+        start, end = item["durability_before"], item["durability_after"]
+        if end < start:
+            lines.append(ReportLine("body", f"当地耐久  {start:.1%} → {end:.1%}"))
+    lines.append(BLANK)
+    kind = "sequence" if len(items) > 1 else first["action"]
+    return ReportGroup(kind, part, tuple(lines), tuple(a["tick"] for a, _ in items))
+
+
+def _scene_evidence(item, axis):
+    i = item["axis"]
+    facts = item["facts"]
+    options = "、".join(map(str, item["options"])) or "无"
+    change = {"forced": "受限", "start": "首次选择", "hold": "维持",
+              "up": "提高", "down": "回落"}[item["transition"]]
+    return (f"{item['tick'] + 1}. {item['label']} · 区域 {item['zone_number'] + 1}，"
+            f"时刻 {item['time']}，视线内 {len(facts['visible'])} 人，"
+            f"通行者 {len(facts['crossing'])} 人。{axis}可选档 {options}，"
+            f"{change}（{item['level'] or '无'}），"
+            f"{item['before'][i]:.2f} → {item['coordinates'][i]:.2f}")
+
+
 def _action_group(items, data_height):
+    if "label" in items[0][0]:
+        return _scene_group(items)
     first, res = items[0]
     last = items[-1][0]
     lm = first["comparison"]["landmark"]
@@ -142,7 +183,9 @@ def _axis_document(header, data, batch):
     if batch.get("occurred_at"):
         footer.append(ReportLine("body", batch["occurred_at"][:16].replace("T", " ")))
     evidence = []
-    if "budget" in batch:
+    if batch.get("version") == 3:
+        evidence.append(f"本次行动 {len(actions)} 次，上限 {batch['budget']['attempts']} 次。")
+    elif "budget" in batch:
         evidence.append(f"可选目标 {batch['targets']} 个，行动 {len(actions)} 次，"
                         f"上限 {batch['budget']['attempts']} 次，剩余目标 {batch['remaining']} 个。")
     for a in actions:
@@ -150,6 +193,9 @@ def _axis_document(header, data, batch):
             continue
         i = a["axis"]
         axis = ("接触", "示人", "俯视")[i]
+        if "facts" in a:
+            evidence.append(_scene_evidence(a, axis))
+            continue
         evidence.append(f"{a['tick'] + 1}. {a['comparison']['landmark']['name']} · "
                         f"{'再次尝试，' if a['retry'] else ''}{_REASON[a['reason']]}。"
                         f"候选 {a['candidates']} 个，关注得分 {a['score']:.2f}。"

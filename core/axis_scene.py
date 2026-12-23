@@ -1,0 +1,300 @@
+"""一维连续遭遇。场景、内部偏移和逐轴观测分别演进，状态可直接存为 JSON。"""
+
+from copy import deepcopy
+from random import Random
+
+from core.axis_model import axis_level
+from core.shallow_layer import exposure_observed
+
+
+def category(name):
+    """名称只提供环境类别线索，不用地址编码推断当地设施。"""
+    for kind, words in (
+        ("桥梁", ("桥", "跨江", "跨河")),
+        ("水域", ("水库", "河道", "大坝")),
+        ("坡地", ("山峰", "山顶", "山脊")),
+        ("车站", ("车站", "航站楼")),
+        ("街区", ("广场", "剧院", "街区", "公园", "街道")),
+        ("楼房", ("楼", "大厦", "房屋", "住宅")),
+        ("塔楼", ("塔", "碑")),
+        ("车辆", ("汽车", "卡车", "轿车")),
+        ("货箱", ("货箱", "集装箱")),
+    ):
+        if any(word in name for word in words):
+            return kind
+    return "物件"
+
+
+def build_zone(place, number, seed, clues):
+    rng = Random(seed)
+    zone_id = f"{seed:x}/{number}"
+    kinds = sorted({c["kind"] for c in clues})
+    objects = []
+    for clue in clues:
+        if number or clue["kind"] in ("坡地", "水域", "街区"):
+            continue
+        objects.append(dict(clue, basis="当地线索"))
+    street = any(k in kinds for k in ("楼房", "街区", "车站", "桥梁", "车辆"))
+    street = street or any(c["kind"] == "塔楼" and c["size"] >= 100 for c in clues)
+    if street:
+        for kind, size in ((rng.choice(("路旁货箱", "路边矮桩")), rng.uniform(.5, 1.3)),
+                           ("沿街楼房", rng.randint(8, 26))):
+            objects.append(dict(kind=kind, size=size, dimension="vertical", basis="街区生成"))
+    if "坡地" in kinds:
+        objects.append(dict(kind="坡面", size=rng.randint(10, 32), dimension="vertical", basis="地形"))
+    rng.shuffle(objects)
+    # 线索按种类及尺度归并。区内只展开一段行程。
+    objects = objects[:6]
+    length = 240
+    if "水域" in kinds and not any(o["kind"] == "桥梁" for o in objects):
+        length = 115
+    for index, obj in enumerate(objects):
+        x = (index + 1) * length / (len(objects) + 1)
+        obj.update(key=f"{zone_id}/object/{index}", x=x, durability=1.,
+                   angles=rng.randint(2, 4), occupied=False, done=False, turns=0)
+    agents = []
+    if street or any(c.get("visible") or c.get("crossing") for c in clues):
+        for role in ("路上行人", "附近行人"):
+            crossing = role == "路上行人"
+            if not street and not any(c.get("crossing" if crossing else "visible") for c in clues):
+                continue
+            agents.append(dict(key=f"{zone_id}/{role}", kind=role, crossing=crossing,
+                               x=rng.uniform(16, length * .7), speed=-rng.uniform(.6, 1.6),
+                               request=crossing, pressure=0, surrendered=False, gone=False))
+    return dict(id=zone_id, place=place, seed=seed, number=number, x=0., length=length, kinds=kinds,
+                objects=objects, agents=agents, seen=[], pending=None, retry=None)
+
+
+def relations(zone, height):
+    """沿行进区间投影视线、遮挡和通行。"""
+    x = zone["x"]
+    ahead = [o for o in zone["objects"] if not o["done"] and o["x"] >= x]
+    end = min(zone["length"], x + max(12., min(80., height)), ahead[0]["x"] if ahead else zone["length"])
+    crowd, crossing, blocked = [], [], []
+    for person in zone["agents"]:
+        if person["gone"]:
+            continue
+        px = person["x"]
+        if person["crossing"] and x <= px <= end and person["request"]:
+            crossing.append(person["key"])
+        if abs(px - x) > min(240., height * 3):
+            continue
+        for obj in zone["objects"]:
+            if obj["dimension"] != "vertical" or not min(x, px) < obj["x"] < max(x, px):
+                continue
+            ray = 1.6 + (.8 * height - 1.6) * (obj["x"] - px) / (x - px)
+            if obj["size"] * obj["durability"] > ray:
+                blocked.append(obj["key"])
+                break
+        else:
+            crowd.append(person["key"])
+    return dict(x=x, end=end, visible=crowd, crossing=crossing, blockers=blocked), ahead
+
+
+def choose_level(axis, tendency, options):
+    low, mid, high = (.33, .5, .70) if axis == 1 else (.38, .5, .64)
+    wanted = 1 if tendency < low else 2 if tendency < mid else 3 if tendency < high else 4
+    return max(options[0], min(options[-1], wanted))
+
+
+def observe_level(coords, axis, level, options, height):
+    """可行集被截断的一侧不给出超出证据的方向。"""
+    result = list(coords)
+    if len(options) < 2:
+        return result
+    current = exposure_observed(coords[axis], height) if axis == 1 else coords[axis]
+    if (level == options[0] and current <= level) or (level == options[-1] and current >= level):
+        return result
+    floor = exposure_observed(0., height) if axis == 1 else 0.
+    goal = max(0., (level - floor) * 4.5 / (4.5 - floor))
+    result[axis] += .2 * (goal - result[axis])
+    return result
+
+
+def contact(obj, level, roll):
+    obj["turns"] += 1
+    if level <= 2:
+        obj["done"] = True
+        return ("leave" if level == 1 else "touch"), "", 0.
+    if roll < .2 and not obj["occupied"]:
+        obj["done"] = obj["turns"] >= 2
+        return "blocked", "受阻", -1.
+    continuing = obj["occupied"]
+    obj["occupied"] = True
+    if not obj.get("protected") and roll < (.65 if level == 4 else .42):
+        obj["angles"] = max(0, obj["angles"] - (2 if level == 4 else 1))
+        obj["durability"] = max(0., obj["durability"] - .5)
+        reaction, feedback = "局部坍落", -1.
+    else:
+        reaction, feedback = "承受住了作用力", .55
+    obj["done"] = not obj["angles"] or not obj["durability"] or continuing
+    return ("expand" if level == 4 else "use"), reaction, feedback
+
+
+def negotiate(person, level, roll):
+    if person["surrendered"]:
+        person.update(request=False, surrendered=False)
+        reaction, feedback = "交涉结束", 0.
+    elif level == 1:
+        person["request"] = False
+        reaction, feedback = "达成协商", 0.
+    elif level == 2:
+        if roll < .45:
+            person["pressure"] += 1
+            reaction, feedback = "提出异议", -.65
+        else:
+            person["request"] = False
+            reaction, feedback = "接受安排", .35
+    else:
+        person["pressure"] += 1
+        if roll < max(.08, .55 - .12 * person["pressure"]):
+            reaction, feedback = "反抗", -1.
+        elif roll < .85:
+            person["surrendered"] = True
+            reaction, feedback = "放弃抵抗", .65
+        else:
+            person.update(gone=True, request=False)
+            reaction, feedback = "撤离", -.5
+    if person["pressure"] >= 3 and person["request"] and not person["surrendered"]:
+        person.update(gone=True, request=False)
+        reaction, feedback = "对方中止交涉并离开", -.5
+    return ("consult", "arrange", "pressure", "ignore")[level - 1], reaction, feedback
+
+
+def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, tick):
+    """每次仅结算一项选择。没有遭遇时只推进位置。"""
+    people = {p["key"]: p for p in zone["agents"]}
+    visible = set(facts["visible"])
+    fresh = visible.difference(zone["seen"])
+    zone["seen"] = sorted(visible.intersection(zone["seen"]))
+    pending = zone["pending"] or next(iter(facts["crossing"]), None)
+    retry = zone["retry"]
+    if pending and not retry:
+        person = people[pending]
+        options = [1, 2, 3, 4] if person["request"] else [1, 2, 3]
+        level = choose_level(2, tendency[2], options)
+        facts.update(request=person["request"], surrendered=person["surrendered"])
+        action, reaction, feedback = negotiate(person, level, reaction_roll(zone["seed"], tick))
+        zone["pending"] = pending if person["request"] else None
+        if not zone["pending"] and level >= 2:
+            zone["x"] = facts["end"]
+        return 2, person, options, level, action, reaction, feedback
+    if fresh and not retry:
+        zone["seen"] = sorted(visible)
+        options = [2]
+        if axis_level(exposure_observed(0., height)) == 1:
+            for x in range(int(zone["x"]) + 1, int(facts["end"]) + 1):
+                view, _ = relations(dict(zone, x=x), height)
+                if not view["visible"] and view["blockers"]:
+                    facts["cover"] = x
+                    options.insert(0, 1)
+                    break
+        if unlocked:
+            options.append(3)
+            if previous[1] >= 3:
+                options.append(4)
+        level = choose_level(1, tendency[1], options)
+        if level == 1:
+            zone["x"] = facts["cover"]
+        reaction, feedback = "", 0.
+        if level >= 2 and unlocked:
+            friendly = reaction_roll(zone["seed"], tick) < .5
+            reaction, feedback = ("回应友善", .5) if friendly else ("人群退避", -.5)
+            if feedback < 0:
+                for key in visible:
+                    people[key]["speed"] = abs(people[key]["speed"])
+        group = dict(key=",".join(sorted(visible)), kind="视线中的行人")
+        action = ("conceal", "ordinary", "expressive", "full")[level - 1]
+        return 1, group, options, level, action, reaction, feedback
+    zone["x"] = facts["end"]
+    if not ahead or ahead[0]["x"] != zone["x"]:
+        return None
+    obj = ahead[0]
+    facts.update(angles=obj["angles"], occupied=obj["occupied"], size=obj["size"],
+                 dimension=obj["dimension"], basis=obj["basis"], local=obj.get("local", False),
+                 durability=obj["durability"])
+    reach = mind.reach if obj["dimension"] == "vertical" else mind.palm
+    if obj["size"] > reach or obj["basis"] == "地形":
+        obj["done"] = True
+        zone["retry"] = None
+        return 0, obj, [], 0, "leave", "", 0.
+    options = [1, 2, 3, 4] if obj["occupied"] else [1, 2, 3]
+    level = choose_level(0, tendency[0], options)
+    action, reaction, feedback = contact(obj, level, reaction_roll(zone["seed"], tick))
+    if obj["kind"] == "桥梁" and not obj["durability"]:
+        zone["length"] = zone["x"]
+        facts["connection_lost"] = True
+    if action == "blocked" and mind.persistence < .7:
+        obj["done"] = True
+    zone["retry"] = None if obj["done"] else obj["key"]
+    return 0, obj, options, level, action, reaction, feedback
+
+
+def reaction_roll(seed, tick):
+    return Random(f"{seed}/{tick}").random()
+
+
+def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, seed):
+    """以行动次数为预算推进当前地址。未用完的现场与其它地址的现场一同返回。"""
+    state = deepcopy(saved) if saved else dict(
+        tick=0, offsets=[0.] * 3, previous=[0] * 3, zones={}, damage={})
+    zones = state["zones"]
+    records, changes = [], []
+    base = (mind.contact, 1 - mind.restraint, 1 - mind.care)
+    offsets, previous = state["offsets"], state["previous"]
+    stop = "no_target"
+    if not clues or limit <= 0:
+        return state, records, changes, stop
+    # 240 米区间最小步幅 12 米，另留一次跨区和两次相遇的余量。
+    for _ in range(limit * 24):
+        zone = zones.get(place)
+        if not zone or (zone["x"] >= zone["length"] and not zone["pending"] and not zone["retry"]):
+            number = zone["number"] + 1 if zone else 0
+            zone_seed = Random(f"{seed}/{place}/{number}").getrandbits(63)
+            zone = zones[place] = build_zone(place, number, zone_seed, clues)
+            changes.append(dict(zone=zone["id"], tick=state["tick"], seed=zone_seed,
+                                kinds=zone["kinds"], length=zone["length"]))
+        if not zone["objects"] and not zone["agents"]:
+            break
+        state["tick"] += 1
+        for p in zone["agents"]:
+            if p["key"] != zone["pending"] and not p["gone"]:
+                p["x"] += p["speed"]
+        facts, ahead = relations(zone, height)
+        facts["people"] = [[p["key"], p["x"], p["speed"]] for p in zone["agents"] if not p["gone"]]
+        retry = zone["retry"]
+        tendency = [max(0., min(1., b + d)) for b, d in zip(base, offsets)]
+        result = encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, state["tick"])
+        if result is None:
+            continue
+        axis, obj, options, level, action, reaction, feedback = result
+        before = list(coords)
+        coords = observe_level(coords, axis, level, options, height)
+        prior = previous[axis]
+        transition = "forced"
+        offset = offsets[axis]
+        if len(options) > 1:
+            transition = ("start" if not prior else "up" if level > prior else
+                          "down" if level < prior else "hold")
+            offsets[axis] = max(-.35, min(.35, .75 * offset + .12 * (depth + .5 * feedback)))
+        if options:
+            previous[axis] = level
+        after = obj.get("durability", 1.)
+        if after < facts.get("durability", 1.):
+            state["damage"][obj["key"]] = after
+        reason = "choice" if options else "terrain" if facts.get("basis") == "地形" else "scale"
+        records.append(dict(tick=len(records), time=state["tick"], zone=zone["id"],
+                            zone_number=zone["number"], seed=zone["seed"], key=obj["key"],
+                            basis=zone["kinds"],
+                            label=obj["kind"], facts=facts, x_after=zone["x"], action=action,
+                            reason=reason, retry=bool(retry and not facts.get("occupied")),
+                            axis=axis, level=level, options=options, transition=transition,
+                            tendency=tendency[axis], offset_before=offset, offset_after=offsets[axis],
+                            reaction=reaction, feedback=feedback, before=before, coordinates=coords,
+                            durability_before=facts.get("durability", 1.), durability_after=after,
+                            interrupted=axis == 0 and (not after or not obj["angles"])))
+        if len(records) == limit:
+            stop = "budget"
+            break
+        stop = "exhausted"
+    return state, records, changes, stop
