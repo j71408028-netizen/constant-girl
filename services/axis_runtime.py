@@ -53,4 +53,32 @@ class AxisRuntime:
                        event_log=self.event_log + (log_entry,))
 
 
-__all__ = ["AxisRuntime"]
+def initial_axis_fields(personality: Any) -> Dict[str, Any]:
+    """新建三轴角色的独立初始化字段：参数、出生读数与空日志。
+
+    与旧档一次映射（``migrate_snapshot_for_axis``）分开：新档直接读心智
+    模型三轴列，未定基线取中性 2.5、显式 0 保留为合法下界，有符号探索深度
+    经 ``rhc.alpha_a`` 进入参数快照。旧两轴演化行由建角方另写，供回退旧轨。
+    """
+    from services.state_service import StateService
+
+    params = StateService.axis_params_for_character(personality)
+    return {
+        "axis_coordinates": am.initial_state(params).coordinates,
+        "axis_params": am.params_to_snapshot(params),
+        "axis_event_log": [],
+    }
+
+
+@dataclass(frozen=True)
+class AxisPreview:
+    """无档案三轴临时试跑结果：报告、未落盘的工作快照与结算凭据。"""
+
+    report: Any
+    state: Any
+    batch: Dict[str, Any]
+    request_id: str
+    uploaded_image: str = ""
+
+
+__all__ = ["AxisRuntime", "AxisPreview", "initial_axis_fields"]

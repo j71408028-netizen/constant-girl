@@ -689,6 +689,16 @@ class MainWindowManager:
         except Exception as e:
             ui.ctk.dialogs.showerror("错误", f"保存失败：{e}")
 
+    def export_full_save_to_path(self, state, file_path: str):
+        from services.exploration.export import build_full_save_data
+        try:
+            data = build_full_save_data(state, self.context.character_repo)
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            ui.ctk.dialogs.showinfo("成功", f"完整存档已导出到：{file_path}")
+        except Exception as e:
+            ui.ctk.dialogs.showerror("错误", f"保存失败：{e}")
+
     def export_character_card_from_state(self, state, file_path: str):
         try:
             data = self.context.build_export_card_from_state(state)

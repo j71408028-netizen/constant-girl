@@ -31,7 +31,7 @@ from uuid import uuid4
 from typing import List, Dict, Any, Optional, Union
 
 from core.axis_model import params_to_snapshot
-from services.axis_runtime import AxisRuntime
+from services.axis_runtime import AxisPreview, AxisRuntime, initial_axis_fields
 from services.exploration import axis_explore
 
 from persistence import ScenarioRepo
@@ -39,7 +39,7 @@ from persistence.landmark_repo import LandmarkRepo
 from persistence.quip_repo import QuipRepo
 from persistence.preset_repo import PresetRepo
 from persistence.personality_repo import PersonalityRepo
-from persistence.character_repo import CharacterRepo
+from persistence.character_repo import CharacterRepo, make_id
 from persistence.settings_repo import SettingsRepo
 from core.address_model import parse_full
 from core.models import CharacterSnapshot, ReportData
@@ -456,6 +456,102 @@ class ExplorationContext:
             "spatial_profile": build_spatial_profile(state),
         }
 
+    def _axis_settle_work(self, work, request_id, *, consume_points,
+                          resolve_stuck, social, outcome,
+                          state_service=None, persist=True, revision=None):
+        """在一份工作快照上结算一次三轴探索，返回 ``(work, batch)``。
+
+        失败返回 ``(None, None)`` 并把分类写入 ``outcome``。``persist=False``
+        时只做内存结算，不读盘校验、不落盘、也不改调用方入参，供无档案试跑。
+        正式结算的 ``OSError`` 仍向上抛出（未写盘即未扣费）。
+        """
+        def note(reason, **detail):
+            if outcome is not None:
+                outcome.clear()
+                outcome.update(reason=reason, detail=detail)
+
+        svc = state_service or self.state_service
+        before = work.action_points
+        budget = axis_explore.ExplorationBudget.quote(self.settings, consume_points)
+        if not budget.attempts:
+            note("unavailable", stage="budget")
+            return None, None
+        if consume_points and not svc.consume_action_points(work, budget.nominal_ap):
+            note("insufficient_ap", stage="exploration", nominal=budget.nominal_ap,
+                 required=budget.estimate(work.personality), available=before)
+            return None, None
+        self._axis_inflight = True
+        try:
+            migrate_snapshot_for_axis(work)
+            after_exploration = work.action_points
+            runtime = replace(AxisRuntime.from_snapshot(work),
+                              params=svc.axis_params_for_character(work.personality))
+            core = self._snapshot_core(work)
+            for attempt in range(5):
+                result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
+                                             core, runtime, request_id, social, budget=budget)
+                if not result.get("stuck"):
+                    break
+                if attempt == 4 or not resolve_stuck:
+                    note("no_reachable_address", stage="exploration", stuck=result["stuck"])
+                    return None, None
+                decision = resolve_stuck(deepcopy(work), result["stuck"], self)
+                if not decision:
+                    note("cancelled", stuck=result["stuck"])
+                    return None, None
+                cost = axis_explore.travel_quote(work, decision)
+                if cost is None:
+                    note("no_reachable_address", stage="travel", stuck=result["stuck"])
+                    return None, None
+                if cost and not svc.consume_action_points(work, cost):
+                    note("insufficient_ap", stage="travel", nominal=cost,
+                         required=axis_explore.estimate_cost(work.personality, cost),
+                         available=work.action_points)
+                    return None, None
+                work.position = core["position"] = decision["address"]
+                runtime = replace(runtime, action_points=work.action_points)
+            else:
+                note("no_reachable_address", stage="exploration")
+                return None, None
+            final = result["axis_runtime"]
+            work.axis_scene = result["axis_scene"]
+            work.axis_coordinates = final.state.coordinates
+            work.axis_params = params_to_snapshot(final.params)
+            work.axis_event_log = list(final.event_log)
+            work.landmark_durability = result["landmark_durability"]
+            work.landmark_addresses = result["landmark_addresses"]
+            work.position = result["batch"]["position"]
+            # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
+            before_refund = work.action_points
+            measured = {a["comparison"]["part"] for a in result["batch"]["actions"]
+                        if a.get("comparison")}
+            new_parts = {part for part in measured if part != "身高"
+                         and part in work.body_parts and not work.size_unlocks.get(part)}
+            work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))
+            if consume_points and new_parts:
+                svc.refund_action_points(work, 3 * len(new_parts))
+            result["batch"].update(occurred_at=datetime.now().isoformat(), paid=consume_points,
+                                   exploration_cost=before - after_exploration,
+                                   travel_cost=after_exploration - before_refund,
+                                   refund=work.action_points - before_refund,
+                                   action_points_before=before,
+                                   action_points_after=work.action_points)
+            work.report_generated = True
+            self._character.record_world_history(work)
+            if self.dungeon_active():
+                note("dungeon_busy")
+                return None, None
+            if persist:
+                # 地址选择回调可能让出控制权。旧快照不能覆盖期间已提交的新存档或已删角色。
+                current = self.character_repo.load(work.giantess_id)
+                if current is None or current.updated_at != revision:
+                    note("archive_changed", current=current)
+                    return None, None
+                self.character_repo.save(work)
+        finally:
+            self._axis_inflight = False
+        return work, result["batch"]
+
     def explore_axis(self, state, request_id, *, consume_points=True,
                      state_service=None, resolve_stuck=None, social=None, outcome=None):
         """按请求 ID 原子结算一次，返回可独立呈现的凭据。
@@ -483,89 +579,70 @@ class ExplorationContext:
         if self.dungeon_active():
             note("dungeon_busy")
             return None
-        revision = state.updated_at
-        work = deepcopy(state)
-        svc = state_service or self.state_service
-        budget = axis_explore.ExplorationBudget.quote(self.settings, consume_points)
-        if not budget.attempts:
-            note("unavailable", stage="budget")
+        work, batch = self._axis_settle_work(
+            deepcopy(state), request_id, consume_points=consume_points,
+            resolve_stuck=resolve_stuck, social=social, outcome=outcome,
+            state_service=state_service, persist=True, revision=state.updated_at)
+        if work is None:
             return None
-        if consume_points and not svc.consume_action_points(work, budget.nominal_ap):
-            note("insufficient_ap", stage="exploration", nominal=budget.nominal_ap,
-                 required=budget.estimate(state.personality), available=state.action_points)
-            return None
-        self._axis_inflight = True
-        try:
-            migrate_snapshot_for_axis(work)
-            after_exploration = work.action_points
-            runtime = replace(AxisRuntime.from_snapshot(work),
-                              params=svc.axis_params_for_character(work.personality))
-            core = self._snapshot_core(work)
-            for attempt in range(5):
-                result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
-                                             core, runtime, request_id, social, budget=budget)
-                if not result.get("stuck"):
-                    break
-                if attempt == 4 or not resolve_stuck:
-                    note("no_reachable_address", stage="exploration", stuck=result["stuck"])
-                    return None
-                decision = resolve_stuck(deepcopy(work), result["stuck"], self)
-                if not decision:
-                    note("cancelled", stuck=result["stuck"])
-                    return None
-                cost = axis_explore.travel_quote(work, decision)
-                if cost is None:
-                    note("no_reachable_address", stage="travel", stuck=result["stuck"])
-                    return None
-                if cost and not svc.consume_action_points(work, cost):
-                    note("insufficient_ap", stage="travel", nominal=cost,
-                         required=axis_explore.estimate_cost(work.personality, cost),
-                         available=work.action_points)
-                    return None
-                work.position = core["position"] = decision["address"]
-                runtime = replace(runtime, action_points=work.action_points)
-            else:
-                note("no_reachable_address", stage="exploration")
-                return None
-            final = result["axis_runtime"]
-            work.axis_scene = result["axis_scene"]
-            work.axis_coordinates = final.state.coordinates
-            work.axis_params = params_to_snapshot(final.params)
-            work.axis_event_log = list(final.event_log)
-            work.landmark_durability = result["landmark_durability"]
-            work.landmark_addresses = result["landmark_addresses"]
-            work.position = result["batch"]["position"]
-            # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
-            before_refund = work.action_points
-            measured = {a["comparison"]["part"] for a in result["batch"]["actions"]
-                        if a.get("comparison")}
-            new_parts = {part for part in measured if part != "身高"
-                         and part in work.body_parts and not work.size_unlocks.get(part)}
-            work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))
-            if consume_points and new_parts:
-                svc.refund_action_points(work, 3 * len(new_parts))
-            result["batch"].update(occurred_at=datetime.now().isoformat(), paid=consume_points,
-                                   exploration_cost=state.action_points - after_exploration,
-                                   travel_cost=after_exploration - before_refund,
-                                   refund=work.action_points - before_refund,
-                                   action_points_before=state.action_points,
-                                   action_points_after=work.action_points)
-            work.report_generated = True
-            self._character.record_world_history(work)
-            if self.dungeon_active():
-                note("dungeon_busy")
-                return None
-            # 地址选择回调可能让出控制权。旧快照不能覆盖期间已提交的新存档或已删角色。
-            current = self.character_repo.load(state.giantess_id)
-            if current is None or current.updated_at != revision:
-                note("archive_changed", current=current)
-                return None
-            self.character_repo.save(work)
-        finally:
-            self._axis_inflight = False
         state.__dict__.update(vars(work))
-        note("ok", replay=False, stop=result["batch"].get("stop"))
-        return deepcopy(result["batch"])
+        note("ok", replay=False, stop=batch.get("stop"))
+        return deepcopy(batch)
+
+    def preview_axis_from_core(self, core, selected_styles=None,
+                               selected_quip_styles=None,
+                               resolve_stuck=None, outcome=None) -> Optional[AxisPreview]:
+        """无档案时的三轴临时试跑：全程只操作内存，不写角色库、不占首次权益。
+
+        用表单核心字典装配一份未落盘的临时角色，按与正式探索完全相同的结算
+        口径走一次场景。玩家选择保留时由 ``character_from_preview`` 直接承接
+        已结算状态，不重演同一次探索。
+        """
+        del selected_styles, selected_quip_styles
+        if not is_axis_track(self.settings) or not core or core.get("personality_obj") is None:
+            return None
+        if self.dungeon_active():
+            if outcome is not None:
+                outcome.update(reason="dungeon_busy", detail={})
+            return None
+        work_core = core.copy()
+        work_core.setdefault("base_intrusion", work_core["personality_obj"].init_intrusion)
+        work_core.setdefault("base_destruction", work_core["personality_obj"].init_destruction)
+        work_core.setdefault("position", "")
+        taken = self.character_repo.list_ids()
+        state = CharacterSnapshot(
+            giantess_id=make_id(work_core["name"], taken=taken),
+            name=work_core["name"],
+            nick=work_core.get("nick", ""),
+            appellation=work_core.get("appellation", ""),
+            original_height=work_core.get("original_height", 1.6),
+            height=work_core["height"],
+            personality=work_core["personality_obj"],
+            greed=work_core.get("greed", 0.0),
+            will=work_core.get("will", False),
+            will_status=work_core.get("will_status"),
+            selected_tags=work_core.get("selected_tags", []),
+            intro_hidden=work_core.get("intro_hidden", ""),
+            intro_visible=work_core.get("intro_visible", ""),
+            birthday=work_core.get("birthday", ""),
+            body_parts=work_core["body_parts"],
+            action_points=50,
+            report_generated=False,
+            position=work_core.get("position", "") or "",
+        )
+        state.__dict__.update(initial_axis_fields(state.personality))
+        request_id = uuid4().hex
+        settled, batch = self._axis_settle_work(
+            state, request_id, consume_points=False, resolve_stuck=resolve_stuck,
+            social=None, outcome=outcome, persist=False)
+        if settled is None:
+            return None
+        report_data = axis_explore.present(self._snapshot_core(settled), batch)
+        return AxisPreview(
+            report=self._render_report(report_data, False),
+            state=settled, batch=batch, request_id=request_id,
+            uploaded_image=core.get("uploaded_image") or "",
+        )
 
     @staticmethod
     def dungeon_active():
@@ -625,6 +702,10 @@ class ExplorationContext:
     def character_from_core_or_report(self, source: Union[dict, ReportData]) -> CharacterSnapshot:
         """报告 / 核心字典 → 角色档案。"""
         return self._character.character_from_core_or_report(source)
+
+    def character_from_preview(self, preview: AxisPreview) -> CharacterSnapshot:
+        """承接无档案试跑结果，落盘为正式角色而不重演探索。"""
+        return self._character.character_from_preview(preview)
 
     def size_unlocks_from_report(self, report: ReportData) -> Dict[str, str]:
         """从一份报告现推部位解锁表（未持角色档案时看尺寸一览用）。"""

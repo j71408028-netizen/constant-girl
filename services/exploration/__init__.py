@@ -31,7 +31,10 @@
 from .catalog import ExplorationCatalog
 from .character import CharacterAssembler
 from .context import ExplorationContext
-from .export import build_export_card_data, build_export_card_from_state
+from .export import (
+    build_export_card_data, build_export_card_from_state,
+    build_full_save_data, restore_full_save,
+)
 from .report_text import build_detail_text, build_report_text
 
 __all__ = [
@@ -40,6 +43,8 @@ __all__ = [
     "ExplorationContext",
     "build_export_card_data",
     "build_export_card_from_state",
+    "build_full_save_data",
+    "restore_full_save",
     "build_report_text",
     "build_detail_text",
 ]

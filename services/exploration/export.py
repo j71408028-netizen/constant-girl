@@ -9,9 +9,14 @@
 在薄外观 ``ExplorationContext`` 上原样保留，ui 调用点不必改。
 """
 
+import os
 from dataclasses import asdict
 
 from core.models import CharacterSnapshot
+from persistence.character_repo import make_id
+
+FULL_SAVE_FORMAT = "full_save"
+FULL_SAVE_VERSION = "1.0"
 
 
 def build_export_card_data(name: str, nick: str, original_height: float,
@@ -77,3 +82,49 @@ def build_export_card_from_state(state: CharacterSnapshot,
     if world_history_enabled and state.world_history:
         card["world_history"] = [dict(e) for e in state.world_history]
     return card
+
+
+def build_full_save_data(state: CharacterSnapshot, character_repo) -> dict:
+    """完整存档导出：角色档案全字段与头像，用于接续同一件事。
+
+    与角色卡分开：角色卡只带性格/身材/身份，完整存档保留三轴运行态、现场、
+    位置、示人锁所依赖的事件日志、地标耐久、部位解锁与演化表。
+    """
+    from core import imaging
+    avatar = character_repo.get_avatar_abspath(
+        state.giantess_id, state.avatar_path) or ""
+    return {
+        "format": FULL_SAVE_FORMAT,
+        "version": FULL_SAVE_VERSION,
+        "character": asdict(state),
+        "image_b64": imaging.file_to_base64(avatar) or None,
+    }
+
+
+def restore_full_save(data: dict, character_repo, *, taken_ids=None) -> CharacterSnapshot:
+    """从完整存档还原角色：校验格式、避开 id 冲突、恢复头像并落盘。"""
+    if not isinstance(data, dict) or data.get("format") != FULL_SAVE_FORMAT:
+        raise ValueError("不是完整存档文件")
+    raw = data.get("character")
+    if not isinstance(raw, dict) or not raw.get("name"):
+        raise ValueError("完整存档缺少角色数据")
+    taken = set(taken_ids if taken_ids is not None else character_repo.list_ids())
+    state = CharacterSnapshot.from_dict(raw)
+    if not state.giantess_id or state.giantess_id in taken:
+        state.giantess_id = make_id(state.name, taken=taken)
+    state.avatar_path = ""
+    from core import imaging
+    temp_image = imaging.base64_to_tempfile(data.get("image_b64") or "")
+    try:
+        if temp_image:
+            state.avatar_path = character_repo.save_avatar(
+                state.giantess_id, temp_image,
+                low_resolution=False)
+    finally:
+        if temp_image:
+            try:
+                os.remove(temp_image)
+            except OSError:
+                pass
+    character_repo.save(state)
+    return state

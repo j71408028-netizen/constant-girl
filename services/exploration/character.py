@@ -12,9 +12,11 @@
 import datetime
 import os
 import tempfile
+from copy import deepcopy
 from typing import Any, Dict, Optional, Union
 
 from core.logic import ALL_PART_NAMES, apply_size_unlock_updates
+from services.axis_runtime import initial_axis_fields
 from services.exploration.quips import build_size_description
 from core.models import CharacterSnapshot, ReportData
 from persistence.character_repo import CharacterRepo, make_id
@@ -103,6 +105,10 @@ class CharacterAssembler:
                             destruction=core['base_destruction'],
                             casualties=total_casualties,
                             source="character_from_core_or_report")
+        # 新建角色直接由心智模型初始化三轴运行态；旧档仍由加载/首探时的
+        # 一次映射从旧两轴反推，两条路径互不覆盖。
+        if not from_report:
+            state.__dict__.update(initial_axis_fields(state.personality))
         # 步长随本次报告演化后的当前值写入角色存储（新角色步长起点）
         if from_report:
             state.depth_intrusion = source.depth_intrusion or 0.0
@@ -132,6 +138,48 @@ class CharacterAssembler:
         if not state.avatar_path:
             self.ensure_avatar_for_state(state)
 
+        self.character_repo.save(state)
+        return state
+
+    def character_from_preview(self, preview) -> CharacterSnapshot:
+        """把无档案三轴试跑结果承接为正式角色。
+
+        直接继承试跑已结算的三轴读数、参数、事件日志、现场、位置、地标后果
+        与余额，不重演同一次探索；``report_generated=True`` 表示首次免费权益
+        已在预览中消耗，不重复领取。预览全程未写盘，因此不产生副作用。
+        """
+        state = deepcopy(preview.state)
+        taken = set(self.character_repo.list_ids())
+        if not state.giantess_id or state.giantess_id in taken:
+            state.giantess_id = make_id(state.name, taken=taken)
+        state.report_generated = True
+        core = {
+            "name": state.name,
+            "height": state.height,
+            "original_height": state.original_height,
+            "personality_obj": state.personality,
+            "preset_obj": None,
+            "selected_tags": state.selected_tags,
+            "body_parts": state.body_parts,
+        }
+        tuning = CreationService.derive_model_tuning(
+            state.personality, state.selected_tags, state.height, core=core
+        ).sanitize()
+        tuning.origin_world = self._origin_world()
+        state.model_tuning = tuning
+        origin_id = (tuning.origin_world or {}).get("pack_id")
+        for entry in state.world_history:
+            if origin_id and entry.get("pack_id") == origin_id:
+                entry["born"] = True
+        self.record_world_history(state, born=True)
+
+        image = getattr(preview, "uploaded_image", "") or ""
+        if image and os.path.exists(image):
+            state.avatar_path = self.character_repo.save_avatar(
+                state.giantess_id, image,
+                low_resolution=self.settings.get("save_low_resolution_image", False))
+        if not state.avatar_path:
+            self.ensure_avatar_for_state(state)
         self.character_repo.save(state)
         return state
 

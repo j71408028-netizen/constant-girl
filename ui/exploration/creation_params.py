@@ -686,8 +686,9 @@ class CreationParamsPanel(ctk.CTkFrame):
 
     def _import_character_card(self):
         file_path = filedialog.askopenfilename(
-            title="导入角色卡",
-            filetypes=[("角色卡", "*.chara.json"), ("所有文件", "*.*")]
+            title="导入角色卡或完整存档",
+            filetypes=[("角色卡", "*.chara.json"), ("完整存档", "*.save.json"),
+                       ("所有文件", "*.*")]
         )
         if not file_path:
             return
@@ -696,6 +697,18 @@ class CreationParamsPanel(ctk.CTkFrame):
                 data = json.load(f)
         except Exception as e:
             ui.ctk.dialogs.showerror("错误", f"读取文件失败：{e}")
+            return
+
+        if file_path.lower().endswith(".save.json"):
+            from services.exploration.export import restore_full_save
+            try:
+                state = restore_full_save(data, self.context.character_repo)
+            except Exception as e:
+                ui.ctk.dialogs.showerror("错误", f"导入完整存档失败：{e}")
+                return
+            if self.gui_ref and hasattr(self.gui_ref, "load_character_by_id"):
+                self.gui_ref.load_character_by_id(state.giantess_id)
+            ui.ctk.dialogs.showinfo("成功", "完整存档导入完成！")
             return
 
         self.name_var.set(data.get("name", ""))

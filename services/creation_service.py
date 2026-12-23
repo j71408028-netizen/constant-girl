@@ -2,6 +2,7 @@ import hashlib
 import random
 import re
 from collections import deque
+from dataclasses import replace
 from typing import Deque, Optional, Dict, Tuple
 
 from core.models import BodyPreset, ModelTuning, Personality
@@ -44,6 +45,38 @@ def _window_of(key: str) -> int:
     except (TypeError, ValueError):
         return 0
     return max(0, value)
+
+
+#: 自定义性格面板不直接编辑、但应随角色卡与基础性格保留的字段。
+CUSTOM_PRESERVED_FIELDS = (
+    "description", "interpersonal_need", "tolerance", "public_restraint",
+    "baseline_c", "baseline_e", "baseline_r", "r_in", "r_out", "gamma",
+    "explore_depth",
+)
+
+
+def merge_personality_preserve(match: Optional[Personality],
+                               initial: Optional[Personality]) -> Optional[Personality]:
+    """把角色卡的日常特质与三轴列合并到同名表项，作为自定义性格的基础。"""
+    if match is None or initial is None:
+        return match
+    return replace(match, **{
+        key: getattr(initial, key) for key in CUSTOM_PRESERVED_FIELDS
+        if hasattr(initial, key)})
+
+
+def customize_personality(base_item: Optional[Personality], label: str,
+                          manual: bool, values: dict) -> Optional[Personality]:
+    """自定义性格提交：手调旧参数时继承基础性格的三轴列与日常特质。
+
+    未手动修改时直接返回基础性格对象；手动修改时只覆盖面板登记的旧参数，
+    心智模型三轴列、日常特质前三格与简介原样保留，避免把推荐值洗成缺省。
+    """
+    if not manual and base_item is not None:
+        return base_item
+    if base_item is not None:
+        return replace(base_item, name=label, **values)
+    return Personality(name=label, **values)
 
 
 class CreationService:

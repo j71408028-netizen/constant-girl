@@ -43,6 +43,7 @@ class ExplorationPanel(ctk.CTkFrame):
         self.current_panel = "params"
         self.current_state = None
         self._last_report_outcome = {}
+        self._axis_preview = None
         self._unpresented_request_id = None
         self._cached_params_intro = None
         self._chat_open = False
@@ -401,6 +402,7 @@ class ExplorationPanel(ctk.CTkFrame):
         self.current_state = None
         self._update_report_cost_label()
         self.report_panel.clear()
+        self._axis_preview = None
 
         self.intro_panel.reset_state_mode()
         if self._cached_params_intro:
@@ -569,6 +571,7 @@ class ExplorationPanel(ctk.CTkFrame):
 
     def _build_report(self):
         """按当前状态或表单参数生成报告；None 时原因记入 ``_last_report_outcome``。"""
+        self._axis_preview = None
         if self.current_state:
             req_id = None
             pending = getattr(self, "_unpresented_request_id", None)
@@ -592,6 +595,16 @@ class ExplorationPanel(ctk.CTkFrame):
         if core is None:
             ui.ctk.dialogs.showerror("错误", "参数无效，请检查输入。")
             return None
+        if is_axis_track(self.context.settings):
+            preview = self.context.preview_axis_from_core(
+                core,
+                self.context.selected_styles,
+                self.context.selected_quip_styles,
+                resolve_stuck=self._resolve_stuck_choice,
+                outcome=self._last_report_outcome,
+            )
+            self._axis_preview = preview
+            return preview.report if preview is not None else None
         return self.context.report_from_core_or_character(
             core,
             self.context.selected_styles,
@@ -618,8 +631,12 @@ class ExplorationPanel(ctk.CTkFrame):
 
     def _create_character(self):
         last_report = self.report_panel.last_report
+        preview = self._axis_preview
         if last_report and ui.ctk.dialogs.askyesno("使用已有数据", "是否使用当前报告数据创建角色？"):
-            snapshot = self.context.character_from_core_or_report(last_report)
+            if preview is not None and last_report is preview.report:
+                snapshot = self.context.character_from_preview(preview)
+            else:
+                snapshot = self.context.character_from_core_or_report(last_report)
         else:
             self.report_panel.clear()
 
@@ -632,6 +649,7 @@ class ExplorationPanel(ctk.CTkFrame):
                 ui.ctk.dialogs.showerror("错误", "参数无效，请检查输入。")
                 return
             snapshot = self.context.character_from_core_or_report(core)
+        self._axis_preview = None
 
         self.current_state = snapshot
         self.switch_to_state_panel(snapshot)
@@ -766,6 +784,7 @@ class ExplorationPanel(ctk.CTkFrame):
         self.state_panel.stop_auto_recovery()
         self.current_state = state
         self.report_panel.clear()
+        self._axis_preview = None
 
         self._cached_params_intro = (
             self.params_panel.intro_hidden,

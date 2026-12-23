@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 
 from core.logic import ALL_PART_NAMES
 from core.models import Personality, BodyPreset
+from services.creation_service import customize_personality, merge_personality_preserve
 from ui.ctk.dialogs import BaseDialog
 from ui.ctk import fonts as ui_fonts
 from ui.ctk.widgets import CTkScrollableDropdownFrame, CTkSegmentedControl
@@ -321,11 +322,11 @@ class PersonalityCustomDialog(BaseDialog):
             match = next((p for p in self._table_items
                           if p.name == initial.name), None)
             if match is not None:
-                self._apply_table_item(match)
+                self._apply_table_item(merge_personality_preserve(match, initial))
             else:
                 self._apply_values(initial)
                 self._update_special()
-                self._set_status("自定义", base_item=None, manual=True)
+                self._set_status("自定义", base_item=initial, manual=True)
 
         self.protocol("WM_DELETE_WINDOW", self._close_noop)
         self.bind("<Escape>", self._close_noop)
@@ -424,11 +425,9 @@ class PersonalityCustomDialog(BaseDialog):
         label = self._status
         if label == "随机":
             self.result = ("ok", "随机", None)
-        elif not self._manual and self._base_item is not None:
-            self.result = ("ok", label, self._base_item)
         else:
-            self.result = ("ok", label,
-                           Personality(name=label, **self._values()))
+            self.result = ("ok", label, customize_personality(
+                self._base_item, label, self._manual, self._values()))
         self.destroy()
 
     def _clear(self):

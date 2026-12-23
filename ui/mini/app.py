@@ -92,6 +92,7 @@ class MiniApp:
         self._message_payload = None
         self._address_payload = None
         self._unpresented_request_id = None
+        self._axis_preview = None
         self._closing = False
         self._unread_chat = {}       # giantess_id -> 未读回复数
         self._chat_service = None
@@ -514,8 +515,12 @@ class MiniApp:
     def create_character(self, reuse_last_report: bool = False):
         report = self.report_view.last_report
         try:
+            preview = self._axis_preview
             if reuse_last_report and report is not None:
-                snapshot = self.context.character_from_core_or_report(report)
+                if preview is not None and report is preview.report:
+                    snapshot = self.context.character_from_preview(preview)
+                else:
+                    snapshot = self.context.character_from_core_or_report(report)
             else:
                 core = self._core_from_params()
                 if core is None:
@@ -524,6 +529,7 @@ class MiniApp:
         except Exception as e:
             self.notify(f"创建失败：\n{e}", tone="danger", title="出错了")
             return
+        self._axis_preview = None
 
         if self.current_state is not None and self.current_state.giantess_id != snapshot.giantess_id:
             self._clear_pending_request(self.current_state.giantess_id)
@@ -593,6 +599,7 @@ class MiniApp:
             self._unpresented_request_id = None
 
     def generate_report(self):
+        self._axis_preview = None
         if self.current_state is not None:
             outcome = {}
             gid = self.current_state.giantess_id
@@ -618,10 +625,20 @@ class MiniApp:
                 return
             outcome = {}
             try:
-                report = self.context.report_from_core_or_character(
-                    core, self.context.selected_styles,
-                    self.context.selected_quip_styles, consume_points=False,
-                    outcome=outcome)
+                if is_axis_track(self.context.settings):
+                    preview = self.context.preview_axis_from_core(
+                        core, self.context.selected_styles,
+                        self.context.selected_quip_styles,
+                        resolve_stuck=self._resolve_stuck_choice,
+                        outcome=outcome)
+                    self._axis_preview = preview
+                    report = preview.report if preview is not None else None
+                else:
+                    self._axis_preview = None
+                    report = self.context.report_from_core_or_character(
+                        core, self.context.selected_styles,
+                        self.context.selected_quip_styles, consume_points=False,
+                        outcome=outcome)
             except Exception as e:
                 self.notify(f"生成失败：\n{e}", tone="danger", title="出错了")
                 return
@@ -736,6 +753,7 @@ class MiniApp:
         self._unpresented_request_id = None
         self.current_state = state
         self.report_view.clear()
+        self._axis_preview = None
         self.state_card.update_state(state)
         self._set_mode("state")
         # 离线积压的已投递未读回复：点亮角色卡「聊天」键上的未读点（按存档重算，
@@ -753,7 +771,7 @@ class MiniApp:
             initialfile=state.name or "角色",
             defaultextension=".html",
             filetypes=[("角色档案", "*.html"), ("角色卡", "*.json"),
-                       ("所有文件", "*.*")])
+                       ("完整存档", "*.save.json"), ("所有文件", "*.*")])
         if not file_path:
             return
         lower = file_path.lower()
@@ -762,6 +780,17 @@ class MiniApp:
             lower = file_path.lower()
         if lower.endswith(".html"):
             self._export_archive(state, file_path)
+            return
+        if lower.endswith(".save.json"):
+            from services.exploration.export import build_full_save_data
+            try:
+                data = build_full_save_data(state, self.context.character_repo)
+                with open(file_path, 'w', encoding='utf-8') as handle:
+                    json.dump(data, handle, ensure_ascii=False, indent=2)
+            except Exception as e:
+                self.notify(f"导出完整存档失败：\n{e}", tone="danger", title="出错了")
+                return
+            self._set_status(f"完整存档已导出　{os.path.basename(file_path)}")
             return
         if lower.endswith(".chara.json"):
             card_path = file_path
@@ -836,6 +865,7 @@ class MiniApp:
         self.current_state = None
         self.state_card.update_state(None)
         self.report_view.clear()
+        self._axis_preview = None
         self.params_panel.reset()
         self._set_mode("params")
         self._set_status("已卸下角色，可重新掷骰")

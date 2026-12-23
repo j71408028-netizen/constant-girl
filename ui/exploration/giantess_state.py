@@ -409,6 +409,7 @@ class GiantessStatePanel(ctk.CTkFrame):
             filetypes=[
                 ("角色档案", "*.html"),
                 ("角色卡", "*.json"),
+                ("完整存档", "*.save.json"),
                 ("所有文件", "*.*")
             ]
         )
@@ -438,6 +439,9 @@ class GiantessStatePanel(ctk.CTkFrame):
                 ui.ctk.dialogs.showerror("错误", f"导出角色档案失败：{e}")
                 return
             ui.ctk.dialogs.showinfo("成功", f"{result.summary()}\n\n{file_path}")
+            return
+        if lower.endswith(".save.json"):
+            self.gui_ref.export_full_save_to_path(state, file_path)
             return
         if lower.endswith(".chara.json"):
             card_path = file_path
