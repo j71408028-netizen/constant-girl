@@ -1,6 +1,6 @@
 """一维连续遭遇。场景、内部偏移和逐轴观测分别演进，状态可直接存为 JSON。"""
 
-from copy import deepcopy
+from math import isfinite
 from random import Random
 
 from core.axis_model import axis_level
@@ -234,11 +234,146 @@ def reaction_roll(seed, tick):
     return Random(f"{seed}/{tick}").random()
 
 
+def _num(value, default, lo=None, hi=None):
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if not isfinite(number):
+        return default
+    if lo is not None:
+        number = max(lo, number)
+    if hi is not None:
+        number = min(hi, number)
+    return number
+
+
+def _int(value, default, lo=None, hi=None):
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if lo is not None:
+        number = max(lo, number)
+    if hi is not None:
+        number = min(hi, number)
+    return number
+
+
+def _clean_objects(raw_objects, zone_id, length, damage):
+    """逐件补齐对象字段，并按历史损坏记录压低耐久，避免损坏对象复生。"""
+    objects, seen_keys = [], set()
+    if not isinstance(raw_objects, list):
+        return objects
+    for index, item in enumerate(raw_objects):
+        if not isinstance(item, dict):
+            continue
+        obj = dict(item)
+        key = item.get("key")
+        obj["key"] = key if isinstance(key, str) and key and key not in seen_keys \
+            else f"{zone_id}/object/{index}"
+        seen_keys.add(obj["key"])
+        obj["kind"] = item.get("kind") if isinstance(item.get("kind"), str) else "物件"
+        obj["size"] = _num(item.get("size"), 1., 0.)
+        obj["dimension"] = item.get("dimension") if item.get("dimension") in ("vertical", "horizontal") else "vertical"
+        obj["basis"] = item.get("basis") if isinstance(item.get("basis"), str) else "现场"
+        obj["x"] = _num(item.get("x"), 0., 0., length)
+        durability = _num(item.get("durability"), 1., 0., 1.)
+        angles = _int(item.get("angles"), 1, 0)
+        if obj["key"] in damage:
+            durability = min(durability, damage[obj["key"]])
+        if durability < 1.:
+            damage[obj["key"]] = min(damage.get(obj["key"], 1.), durability)
+        obj["durability"] = durability
+        obj["angles"] = angles
+        obj["occupied"] = bool(item.get("occupied", False))
+        obj["done"] = bool(item.get("done", False)) or durability <= 0. or angles <= 0
+        obj["turns"] = _int(item.get("turns"), 0, 0)
+        objects.append(obj)
+    return objects
+
+
+def _clean_agents(raw_agents, zone_id):
+    agents, seen_keys = [], set()
+    if not isinstance(raw_agents, list):
+        return agents
+    for index, item in enumerate(raw_agents):
+        if not isinstance(item, dict):
+            continue
+        person = dict(item)
+        key = item.get("key")
+        person["key"] = key if isinstance(key, str) and key and key not in seen_keys \
+            else f"{zone_id}/agent/{index}"
+        seen_keys.add(person["key"])
+        person["kind"] = item.get("kind") if isinstance(item.get("kind"), str) else "行人"
+        person["x"] = _num(item.get("x"), 0.)
+        person["speed"] = _num(item.get("speed"), 0.)
+        person["pressure"] = _int(item.get("pressure"), 0, 0)
+        person["crossing"] = bool(item.get("crossing", False))
+        person["request"] = bool(item.get("request", False))
+        person["surrendered"] = bool(item.get("surrendered", False))
+        person["gone"] = bool(item.get("gone", False))
+        agents.append(person)
+    return agents
+
+
+def sanitize_scene(saved):
+    """把存档里的现场数据清洗成可继续结算的结构，不修改入参。"""
+    if not isinstance(saved, dict) or not saved:
+        return dict(tick=0, offsets=[0.] * 3, previous=[0] * 3, zones={}, damage={})
+    raw_damage = saved.get("damage")
+    damage = {}
+    if isinstance(raw_damage, dict):
+        for key, value in raw_damage.items():
+            if isinstance(key, str) and key:
+                durability = _num(value, None, 0., 1.)
+                if durability is not None:
+                    damage[key] = durability
+    raw_zones = saved.get("zones")
+    zones = {}
+    if isinstance(raw_zones, dict):
+        for raw_place, item in raw_zones.items():
+            if not isinstance(raw_place, str) or not isinstance(item, dict):
+                continue
+            number = _int(item.get("number"), 0, 0)
+            seed = _int(item.get("seed"), 0, 0)
+            zone_id = item.get("id")
+            if not isinstance(zone_id, str) or not zone_id:
+                zone_id = f"{seed:x}/{number}"
+            length = _num(item.get("length"), 240., 1.)
+            objects = _clean_objects(item.get("objects"), zone_id, length, damage)
+            agents = _clean_agents(item.get("agents"), zone_id)
+            people = {p["key"]: p for p in agents}
+            active_keys = {o["key"] for o in objects if not o["done"]}
+            pending = item.get("pending")
+            retry = item.get("retry")
+            raw_kinds = item.get("kinds")
+            raw_seen = item.get("seen")
+            zones[raw_place] = dict(
+                item, id=zone_id, place=raw_place, seed=seed, number=number,
+                x=_num(item.get("x"), 0., 0., length), length=length,
+                kinds=[k for k in raw_kinds if isinstance(k, str)] if isinstance(raw_kinds, list) else [],
+                objects=objects, agents=agents,
+                seen=[k for k in raw_seen if isinstance(k, str)] if isinstance(raw_seen, list) else [],
+                pending=pending if isinstance(pending, str) and pending in people and not people[pending]["gone"] else None,
+                retry=retry if isinstance(retry, str) and retry in active_keys else None)
+    raw_offsets, raw_previous = saved.get("offsets"), saved.get("previous")
+    return dict(
+        tick=_int(saved.get("tick"), 0, 0),
+        offsets=[_num(raw_offsets[i], 0., -.35, .35) if isinstance(raw_offsets, (list, tuple)) and i < len(raw_offsets) else 0.
+                 for i in range(3)],
+        previous=[_int(raw_previous[i], 0, 0, 4) if isinstance(raw_previous, (list, tuple)) and i < len(raw_previous) else 0
+                  for i in range(3)],
+        zones=zones, damage=damage)
+
+
 def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, seed):
     """以行动次数为预算推进当前地址。未用完的现场与其它地址的现场一同返回。"""
-    state = deepcopy(saved) if saved else dict(
-        tick=0, offsets=[0.] * 3, previous=[0] * 3, zones={}, damage={})
+    state = sanitize_scene(saved)
     zones = state["zones"]
+    damage = state["damage"]
     records, changes = [], []
     base = (mind.contact, 1 - mind.restraint, 1 - mind.care)
     offsets, previous = state["offsets"], state["previous"]
@@ -252,6 +387,10 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
             number = zone["number"] + 1 if zone else 0
             zone_seed = Random(f"{seed}/{place}/{number}").getrandbits(63)
             zone = zones[place] = build_zone(place, number, zone_seed, clues)
+            for obj in zone["objects"]:
+                if obj["key"] in damage:
+                    obj["durability"] = min(obj["durability"], damage[obj["key"]])
+                    obj["done"] = obj["done"] or obj["durability"] <= 0.
             changes.append(dict(zone=zone["id"], tick=state["tick"], seed=zone_seed,
                                 kinds=zone["kinds"], length=zone["length"]))
         if not zone["objects"] and not zone["agents"]:

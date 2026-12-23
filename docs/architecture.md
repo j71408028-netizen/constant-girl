@@ -205,7 +205,9 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
 新轨的三轴心智模型不另起资源表，直接在 `personalities.csv` 追加七列
 （`baseline_c/e/r` / `r_in` / `r_out` / `gamma` / `explore_depth`），旧两轴列保留给旧路径；
 RHC 仅保留给独立显式事件接口。角色探索由 `ExplorationContext.explore_axis` 结算，
-`core/axis_scene.py` 按一维行程生成遭遇、延续现场后果和内部偏移，只用选择证据逐轴更新。
+`core/axis_scene.py` 按一维行程生成遭遇、延续现场后果和内部偏移（载入现场先经 `sanitize_scene` 清洗并按损坏记录压低耐久），只用选择证据逐轴更新。
+新轨载入只做一次迁移与头像补全（不跑离线补演或负向演化），在线闲置由双端共用的 `ExplorationContext.tick_online_idle` 结算（仅自然回复 AP；副本活动、轴探索进行中或磁盘修订已变化时不覆盖写入）。
+新轨报告入口可按请求 ID 重放去重凭据，`outcome` 返回 `reason` 区分成功、余额不足、无路可走、取消、副本占用、档案已变化、保存失败与已结算但呈现失败。
 `services/exploration/axis_explore.py` 负责地址线索与破坏后的地标归属，报告只呈现凭据。
 `core/report_document.py` 定义报告头、事件组、收尾和依据。专业版和挂件共用结构化行，
 `services/exploration/report_text.py` 负责编排、纯文本输出及历史文本解析。

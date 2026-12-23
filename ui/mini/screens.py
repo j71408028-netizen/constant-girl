@@ -630,6 +630,86 @@ class ChatScreen(Screen):
         self.view.pack(fill='both', expand=True)
 
 
+# ==================== 改址选择 ====================
+class AddressScreen(Screen):
+    """新轨探索无路可走时的整窗改址屏：选地址、切维度，或取消（不扣费）。"""
+
+    TITLE = "选择改址"
+
+    def __init__(self, parent, app, state, options, on_decide, on_abort):
+        self._state = state
+        self._stuck_options = options
+        self._on_decide = on_decide
+        self._on_abort = on_abort
+        self._finished = False
+        super().__init__(parent, app)
+        self.bind("<Destroy>", self._handle_destroy, add="+")
+
+    def _build(self, body):
+        from core.address_model import format_addr, world_of
+        from services.exploration.axis_explore import (
+            WORLD_SWITCH_AP, estimate_cost, travel_quote,
+        )
+        options = self._stuck_options
+        reason = (options.get("stuck") or {}).get("reason", "")
+        hint = {
+            "world_mismatch": "当前位置所属维度没有可用目标，请选择地址或切换维度。",
+            "all_damaged": "附近可对比的独特建筑多已损坏，请选择其它地址。",
+        }.get(reason, "附近暂时没有可达目标，请选择改址或取消。")
+        px.label(body, hint, tone="text_dim", size=10, wraplength=310,
+                 justify='left').pack(anchor='w', pady=(0, 4))
+
+        # 底部取消键先 pack 在底部，长列表滚动时也不会被挤掉
+        px.PixelButton(body, "取消探索（不扣费）", lambda: self._choose(None),
+                       tone="danger", height=26).pack(side='bottom', fill='x', pady=(6, 0))
+
+        listing = px.ScrollFrame(body, fill="ink_alt", border="line")
+        listing.pack(fill='both', expand=True)
+
+        for it in options.get("addresses") or []:
+            addr = it.get("address", "")
+            quote = travel_quote(self._state, {"kind": "address", "address": addr})
+            if quote is None:
+                continue
+            cost = estimate_cost(self._state.personality, quote)
+            text = self.app._shorten(f"{it.get('name', '')} {format_addr(addr)}　约-{cost}AP", 34)
+            btn = px.PixelButton(
+                listing.body, text,
+                lambda a=addr: self._choose({"kind": "address", "address": a}),
+                tone="text_dim", size=11, height=24, anchor='w')
+            btn.pack(fill='x', pady=1)
+            listing.bind_wheel(btn)
+
+        worlds = options.get("worlds") or []
+        if worlds:
+            world_cost = estimate_cost(self._state.personality, WORLD_SWITCH_AP)
+            row = px.transparent(body)
+            row.pack(fill='x', pady=(4, 0))
+            for world in worlds[:3]:
+                anchor = next((it["address"] for it in options.get("addresses") or []
+                               if world_of(it.get("address", "")) == world), None)
+                if anchor is None:
+                    continue
+                label = self.app._shorten(f"切到 {world}（约{world_cost}AP）", 20)
+                px.PixelButton(
+                    row, label,
+                    lambda a=anchor: self._choose({"kind": "world", "address": a}),
+                    tone="report", size=11, height=24).pack(
+                    side='left', fill='x', expand=True, padx=(0, 3))
+
+    def _choose(self, decision):
+        if self._finished:
+            return
+        self._finished = True
+        self._on_decide(decision)
+
+    def _handle_destroy(self, event):
+        # 返回键直接 pop_screen（不经 _choose）或关窗销毁时唤醒等待方，且不再操作屏幕栈
+        if event.widget is self and not self._finished:
+            self._finished = True
+            self._on_abort()
+
+
 # ==================== 消息 / 确认 ====================
 class MessageScreen(Screen):
     """整窗消息屏：一段文字加一到两个按钮，取代消息框与确认框。"""

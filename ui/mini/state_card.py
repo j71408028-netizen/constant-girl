@@ -13,7 +13,6 @@ import tkinter as tk
 from core import imaging
 from core.logic import SIZE_DISPLAY, format_size, get_size_category
 from core.models import CharacterSnapshot
-from services.state_service import StateService
 from ui.mini import pixel as px
 
 # 精灵目标尺寸（逻辑像素）：缩到这个尺寸再交回去显示，得到块状点阵观感。
@@ -155,11 +154,10 @@ class MiniStateCard(px.Panel):
     def _do_recovery(self):
         self._recovery_job = None
         state = self.state
-        if state is not None:
-            if state.action_points < 100:
-                StateService.recover_action_points(state)
-            StateService.apply_step_decay(state, 0.1)
-            self.app.context.character_repo.save(state)
-            self.update_state(state)
-        if self.winfo_exists():
+        if (state is not None and self.app.current_state is state
+                and not getattr(self.app, "_closing", False)):
+            updated = self.app.context.tick_online_idle(state)
+            if updated is not None and self.app.current_state is updated:
+                self.update_state(updated)
+        if self.winfo_exists() and getattr(self.app, "mode", None) == "state":
             self._schedule_recovery()

@@ -456,6 +456,9 @@ class GiantessStatePanel(ctk.CTkFrame):
         if not ui.ctk.dialogs.askyesno("确认删除", f"确定要永久删除角色「{name}」吗？\n此操作不可恢复。"):
             return
         self.character_repo.delete(state.giantess_id)
+        self.context.clear_pending_request(state.giantess_id)
+        if hasattr(self.gui_ref, "generator_panel"):
+            self.gui_ref.generator_panel._drop_pending_request(state.giantess_id)
         self.stop_auto_recovery()
         self.gui_ref.generator_panel.current_state = None
         self.gui_ref.generator_panel.switch_to_params_panel()
@@ -481,13 +484,10 @@ class GiantessStatePanel(ctk.CTkFrame):
     def _do_recovery(self):
         if not self._running:
             return
-        if self.gui_ref and self.gui_ref.generator_panel.current_state:
-            state = self.gui_ref.generator_panel.current_state
-            svc = self.context.state_service
-            if state.action_points < 100:
-                svc.recover_action_points(state)
-            # 在线时每分钟反向演化0.1步
-            svc.apply_step_decay(state, 0.1)
-            self.character_repo.save(state)
-            self.update_state(state)
+        panel = getattr(self.gui_ref, "generator_panel", None) if self.gui_ref else None
+        state = getattr(panel, "current_state", None)
+        if state is not None and not getattr(self.gui_ref, "_closing", False):
+            updated = self.context.tick_online_idle(state)
+            if updated is not None and panel.current_state is updated:
+                self.update_state(updated)
         self._schedule_recovery()

@@ -92,6 +92,8 @@ class ExplorationContext:
         self._reports = ReportEngine(self.catalog, self._addresses, self._arbiter)
         self._character = CharacterAssembler(character_repo, settings,
                                              world_state=world_state)
+        self._axis_inflight = False
+        self._pending_requests: Dict[str, str] = {}
 
     # ==================== 目录/配置属性透传 ====================
     # 阶段 3.1 **只做抽取、不动 ui 调用点**，所以下面这些名字必须原样保留。
@@ -257,31 +259,69 @@ class ExplorationContext:
 
     # ==================== 报告生成（核心） ====================
 
+    def _pending_map(self) -> dict:
+        return self.__dict__.setdefault("_pending_requests", {})
+
+    def pending_request_id(self, giantess_id: str) -> Optional[str]:
+        """该角色尚未完成呈现的探索请求 ID。"""
+        return self._pending_map().get(giantess_id)
+
+    def clear_pending_request(self, giantess_id: Optional[str]):
+        if giantess_id:
+            self._pending_map().pop(giantess_id, None)
+
     def report_from_core_or_character(self, source: Union[dict, CharacterSnapshot],
                                       selected_styles: List[str],
                                       selected_quip_styles: List[str],
                                       consume_points: bool = False,
                                       state_service=None,
-                                      resolve_stuck=None, request_id=None) -> Optional[ReportData]:
-        """生成报告。
+                                      resolve_stuck=None, request_id=None,
+                                      outcome: Optional[dict] = None) -> Optional[ReportData]:
+        """生成报告；传入 ``outcome`` 字典时回填 ``reason`` / ``request_id`` / ``batch`` / ``detail``。
 
-        resolve_stuck：地址系统“无路可走”（no_reachable / all_damaged /
-        world_mismatch）时的决策回调。回调签名 (state, stuck, ctx) -> dict 或 None：
-          - 返回 {"kind": "address", "address": 完整地址}：角色移动到该地址；
-          - 返回 {"kind": "world", "address": 完整地址}：角色切换到该维度地址；
-          - 返回 None：取消本次报告，旧轨进入负向演化。
-        新轨回调仅选择目的地，各段移动由探索服务在同一工作副本扣费。
+        新轨 ``reason`` 取值：``ok``（``detail["stop"]`` 为 ``budget`` 或 ``no_target`` 等停止原因）、
+        ``insufficient_ap``、``no_reachable_address``、``cancelled``、``dungeon_busy``、
+        ``archive_changed``、``presentation_failed``（凭据已落盘，可凭原 request_id 找回）、
+        ``save_failed``（落盘失败，未扣费）、``unavailable``。
         """
         if isinstance(source, CharacterSnapshot):
             state = source
             if is_axis_track(self.settings):
-                batch = self.explore_axis(state, request_id or uuid4().hex,
-                                          consume_points=consume_points,
-                                          state_service=state_service,
-                                          resolve_stuck=resolve_stuck)
-                if batch is None:
+                pending = self._pending_map()
+                req_id = request_id or pending.get(state.giantess_id) or uuid4().hex
+                explore_outcome = {}
+                try:
+                    batch = self.explore_axis(state, req_id,
+                                              consume_points=consume_points,
+                                              state_service=state_service,
+                                              resolve_stuck=resolve_stuck,
+                                              outcome=explore_outcome)
+                except OSError as exc:
+                    pending.pop(state.giantess_id, None)
+                    if outcome is not None:
+                        outcome.update(reason="save_failed", batch=None, request_id=req_id,
+                                       detail={"error": exc})
                     return None
-                return self.axis_report(state, batch, consume_points)
+                reason = explore_outcome.get("reason", "unavailable")
+                detail = explore_outcome.get("detail", {})
+                if batch is None or reason != "ok":
+                    pending.pop(state.giantess_id, None)
+                    if outcome is not None:
+                        outcome.update(reason=reason, batch=batch, request_id=req_id,
+                                       detail=detail)
+                    return None
+                try:
+                    report_data = self.axis_report(state, batch, consume_points)
+                except Exception as exc:
+                    pending[state.giantess_id] = req_id
+                    if outcome is not None:
+                        outcome.update(reason="presentation_failed", batch=batch,
+                                       request_id=req_id, detail={**detail, "error": exc})
+                    return None
+                pending.pop(state.giantess_id, None)
+                if outcome is not None:
+                    outcome.update(reason="ok", batch=batch, request_id=req_id, detail=detail)
+                return report_data
             personality = state.personality
             if personality is None:
                 return None
@@ -417,80 +457,114 @@ class ExplorationContext:
         }
 
     def explore_axis(self, state, request_id, *, consume_points=True,
-                     state_service=None, resolve_stuck=None, social=None):
-        """按请求 ID 原子结算一次，返回可独立呈现的凭据。"""
+                     state_service=None, resolve_stuck=None, social=None, outcome=None):
+        """按请求 ID 原子结算一次，返回可独立呈现的凭据。
+
+        失败或取消时不改入参内存与磁盘；``outcome`` 存在时写入分类后的 ``reason``。
+        落盘本身的 ``OSError`` 仍向上抛出（未写盘即未扣费）。
+        """
+        def note(reason, **detail):
+            if outcome is not None:
+                outcome.clear()
+                outcome.update(reason=reason, detail=detail)
+
         if not isinstance(request_id, str) or not request_id.strip():
             raise ValueError("探索需要非空请求 ID")
         if not is_axis_track(self.settings) or state.personality is None:
+            note("unavailable")
             return None
-        for entry in reversed(state.axis_event_log):
-            if (entry.get("source") == "exploration" and entry.get("version") in (1, 2, 3)
+        log = state.axis_event_log if isinstance(state.axis_event_log, list) else []
+        for entry in reversed(log):
+            if (isinstance(entry, dict) and entry.get("source") == "exploration"
+                    and entry.get("version") in (1, 2, 3)
                     and entry.get("request_id") == request_id):
+                note("ok", replay=True, stop=entry.get("stop"))
                 return deepcopy(entry)
         if self.dungeon_active():
+            note("dungeon_busy")
             return None
         revision = state.updated_at
         work = deepcopy(state)
         svc = state_service or self.state_service
         budget = axis_explore.ExplorationBudget.quote(self.settings, consume_points)
-        if not budget.attempts or (consume_points and not svc.consume_action_points(
-                work, budget.nominal_ap)):
+        if not budget.attempts:
+            note("unavailable", stage="budget")
             return None
-        migrate_snapshot_for_axis(work)
-        after_exploration = work.action_points
-        runtime = replace(AxisRuntime.from_snapshot(work),
-                          params=svc.axis_params_for_character(work.personality))
-        core = self._snapshot_core(work)
-        for attempt in range(5):
-            result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
-                                         core, runtime, request_id, social, budget=budget)
-            if not result.get("stuck"):
-                break
-            if attempt == 4 or not resolve_stuck:
-                return None
-            decision = resolve_stuck(deepcopy(work), result["stuck"], self)
-            if not decision:
-                return None
-            cost = axis_explore.travel_quote(work, decision)
-            if cost is None or (cost and not svc.consume_action_points(work, cost)):
-                return None
-            work.position = core["position"] = decision["address"]
-            runtime = replace(runtime, action_points=work.action_points)
-        else:
+        if consume_points and not svc.consume_action_points(work, budget.nominal_ap):
+            note("insufficient_ap", stage="exploration", nominal=budget.nominal_ap,
+                 required=budget.estimate(state.personality), available=state.action_points)
             return None
-        final = result["axis_runtime"]
-        work.axis_scene = result["axis_scene"]
-        work.axis_coordinates = final.state.coordinates
-        work.axis_params = params_to_snapshot(final.params)
-        work.axis_event_log = list(final.event_log)
-        work.landmark_durability = result["landmark_durability"]
-        work.landmark_addresses = result["landmark_addresses"]
-        work.position = result["batch"]["position"]
-        # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
-        before_refund = work.action_points
-        measured = {a["comparison"]["part"] for a in result["batch"]["actions"]
-                    if a.get("comparison")}
-        new_parts = {part for part in measured if part != "身高"
-                     and part in work.body_parts and not work.size_unlocks.get(part)}
-        work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))
-        if consume_points and new_parts:
-            svc.refund_action_points(work, 3 * len(new_parts))
-        result["batch"].update(occurred_at=datetime.now().isoformat(), paid=consume_points,
-                               exploration_cost=state.action_points - after_exploration,
-                               travel_cost=after_exploration - before_refund,
-                               refund=work.action_points - before_refund,
-                               action_points_before=state.action_points,
-                               action_points_after=work.action_points)
-        work.report_generated = True
-        self._character.record_world_history(work)
-        if self.dungeon_active():
-            return None
-        # 地址选择回调可能让出控制权。旧快照不能覆盖期间已提交的新存档。
-        current = self.character_repo.load(state.giantess_id)
-        if current and current.updated_at != revision:
-            raise RuntimeError("角色已更新，请重新载入后重试探索")
-        self.character_repo.save(work)
+        self._axis_inflight = True
+        try:
+            migrate_snapshot_for_axis(work)
+            after_exploration = work.action_points
+            runtime = replace(AxisRuntime.from_snapshot(work),
+                              params=svc.axis_params_for_character(work.personality))
+            core = self._snapshot_core(work)
+            for attempt in range(5):
+                result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
+                                             core, runtime, request_id, social, budget=budget)
+                if not result.get("stuck"):
+                    break
+                if attempt == 4 or not resolve_stuck:
+                    note("no_reachable_address", stage="exploration", stuck=result["stuck"])
+                    return None
+                decision = resolve_stuck(deepcopy(work), result["stuck"], self)
+                if not decision:
+                    note("cancelled", stuck=result["stuck"])
+                    return None
+                cost = axis_explore.travel_quote(work, decision)
+                if cost is None:
+                    note("no_reachable_address", stage="travel", stuck=result["stuck"])
+                    return None
+                if cost and not svc.consume_action_points(work, cost):
+                    note("insufficient_ap", stage="travel", nominal=cost,
+                         required=axis_explore.estimate_cost(work.personality, cost),
+                         available=work.action_points)
+                    return None
+                work.position = core["position"] = decision["address"]
+                runtime = replace(runtime, action_points=work.action_points)
+            else:
+                note("no_reachable_address", stage="exploration")
+                return None
+            final = result["axis_runtime"]
+            work.axis_scene = result["axis_scene"]
+            work.axis_coordinates = final.state.coordinates
+            work.axis_params = params_to_snapshot(final.params)
+            work.axis_event_log = list(final.event_log)
+            work.landmark_durability = result["landmark_durability"]
+            work.landmark_addresses = result["landmark_addresses"]
+            work.position = result["batch"]["position"]
+            # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
+            before_refund = work.action_points
+            measured = {a["comparison"]["part"] for a in result["batch"]["actions"]
+                        if a.get("comparison")}
+            new_parts = {part for part in measured if part != "身高"
+                         and part in work.body_parts and not work.size_unlocks.get(part)}
+            work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))
+            if consume_points and new_parts:
+                svc.refund_action_points(work, 3 * len(new_parts))
+            result["batch"].update(occurred_at=datetime.now().isoformat(), paid=consume_points,
+                                   exploration_cost=state.action_points - after_exploration,
+                                   travel_cost=after_exploration - before_refund,
+                                   refund=work.action_points - before_refund,
+                                   action_points_before=state.action_points,
+                                   action_points_after=work.action_points)
+            work.report_generated = True
+            self._character.record_world_history(work)
+            if self.dungeon_active():
+                note("dungeon_busy")
+                return None
+            # 地址选择回调可能让出控制权。旧快照不能覆盖期间已提交的新存档或已删角色。
+            current = self.character_repo.load(state.giantess_id)
+            if current is None or current.updated_at != revision:
+                note("archive_changed", current=current)
+                return None
+            self.character_repo.save(work)
+        finally:
+            self._axis_inflight = False
         state.__dict__.update(vars(work))
+        note("ok", replay=False, stop=result["batch"].get("stop"))
         return deepcopy(result["batch"])
 
     @staticmethod
@@ -575,19 +649,24 @@ class ExplorationContext:
     # ==================== 状态管理 ====================
 
     def load_character_state(self, giantess_id: str) -> Optional[CharacterSnapshot]:
-        """加载角色。新轨只迁移，旧轨继续离线恢复与负面演化。"""
+        """加载角色。新轨只做迁移与头像补全（不补离线演化、不回离线 AP），旧轨继续离线恢复与负面演化。"""
         state = self.character_repo.load(giantess_id)
         if not state:
             return None
         if state.personality is None:
             return None
 
-        if is_axis_track(self.settings):
-            if migrate_snapshot_for_axis(state):
-                self.character_repo.save(state)
-            return state
-
         saved_at = state.updated_at  # 本次加载前的保存时间（用于新闻七天判断）
+        if is_axis_track(self.settings):
+            migrated = migrate_snapshot_for_axis(state)
+            avatar_before = state.avatar_path
+            self.ensure_avatar_for_state(state)
+            # ensure_avatar_for_state 生成头像时内部已保存（含内存里已完成的迁移）
+            if migrated and state.avatar_path == avatar_before:
+                self.character_repo.save(state)
+            state._news_saved_at = saved_at
+            state._offline_report = ""
+            return state
         # 时间恢复：每分钟恢复行动点并回落属性，超1小时按日间步进结算离线伤亡
         offline_report = OfflineService().recover_offline(state)
         if offline_report:
@@ -599,6 +678,40 @@ class ExplorationContext:
         state._news_saved_at = saved_at
         # 离线结算展示文案随状态透出，与 _news_saved_at 一样不持久化
         state._offline_report = offline_report or ""
+        return state
+
+    def tick_online_idle(self, state: "CharacterSnapshot", *, expected_revision=None) -> Optional["CharacterSnapshot"]:
+        """在线分钟闲置入口，双端计时器共用；返回 ``None`` 表示本次跳过。
+
+        - 副本活动或轴探索进行中不写入；调用方传入快照的 ``updated_at``（或显式
+          ``expected_revision``）与磁盘不一致时不覆盖磁盘，只把内存对齐到磁盘最新档。
+        - 新轨仅自然回复 AP（上限 100）并刷新闲置时间基准，不改旧演化表、三轴读数、
+          近期偏移或 ``scene.tick``；旧轨保持自然回点 + ``apply_step_decay(0.1)``。
+        - 修改先落在工作副本上，保存成功才同步回调用方内存对象；保存抛 ``OSError``
+          时磁盘与调用方内存均不变。
+        """
+        if (state is None or getattr(state, "giantess_id", None) is None
+                or self.dungeon_active() or getattr(self, "_axis_inflight", False)):
+            return None
+        expected = expected_revision if expected_revision is not None else state.updated_at
+        disk = self.character_repo.load(state.giantess_id)
+        if disk is None:
+            return None
+        if disk.updated_at != expected:
+            state.__dict__.update(vars(disk))
+            return state
+        work = deepcopy(disk)
+        svc = self.state_service
+        svc.recover_action_points(work)
+        if not is_axis_track(self.settings):
+            svc.apply_step_decay(work, 0.1)
+        try:
+            self.character_repo.save(work)
+        except OSError as exc:
+            print(f"⚠️ 在线闲置保存失败：{exc}")
+            state.__dict__.update(vars(disk))
+            return state
+        state.__dict__.update(vars(work))
         return state
 
     def prepare_news_for_character_load(self, state: CharacterSnapshot):

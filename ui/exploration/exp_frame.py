@@ -42,6 +42,8 @@ class ExplorationPanel(ctk.CTkFrame):
 
         self.current_panel = "params"
         self.current_state = None
+        self._last_report_outcome = {}
+        self._unpresented_request_id = None
         self._cached_params_intro = None
         self._chat_open = False
         self._unread_chat = 0
@@ -380,8 +382,15 @@ class ExplorationPanel(ctk.CTkFrame):
         self.panel_stack.grid()
         self.action_bar.pack(side='bottom', fill='x', padx=12, pady=(6, 0))
 
+    def _drop_pending_request(self, giantess_id=None):
+        pending = getattr(self, "_unpresented_request_id", None)
+        if pending is not None and (giantess_id is None or pending[0] == giantess_id):
+            self.context.clear_pending_request(pending[0])
+            self._unpresented_request_id = None
+
     def switch_to_params_panel(self):
         self._loading_character = False
+        self._drop_pending_request()
         self.state_panel.stop_auto_recovery()
         self.close_chat_panel()
         self._unread_chat = 0
@@ -422,6 +431,7 @@ class ExplorationPanel(ctk.CTkFrame):
 
         # 视图切换（内容就绪后再显示）
         self._show_panel(self.state_panel)
+        self.state_panel.stop_auto_recovery()
         self.state_panel.start_auto_recovery()
         self.action_btn.pack_forget()
         self.current_panel = "state"
@@ -438,6 +448,7 @@ class ExplorationPanel(ctk.CTkFrame):
 
     def switch_to_select_panel(self):
         self._loading_character = False
+        self._drop_pending_request()
         self.state_panel.stop_auto_recovery()
         self.close_chat_panel()
         self.intro_panel.pack_forget()
@@ -481,6 +492,7 @@ class ExplorationPanel(ctk.CTkFrame):
         return dialog.result
 
     def _generate_giantess(self):
+        outcome = self._last_report_outcome = {}
         try:
             report = self._build_report()
         except Exception as exc:
@@ -488,33 +500,80 @@ class ExplorationPanel(ctk.CTkFrame):
                 "生成失败", f"报告生成失败。\n{exc}")
             return
         if report is None:
-            if getattr(self, "_report_aborted_stuck", False):
-                self._report_aborted_stuck = False
-                return
-            if self.current_state is None:
-                # 表单参数无效，_build_report 已经提示过
-                return
-            ui.ctk.dialogs.showerror("点数不足", "行动点数不足以生成报告。")
+            self._on_report_rejected(outcome)
             return
-        if self.current_state and not self.current_state.report_generated:
-            self.current_state.report_generated = True
-            self.context.character_repo.save(self.current_state)
-        self.report_panel.render_report(report)
-        if self.current_state:
-            self.state_panel.update_state(self.current_state)
-        self._update_report_cost_label()
+        gid = self.current_state.giantess_id if self.current_state else None
+        try:
+            if self.current_state and not self.current_state.report_generated:
+                self.current_state.report_generated = True
+                self.context.character_repo.save(self.current_state)
+            self.report_panel.render_report(report)
+            if self.current_state:
+                self.state_panel.update_state(self.current_state)
+            self._update_report_cost_label()
 
-        if (self.current_state is not None
-                and self.app.settings.get("auto_save_report", False)):
-            self.report_panel.save_report_to_file(
-                self.current_state.giantess_id,
-                self.current_state.name
-            )
-            self.report_panel.mark_saved()
+            if (self.current_state is not None
+                    and self.app.settings.get("auto_save_report", False)):
+                self.report_panel.save_report_to_file(
+                    self.current_state.giantess_id,
+                    self.current_state.name
+                )
+                self.report_panel.mark_saved()
+        except Exception as exc:
+            req_id = outcome.get("request_id")
+            if gid and req_id and is_axis_track(self.app.settings):
+                self._unpresented_request_id = (gid, req_id)
+            ui.ctk.dialogs.showerror("呈现失败", f"报告已结算，但展示或归档失败：\n{exc}\n再次生成可凭原请求找回。")
+            return
+        if gid:
+            self._unpresented_request_id = None
+
+    def _on_report_rejected(self, outcome):
+        """按分类原因给出提示；未扣费或用户主动取消的不伪装成点数不足。"""
+        reason = outcome.get("reason", "")
+        detail = outcome.get("detail") or {}
+        if reason == "cancelled" or getattr(self, "_report_aborted_stuck", False):
+            self._report_aborted_stuck = False
+            return
+        if self.current_state is None:
+            return
+        if reason == "insufficient_ap":
+            if detail.get("stage") == "travel":
+                text = (f"前往目标地址所需行动点不足（预计约 {detail.get('required', 0)} 点，"
+                        f"当前 {self.current_state.action_points} 点）。")
+            else:
+                text = "行动点数不足以生成报告。"
+            ui.ctk.dialogs.showerror("点数不足", text)
+            return
+        if reason == "dungeon_busy":
+            ui.ctk.dialogs.showwarning("副本进行中", "副本进行中，请先结束副本再生成报告。")
+            return
+        if reason == "archive_changed":
+            disk = self.context.character_repo.load(self.current_state.giantess_id)
+            if disk is not None:
+                self.current_state.__dict__.update(vars(disk))
+                self.state_panel.update_state(self.current_state)
+            ui.ctk.dialogs.showwarning("档案已更新", "角色档案在本次探索期间已被其它操作更新，已同步最新状态，请重试。")
+            return
+        if reason == "presentation_failed":
+            self._unpresented_request_id = (self.current_state.giantess_id, outcome.get("request_id"))
+            ui.ctk.dialogs.showerror("呈现失败", "本次行动已结算并保存，但报告文本生成失败。\n再次点击生成可找回同一组行动，不会重复扣费。")
+            return
+        if reason == "save_failed":
+            ui.ctk.dialogs.showerror("保存失败", f"角色档案写入失败，本次探索未扣费。\n{detail.get('error', '')}")
+            return
+        if reason == "no_reachable_address":
+            ui.ctk.dialogs.showwarning("没有可达地址", "当前附近没有可到达的地标地址，可调整地标风格或稍后重试。")
+            return
+        ui.ctk.dialogs.showerror("点数不足", "行动点数不足以生成报告。")
 
     def _build_report(self):
-        """按当前状态或表单参数生成报告；None 表示点数不足或用户放弃。"""
+        """按当前状态或表单参数生成报告；None 时原因记入 ``_last_report_outcome``。"""
         if self.current_state:
+            req_id = None
+            pending = getattr(self, "_unpresented_request_id", None)
+            if pending and pending[0] == self.current_state.giantess_id:
+                req_id = pending[1]
             return self.context.report_from_core_or_character(
                 self.current_state,
                 self.context.selected_styles,
@@ -522,6 +581,8 @@ class ExplorationPanel(ctk.CTkFrame):
                 consume_points=self.current_state.report_generated,
                 state_service=self.context.state_service,
                 resolve_stuck=self._resolve_stuck_choice,
+                request_id=req_id,
+                outcome=self._last_report_outcome,
             )
         params = self.params_panel.get_params()
         core = self.context.creation_service.core_from_params(
@@ -697,6 +758,12 @@ class ExplorationPanel(ctk.CTkFrame):
         self.params_panel.update_preset_combo()
 
     def load_character_by_id(self, state: CharacterSnapshot):
+        old_id = self.current_state.giantess_id if self.current_state else None
+        if old_id and old_id != state.giantess_id:
+            self._drop_pending_request(old_id)
+            self.context.clear_pending_request(old_id)
+        self._unpresented_request_id = None
+        self.state_panel.stop_auto_recovery()
         self.current_state = state
         self.report_panel.clear()
 

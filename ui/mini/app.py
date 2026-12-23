@@ -15,6 +15,7 @@ import os
 import shutil
 import sys
 import tempfile
+import tkinter as tk
 import uuid
 from tkinter import filedialog
 
@@ -22,6 +23,7 @@ from core.ai import profile_labels, resolve_ai_config
 from core.models import BodyPreset, CharacterSnapshot, Personality
 from core.resource_spec import type_labels
 from paths import APP_NAME
+from services.axis_track import is_axis_track
 from services.chat import events as chat_events
 from services.challenges import ChallengeService, landmarks_from_pack
 from core import appearance
@@ -30,7 +32,7 @@ from ui.mini import topmost as topmost_ctl
 from ui.mini.investigation import Investigation, Investigator
 from ui.mini.params_panel import MiniParamsPanel
 from ui.mini.report_view import MiniReportView
-from ui.mini.screens import (AIScreen, ChallengeScreen, ChallengesScreen,
+from ui.mini.screens import (AIScreen, AddressScreen, ChallengeScreen, ChallengesScreen,
                              CharactersScreen, MessageScreen, SettingsScreen,
                              WorldScreen)
 from ui.mini.state_card import MiniStateCard
@@ -88,6 +90,8 @@ class MiniApp:
         self._screen_stack = []
         self._screen = None
         self._message_payload = None
+        self._address_payload = None
+        self._unpresented_request_id = None
         self._closing = False
         self._unread_chat = {}       # giantess_id -> 未读回复数
         self._chat_service = None
@@ -335,6 +339,9 @@ class MiniApp:
         if key == "message":
             text, buttons, tone, title = self._message_payload
             return MessageScreen(self.root, self, text, buttons, tone, title)
+        if key == "address":
+            state, options, on_decide, on_abort = self._address_payload
+            return AddressScreen(self.root, self, state, options, on_decide, on_abort)
         raise ValueError(f"未知屏幕: {key}")
 
     # ==================== 聊天 ====================
@@ -518,51 +525,168 @@ class MiniApp:
             self.notify(f"创建失败：\n{e}", tone="danger", title="出错了")
             return
 
+        if self.current_state is not None and self.current_state.giantess_id != snapshot.giantess_id:
+            self._clear_pending_request(self.current_state.giantess_id)
+        self._unpresented_request_id = None
+        self.state_card.stop_auto_recovery()
         self.current_state = snapshot
         self.state_card.update_state(snapshot)
         self._set_mode("state")
         self._set_status(f"邂逅了 {snapshot.name}　身高 {snapshot.height:.1f} 米")
 
+    def _resolve_stuck_choice(self, state, stuck, ctx):
+        """挂件的新轨改址入口：整窗换成改址屏，选择期间阻塞等待但不锁死主事件循环。"""
+        from services.exploration.axis_explore import travel_quote
+
+        options = ctx.stuck_options(state, stuck)
+        answer = self.auto_answer
+        if callable(answer):
+            return answer(state, stuck, options)
+        if isinstance(answer, dict):
+            return answer
+        if answer is not None:
+            if not answer:
+                return None
+            for it in options.get("addresses") or []:
+                decision = {"kind": "address", "address": it["address"]}
+                if travel_quote(state, decision) is not None:
+                    return decision
+            return None
+
+        result = {}
+        var = tk.StringVar(master=self.root, value="")
+
+        def finish(decision):
+            result["decision"] = decision
+            var.set("1")
+            if self._screen_stack and self._screen_stack[-1] == "address":
+                self.pop_screen()
+
+        def abort():
+            result["decision"] = None
+            try:
+                var.set("1")
+            except tk.TclError:
+                pass
+
+        self._address_payload = (state, options, finish, abort)
+        self.push_screen("address")
+        try:
+            self.root.wait_variable(var)
+        except tk.TclError:
+            pass
+        finally:
+            self._address_payload = None
+            # 关窗或异常退出时若改址屏仍在栈顶，把它清掉
+            if (self._screen_stack and self._screen_stack[-1] == "address"
+                    and self.winfo_exists()):
+                try:
+                    self.pop_screen()
+                except tk.TclError:
+                    pass
+        return result.get("decision")
+
+    def _clear_pending_request(self, giantess_id=None):
+        pending = self._unpresented_request_id
+        if pending is not None and (giantess_id is None or pending[0] == giantess_id):
+            self.context.clear_pending_request(pending[0])
+            self._unpresented_request_id = None
+
     def generate_report(self):
         if self.current_state is not None:
+            outcome = {}
+            gid = self.current_state.giantess_id
+            req_id = (self._unpresented_request_id[1]
+                      if self._unpresented_request_id and self._unpresented_request_id[0] == gid
+                      else None)
             try:
                 report = self.context.report_from_core_or_character(
                     self.current_state,
                     self.context.selected_styles,
                     self.context.selected_quip_styles,
                     consume_points=self.current_state.report_generated,
-                    state_service=self.context.state_service)
+                    state_service=self.context.state_service,
+                    resolve_stuck=self._resolve_stuck_choice,
+                    request_id=req_id,
+                    outcome=outcome)
             except Exception as e:
-                # 行动点已在报告引擎里退回，这里只报告原因
                 self.notify(f"生成失败：\n{e}", tone="danger", title="出错了")
                 return
-            if report is not None and not self.current_state.report_generated:
-                self.current_state.report_generated = True
-                self._character_repo.save(self.current_state)
         else:
             core = self._core_from_params()
             if core is None:
                 return
+            outcome = {}
             try:
                 report = self.context.report_from_core_or_character(
                     core, self.context.selected_styles,
-                    self.context.selected_quip_styles, consume_points=False)
+                    self.context.selected_quip_styles, consume_points=False,
+                    outcome=outcome)
             except Exception as e:
                 self.notify(f"生成失败：\n{e}", tone="danger", title="出错了")
                 return
 
         if report is None:
-            self.notify("行动点数不足以生成报告。", tone="danger", title="点数不足")
+            self._notify_report_failure(outcome)
             return
 
-        self.report_view.render_report(report)
-        if self.current_state is not None:
-            self.state_card.update_state(self.current_state)
-            # 挂件版没有保存按钮：有角色时报告一律直接归档。
-            self.report_view.archive_report(
-                self.current_state.giantess_id, self.current_state.name)
+        gid = self.current_state.giantess_id if self.current_state else None
+        try:
+            if report is not None and self.current_state is not None and not self.current_state.report_generated:
+                self.current_state.report_generated = True
+                self._character_repo.save(self.current_state)
+            self.report_view.render_report(report)
+            archived = True
+            if self.current_state is not None:
+                self.state_card.update_state(self.current_state)
+                # 挂件版没有保存按钮：有角色时报告一律直接归档。
+                path = self.report_view.archive_report(gid, self.current_state.name)
+                archived = bool(path) or not report.report_text.strip()
+            if not archived and gid and is_axis_track(self.context.settings):
+                self._unpresented_request_id = (gid, outcome.get("request_id"))
+                self.notify("报告已生成，但归档写入失败。再次点击「报告」可重试，不会重复扣费。",
+                            tone="danger", title="归档失败")
+                return
+        except Exception as e:
+            if gid and is_axis_track(self.context.settings) and outcome.get("request_id"):
+                self._unpresented_request_id = (gid, outcome["request_id"])
+            self.notify(f"报告展示或归档失败：\n{e}", tone="danger", title="出错了")
+            return
+        if gid:
+            self._unpresented_request_id = None
         self._set_status(f"报告完成　{report.height:.1f} 米　"
                          f"{self._shorten(report.name, 8)}")
+
+    def _notify_report_failure(self, outcome):
+        reason = outcome.get("reason", "")
+        detail = outcome.get("detail") or {}
+        if reason == "cancelled":
+            self._set_status("已取消本次探索，未扣费")
+            return
+        if self.current_state is None:
+            return
+        if reason == "insufficient_ap":
+            text = (f"移动行动点不足（约需 {detail.get('required', 0)}，当前 {self.current_state.action_points}）"
+                    if detail.get("stage") == "travel" else "行动点数不足以生成报告。")
+            self.notify(text, tone="danger", title="点数不足")
+        elif reason == "no_reachable_address":
+            self.notify("附近没有可到达的地标地址，可调整地标风格后再试。", title="没有可达地址")
+        elif reason == "dungeon_busy":
+            self.notify("副本进行中，请先结束副本再生成报告。", title="副本进行中")
+        elif reason == "archive_changed":
+            fresh = self._character_repo.load(self.current_state.giantess_id)
+            if fresh is not None:
+                self.current_state.__dict__.update(vars(fresh))
+                self.state_card.update_state(self.current_state)
+            self.notify("角色档案已更新为最新状态，请再试一次。", title="档案已变化")
+        elif reason == "presentation_failed":
+            self._unpresented_request_id = (self.current_state.giantess_id, outcome.get("request_id"))
+            self.notify("本次行动已结算保存，但报告文本生成失败。再次点击「报告」可找回且不重复扣费。",
+                        tone="danger", title="呈现失败")
+        elif reason == "save_failed":
+            self.notify(f"档案写入失败，本次未扣费：\n{detail.get('error', '')}", tone="danger", title="保存失败")
+        else:
+            self.notify("本次未生成报告。", tone="danger", title="未生成")
 
     def _core_from_params(self):
         """把当前参数字面交给创建服务，随机性格 / 身材也在这里完成。"""
@@ -601,10 +725,15 @@ class MiniApp:
         return entries
 
     def load_character(self, giantess_id: str):
+        self.state_card.stop_auto_recovery()
         state = self.context.load_character_state(giantess_id)
         if state is None:
             self.notify(f"无法加载角色「{giantess_id}」", tone="danger", title="出错了")
             return
+        old_id = self.current_state.giantess_id if self.current_state else None
+        if old_id and old_id != state.giantess_id:
+            self._clear_pending_request(old_id)
+        self._unpresented_request_id = None
         self.current_state = state
         self.report_view.clear()
         self.state_card.update_state(state)
@@ -701,6 +830,9 @@ class MiniApp:
 
     def _do_unload(self):
         self.state_card.stop_auto_recovery()
+        if self.current_state is not None:
+            self.context.clear_pending_request(self.current_state.giantess_id)
+        self._unpresented_request_id = None
         self.current_state = None
         self.state_card.update_state(None)
         self.report_view.clear()

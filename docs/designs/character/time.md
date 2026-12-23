@@ -128,7 +128,8 @@
 ## 6. 内部实现
 
 - **72 小时 / 2 小时是全局统一约定**（`services/character/offline.py::_OFFLINE_WINDOW_HOURS` 与 `_OFFLINE_BIN_HOURS`）：离线明细、档案演化图和演化表界面都按这两个常量对齐，改其中一个时需同步检查三处。
-- **载入流程与「算账 / 落盘」分离**：两个界面的载入都会走 `services/exploration/context.py::load_character_state`，先调 `OfflineService.recover_offline`，再依次执行负向演化、头像兜底和保存。其中 `build_recover_plan` 是只读纯函数，返回 `OfflineRecoveryPlan`（行为包可通过 `offline.recover_plan` 钩子替换整套计划），实际写回状态和记演化表由 `apply_recover_plan` 完成，文案则走 `offline.report_text` 钩子。
+- **载入流程与「算账 / 落盘」分离**：两个界面的载入都会走 `services/exploration/context.py::load_character_state`。旧轨先调 `OfflineService.recover_offline`，再依次执行负向演化、头像兜底和保存；新轨只做一次迁移与头像补全，不跑离线恢复、不回离线 AP、不做负向演化。两条轨道都以载入前的 `updated_at` 作为新闻七天判断的参照（`_news_saved_at`）。其中 `build_recover_plan` 是只读纯函数，返回 `OfflineRecoveryPlan`（行为包可通过 `offline.recover_plan` 钩子替换整套计划），实际写回状态和记演化表由 `apply_recover_plan` 完成，文案则走 `offline.report_text` 钩子。
+- **在线闲置统一入口**：两个界面的分钟回调都调 `ExplorationContext.tick_online_idle`。新轨每次只自然回复 AP（上限 100）并落盘刷新闲置基准，不改旧演化表、三轴读数、近期偏移和现场时刻；旧轨额外执行 `apply_step_decay(state, 0.1)`。副本活动、轴探索进行中或调用方快照 `updated_at` 与磁盘不一致时不写入（不一致时把内存对齐到磁盘最新档），防止过期回调覆盖新档。
 - **存档位置**：结算结果和离线明细会随角色基础信息一起保存在 `data/archives/<角色id>/info.json`（`persistence/character_repo.py::CharacterRepo`）。
 - **档案的三个开关**：`archive_include_chats`（收录私聊节选，默认开）、`archive_include_creations`（收录相关创作，默认开）与 `world_history_enabled`（展示/导出旅居履历，默认开）都在 `data/user/settings.json`；档案导出自己读它们，界面不额外传参。
 - **缓存**：新闻表按服务实例缓存，切换取材表组时刷新（§3）；档案模板（`assets/templates/archive_template.{html,css,js}`）在进程内缓存并替换占位符。
