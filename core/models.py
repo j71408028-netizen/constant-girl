@@ -841,12 +841,16 @@ class ChatEffect:
 
     AI 只输出 tool + args，服务层校验并执行；无论成功、被忽略还是失败都
     留一条记录，便于排查与以后回滚。result 是执行结果或失败原因。
+    source / target / applied_at / dedup_key 记明授权来源、目标、时间与去重依据。
     """
     id: str = ""
     tool: str = ""
     args: Dict[str, Any] = field(default_factory=dict)
     applied_at: str = ""
     result: str = ""
+    source: str = ""
+    target: str = ""
+    dedup_key: str = ""
 
     def __post_init__(self):
         if not isinstance(self.id, str) or not self.id:

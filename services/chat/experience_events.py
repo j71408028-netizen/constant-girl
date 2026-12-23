@@ -3,13 +3,15 @@
 收集范围（粗糙实现，够用为先，见 docs/chat_delivery.md §10）：
 - news      ：state.last_news（内容变化即新事件，同一条新闻只提一次）；
 - position  ：state.position（位置注册/变化后提示一次）；
-- evolution ：演化表最近若干条有效记录（步进非 0 或离线恢复/聊天写入）；
+- evolution ：旧轨演化表最近若干条有效记录（步进非 0 或离线恢复/聊天写入）；
+- axis_event：新轨 axis_event_log 最近若干条（含探索与玩家授权效果）；
 - ending    ：achieved_endings 中达成的重要结局。
 
-幂等性：每条事件有确定性 id（kind + 内容摘要的 md5 前缀），消费与否
-记录在 ChatState.consumed_event_ids（容量由 repo 侧截断兜底）。收集
-是纯函数式的：不修改任何状态；消费由聊天服务在 AI 决策成功后统一
-执行——失败则保持未消费，下次打开继续决策。
+新轨不读旧演化表，避免把旧轴步进当成她的近期经历。幂等性：每条事件有
+确定性 id（kind + 内容摘要的 md5 前缀），消费与否记录在
+ChatState.consumed_event_ids（容量由 repo 侧截断兜底）。收集是纯函数式
+的：不修改任何状态；消费由聊天服务在 AI 决策成功后统一执行——失败则
+保持未消费，下次打开继续决策；不推断未知人口、回应或伤亡。
 """
 
 import hashlib
@@ -51,19 +53,34 @@ def collect_experience_events(state: CharacterSnapshot,
                 "id": event_id, "type": "position",
                 "summary": f"你目前在：{format_addr(state.position)}",
             })
-    records = (state.evolution or [])[-EVOLUTION_LOOKBACK:]
-    for record in records:
-        if record.step == 0.0 and record.source not in ("recover_evolution",
-                                                        "chat"):
-            continue  # 非故事性调整（如加载期衰退）不当作经历
-        event_id = _event_id("evo", record.changed_at)
-        if event_id in consumed:
-            continue
-        events.append({
-            "id": event_id, "type": "evolution",
-            "summary": (f"你的状态发生了变化（{record.source or '日常'}，"
-                        f"步进 {record.step:.1f}）"),
-        })
+    coords = getattr(state, "axis_coordinates", None)
+    if isinstance(coords, (list, tuple)) and len(coords) == 3:
+        entries = [item for item in (getattr(state, "axis_event_log", None) or [])
+                   if isinstance(item, dict)]
+        for entry in entries[-EVOLUTION_LOOKBACK:]:
+            event_id = _event_id("axis_event",
+                                 f"{entry.get('at', '')}|{entry.get('event_type', '')}")
+            if event_id in consumed:
+                continue
+            events.append({
+                "id": event_id, "type": "axis_event",
+                "summary": (f"你经历了一次变化（{entry.get('source') or '日常'}，"
+                            f"{entry.get('event_type') or 'general'}）"),
+            })
+    else:
+        records = (state.evolution or [])[-EVOLUTION_LOOKBACK:]
+        for record in records:
+            if record.step == 0.0 and record.source not in ("recover_evolution",
+                                                            "chat"):
+                continue  # 非故事性调整（如加载期衰退）不当作经历
+            event_id = _event_id("evo", record.changed_at)
+            if event_id in consumed:
+                continue
+            events.append({
+                "id": event_id, "type": "evolution",
+                "summary": (f"你的状态发生了变化（{record.source or '日常'}，"
+                            f"步进 {record.step:.1f}）"),
+            })
     for ending in (state.achieved_endings or []):
         key = f"{ending.get('achieved_at', '')}|{ending.get('name', '')}"
         event_id = _event_id("ending", key)

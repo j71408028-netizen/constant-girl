@@ -177,8 +177,18 @@ def _evacuation_coef(value: float) -> int:
     return 30
 
 
+def _axis_track(state: CharacterSnapshot) -> bool:
+    """新三轴运行态：旧介入/破坏与旧伤亡曲线不再作为事实依据。"""
+    coords = getattr(state, "axis_coordinates", None)
+    return isinstance(coords, (list, tuple)) and len(coords) == 3
+
+
 def _build_guide_block(state: CharacterSnapshot) -> str:
-    """应对指南块：当前地址（含定位精度提示）+ 无秩序/疏散双范围 + 参考数据警告。"""
+    """应对指南块：当前地址（含定位精度提示）+ 影响范围 + 参考数据警告。
+
+    新轨缺少在场者、影响范围、撤离或明确结局依据时，影响范围显示「未计算」，
+    不把旧介入度/破坏性或三轴投影当成疏散与无秩序推算的输入。
+    """
     pos = (state.position or "").strip()
     addr = _parse_addr(pos) if pos else None
     if addr is not None:
@@ -195,29 +205,36 @@ def _build_guide_block(state: CharacterSnapshot) -> str:
         height = float(state.height or 0)
     except (TypeError, ValueError):
         height = 0.0
-    try:
-        intrusion_v = float(state.intrusion)
-    except (TypeError, ValueError):
-        intrusion_v = 0.0
-
-    coef_d = _evacuation_coef(state.destruction)
-    evac = height * coef_d
-    lawless = evac * intrusion_v / 10.0   # 无秩序范围 = 疏散范围 × 介入度 / 10
-
     # 定位不精确警告直接拼接在地址行后
     if height > 0 and cell > height * 100:
         loc_html += " <span class='guide-imprecise'>⚠ 当前定位可能不精确</span>"
+
+    axis_track = _axis_track(state)
+    if axis_track:
+        range_html = "未计算（缺少在场者、影响范围与撤离依据）"
+    else:
+        try:
+            intrusion_v = float(state.intrusion)
+        except (TypeError, ValueError):
+            intrusion_v = 0.0
+        coef_d = _evacuation_coef(state.destruction)
+        evac = height * coef_d
+        lawless = evac * intrusion_v / 10.0   # 无秩序范围 = 疏散范围 × 介入度 / 10
+        range_html = (
+            f"疏散范围 <strong class='guide-num'>{_esc(format_size(evac))}</strong>"
+            f"（无秩序范围 <strong class='guide-num'>{_esc(format_size(lawless))}</strong>内建议自行逃生）")
 
     return (
         "<div class='ana-guide'>"
         "<div class='guide-title'>应对参考</div>"
         f"<div class='guide-row'><span class='guide-k'>当前地址</span>{loc_html}</div>"
         "<div class='guide-row'><span class='guide-k'>影响范围</span>"
-        "<span class='guide-v'>"
-        f"疏散范围 <strong class='guide-num'>{_esc(format_size(evac))}</strong>"
-        f"（无秩序范围 <strong class='guide-num'>{_esc(format_size(lawless))}</strong>内建议自行逃生）</span></div>"
-        "<div class='guide-warn'>⚠ 本栏数据均由 GtsWiki 内部模型推算，"
-        "不代表真实应对建议，请以官方防灾指导为准。</div>"
+        f"<span class='guide-v'>{range_html}</span></div>"
+        "<div class='guide-warn'>" + (
+            "⚠ 影响范围尚无结算依据，请以官方防灾指导为准。"
+            if axis_track else
+            "⚠ 本栏数据均由 GtsWiki 内部模型推算，"
+            "不代表真实应对建议，请以官方防灾指导为准。") + "</div>"
         "</div>"
     )
 
@@ -369,7 +386,37 @@ def _build_infobox(state: CharacterSnapshot, img_srcs: list, latest_date: str) -
 
 def _build_analysis_section(state: CharacterSnapshot) -> str:
     """灾害分析：介入度/破坏性指标（数值与趋势、进度条、分档解读）、
-    演化统计图、当前地址与疏散范围参考，末尾附参考数据警告。"""
+    演化统计图、当前地址与疏散范围参考，末尾附参考数据警告。
+
+    新三轴档案只展示观测等级与三轴总体高/低；缺少在场者、影响范围、
+    撤离或明确结局依据时，伤亡与疏散范围一律显示「未计算」，不把接触
+    当介入、俯视当破坏，也不由档案或报告互相推导新后果。
+    """
+    if _axis_track(state):
+        from core.logic import get_size_category, size_level_text
+        from services.news import overall_axis_band
+        level = size_level_text(get_size_category(state.height) or "")
+        band = overall_axis_band(state.axis_coordinates)
+        band_text = "高" if band == "high" else "低" if band == "low" else "未计算"
+        metrics_html = (
+            "<div class='stat-item'><div class='stat-line'>"
+            f"<span class='stat-name'>观测等级</span>"
+            f"<span class='stat-val'>{_esc(level or '未知')}</span></div>"
+            "<div class='stat-read'>由身高分档，不推断伤亡</div></div>"
+            "<div class='stat-item'><div class='stat-line'>"
+            "<span class='stat-name'>三轴总体</span>"
+            f"<span class='stat-val'>{_esc(band_text)}档</span></div>"
+            "<div class='stat-read'>接触、示人、俯视的总体高低，不代替介入或破坏</div></div>"
+        )
+        return (
+            "<div class='ana-grid'>"
+            "<div class='ana-left'><div class='ana-stats'>"
+            f"{metrics_html}</div></div>"
+            "<div class='ana-right'><p class='empty-hint'>"
+            "伤亡与影响范围未计算（缺少在场者、影响范围与撤离依据）"
+            "</p></div></div>"
+            f"{_build_guide_block(state)}"
+        )
 
     def trend_of(step: float) -> tuple:
         try:
@@ -1387,8 +1434,8 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
                 entries, terms, _publish_alias(account_id, ""))
 
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    nav_items = [("analysis", "灾害分析"), ("bio", "人物简介"),
-                 ("sizes", "物理信息")]
+    nav_items = [("analysis", "状态与应对" if _axis_track(state) else "灾害分析"),
+                 ("bio", "人物简介"), ("sizes", "物理信息")]
     if report_files:
         nav_items.append(("reports", f"测量报告（{len(report_files)}）"))
     if worlds_html:

@@ -30,8 +30,10 @@
 - 属性操作白名单（轻度）：attitude（聊天态度，聊天域内）、
   action_points（经 StateService 消耗/恢复）；世界影响不再直接写
   intrusion / destruction / casualties，统一走至多一个 effect
-  （services.chat.effects：v1 开放 self_view 与 step_nudge），
-  效果失败只记日志、不影响已生成的回复；
+  （services.chat.effects：self_view 按正文去重，step_nudge 仅在旧轨
+  保留，新轨改 axis_nudge 并经 services.axis_sources 结算）；
+  角色提示、近期记忆与玩家明确授权的效果分开，普通回答不改现场，
+  非 self_view 效果未获授权只记提案日志，执行失败不影响已生成的回复；
 - AI 可用 nick 自主改变对玩家的称呼（聊天域内 user_nick，不改主档案）；
 - 聊天参数：介入度/破坏性（决定谈及人类时的态度）与行动点数（决定此刻
   的活力）直接复用主档案字段；在线强度/预热速率/聊天边界为纯聊天参数
@@ -279,6 +281,8 @@ identity_update 说明：
 effect 说明：
 - 每轮最多一个，也可以完全不用；大多数普通聊天不需要世界效果；
 - tool 与 args 只能从系统给出的工具列表里选；未知工具或非法参数会被忽略；
+- 除公开自我描述外，只有玩家明确授权的效果才会执行；普通回答不会改变
+  现场或内部倾向，未获授权的效果只留提案记录；
 - 不要试图直接修改好感、紧张度或状态，这些只能由你的言行与世界事实自然派生。"""
 
 _SYSTEM_TEMPLATE = """{framing}
@@ -303,6 +307,9 @@ _SYSTEM_TEMPLATE = """{framing}
 
 【你可以对世界做的事】（每轮最多一个，也可以不做）
 {effect_tools}
+
+【近期记忆】（只用于理解上下文，不直接改变世界）
+{recent_memory}
 
 【规则】
 1. 回复要像聊天软件消息：简短为主（每条一般不超过两三句话），句长与用词照【此刻你注意到的事】末尾那行"说话的体裁"，符合你的性格、人设与当前状态，可以不按对方期望回应；想多说时可以按顺序发多条。
@@ -871,6 +878,7 @@ def build_chat_system_prompt(state: CharacterSnapshot, chat_state: ChatState,
         chat_habits=chat_habits_text(chat_state.chat_params),
         topic_context=topic_context_text(chat_state, coord, candidates),
         effect_tools=effect_tools_text(),
+        recent_memory=(chat_state.memory or "").strip()[-MEMORY_LIMIT:] or "（暂无长期记忆）",
         display_rule="" if adult_content_display else ADULT_DISPLAY_RULE,
         output_rule=_OUTPUT_RULE,
     )
@@ -896,15 +904,12 @@ def build_chat_messages(state: CharacterSnapshot, chat_state: ChatState,
                         pending_text: str,
                         world_stance: str = DEFAULT_WORLD_STANCE,
                         adult_content_display: bool = True) -> list:
-    """组装完整的对话消息列表：system + 记忆摘要 + 滑动窗口 + 待发消息
+    """组装完整的对话消息列表：system（含近期记忆段）+ 滑动窗口 + 待发消息
     + 收尾 JSON 提醒（见 _OUTPUT_REMINDER）。"""
     messages = [{"role": "system",
                  "content": build_chat_system_prompt(
                      state, chat_state, world_stance=world_stance,
                      adult_content_display=adult_content_display)}]
-    if chat_state.memory:
-        messages.append({"role": "system",
-                         "content": f"更早的聊天留下的记忆摘要：\n{chat_state.memory}"})
     window = chat_state.messages[-CHAT_WINDOW_SIZE:]
     for m in window:
         messages.append({"role": "user" if m.role == "user" else "assistant",
@@ -1165,6 +1170,35 @@ def apply_chat_ops(state: CharacterSnapshot, chat_state: ChatState,
         state.appellation = parsed["appellation"]
         applied["appellation"] = state.appellation
     return applied
+
+
+def _effect_authorized(parsed_effect, authorized_effect) -> bool:
+    """玩家明确授权的效果须工具一致；带 axis/target 时目标也须一致。"""
+    if not isinstance(parsed_effect, dict) or not authorized_effect:
+        return False
+    tool = str(parsed_effect.get("tool") or "").strip().lower()
+    if not tool:
+        return False
+    grants = authorized_effect if isinstance(authorized_effect, (list, tuple)) else [authorized_effect]
+    got_args = parsed_effect.get("args")
+    got_args = got_args if isinstance(got_args, dict) else {}
+    for grant in grants:
+        if not isinstance(grant, dict):
+            continue
+        if str(grant.get("tool") or "").strip().lower() != tool:
+            continue
+        matched = True
+        for key in ("axis", "target"):
+            want = grant.get(key)
+            if want is None:
+                continue
+            got = got_args.get(key)
+            if str(want).strip().lower() != str(got or "").strip().lower():
+                matched = False
+                break
+        if matched:
+            return True
+    return False
 
 
 class ChatService:
@@ -1440,7 +1474,7 @@ class ChatService:
         return characters
 
     def send_message(self, state: CharacterSnapshot, chat_state: ChatState,
-                     text: str) -> dict:
+                     text: str, authorized_effect=None) -> dict:
         """发送一条用户消息并同步等待角色的 AI 决策（调用方负责放后台线程）。
 
         返回 {"user_message", "reply_messages", "reply_message",
@@ -1471,7 +1505,8 @@ class ChatService:
             user_message.seen_by_char_at = datetime.datetime.now().isoformat()
             if isinstance(parsed, dict) and parsed.get("silent_reason"):
                 user_message.silent_reason_internal = parsed["silent_reason"]
-            result.update(self._finish_exchange(state, chat_state, parsed))
+            result.update(self._finish_exchange(
+                state, chat_state, parsed, authorized_effect=authorized_effect))
             if not result["reply_messages"]:
                 # 已读不回（角色主观沉默或 API 拒绝）：与离线补话路径一致，
                 # 把本条用户消息标记为 silent——否则该状态在档案里恒为 False
@@ -1512,7 +1547,8 @@ class ChatService:
                                  "identity_id": chat_state.identity_id})
         return removed
 
-    def reconcile(self, state: CharacterSnapshot, chat_state: ChatState) -> dict:
+    def reconcile(self, state: CharacterSnapshot, chat_state: ChatState,
+                  authorized_effect=None) -> dict:
         """统一社交决策入口（阶段四）：合并处理回复积压、未消费的
         经历事件与主动搭话，一次 AI 决策——或回应、或开题、或沉默。
 
@@ -1578,7 +1614,8 @@ class ChatService:
             topic_source = ("user" if pending
                             else "event" if events else "character")
             result = self._finish_exchange(state, chat_state, parsed,
-                                           topic_source=topic_source)
+                                           topic_source=topic_source,
+                                           authorized_effect=authorized_effect)
             if not result["reply_messages"] and pending:
                 # 角色看完未读仍选择沉默：与单条发送路径一致，标记已读不回
                 for message in pending:
@@ -1645,7 +1682,8 @@ class ChatService:
             return {"_error": f"AI 调用失败：{describe_ai_error(e)}"}
 
     def _finish_exchange(self, state: CharacterSnapshot, chat_state: ChatState,
-                         parsed: dict, topic_source: str = "user") -> dict:
+                         parsed: dict, topic_source: str = "user",
+                         authorized_effect=None) -> dict:
         """协议解析结果的统一落地：ops 写回、回复批量入列（queued）、
         世界效果、话题状态机落地、记忆与存档、事件、调度器登记。
 
@@ -1687,12 +1725,21 @@ class ChatService:
             result["reply_message"] = result["reply_messages"][0]
         if parsed.get("memory_note"):
             self._append_memory(chat_state, parsed["memory_note"])
+        parsed_effect = parsed.get("effect")
+        effect_tool = (parsed_effect.get("tool") or "").strip().lower() \
+            if isinstance(parsed_effect, dict) else ""
+        authorized = (effect_tool == "self_view"
+                      or _effect_authorized(parsed_effect, authorized_effect))
         effect_record, effect_changed = run_effect(
-            state, chat_state, parsed.get("effect"))
+            state, chat_state, parsed.get("effect"), authorized=authorized)
         if effect_record is not None:
             result["effect_applied"] = {
                 "tool": effect_record.tool,
                 "result": effect_record.result,
+                "source": effect_record.source,
+                "target": effect_record.target,
+                "dedup_key": effect_record.dedup_key,
+                "authorized": authorized,
             }
         outcome = apply_topic_decision(
             chat_state, parsed.get("topic"), had_reply=bool(texts),

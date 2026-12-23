@@ -366,7 +366,8 @@ _PERSONALITY_FIELDS = _csv_fields(
 )
 
 _NEWS_FIELDS = _csv_fields(
-    ("size_category", "str", "尺寸等级"),
+    ("size_category", "str", "观测等级"),
+    ("axis_band", "str", "三轴总体高低"),
     ("memorial", "str", "纪念"),
     ("intrusion", "int", "介入度"),
     ("destruction", "int", "破坏性"),
@@ -390,7 +391,7 @@ MATERIAL_MEMBERS: Tuple[MemberSpec, ...] = (
     MemberSpec("personalities", "性格表", fields=_PERSONALITY_FIELDS,
                note="init/step 决定角色进入时的介入度与破坏性"),
     MemberSpec("news", "新闻表", fields=_NEWS_FIELDS,
-               note="表头即索引优先级顺序"),
+               note="size_category 与可选 axis_band（high/low）为粗档；memorial 为日历例外"),
 )
 
 

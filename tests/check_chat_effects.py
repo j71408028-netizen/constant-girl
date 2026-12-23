@@ -1,15 +1,14 @@
-"""聊天世界效果层守卫。
+"""聊天世界效果层守卫（§1.3 来源分离与授权门）。
 
-覆盖设计文档 §11.5 的离线部分：
 - effect 协议解析：单个对象有效，数组/缺 tool 丢弃；
-- self_view 追加而非覆盖公开介绍，单条截断，隐藏介绍不动；
-- step_nudge 走 StateService，单次幅度小且接近上限时衰减；
+- self_view 追加而非覆盖公开介绍，按正文去重，隐藏介绍不动；
+- 普通回答不改现场；非 self_view 效果须玩家明确授权且目标一致；
+- 旧 step_nudge 仅旧轨可用、需授权、按日去重；新轨退役；
+- 新轨 axis_nudge 经 services.axis_sources 结算，写 axis_event_log，
+  可按来源/目标/时间/去重依据追到下一次实际选择；
 - 未知工具/非法参数只记日志，不改世界；
 - applied_effects 随线程落盘并保留最近 50 条；
-- _finish_exchange 的落地顺序：ops 不再写世界，effect 在话题前生效；
-- 沉默轮同样应用 effect。
-
-不锁具体提示词全文，只验证工具清单与旧世界 ops 已移除。
+- _finish_exchange 的落地顺序：ops 不再写世界，effect 在话题前生效。
 
 用法：``python tests/check_chat_effects.py``
 """
@@ -33,7 +32,8 @@ from services.chat import (  # noqa: E402
     parse_chat_response,
 )
 from services.chat.effects import (  # noqa: E402
-    SELF_VIEW_CHAR_LIMIT, STEP_NUDGE_AMOUNT, effect_tools_text, run_effect,
+    AUTHORIZED_SOURCE, PROPOSAL_SOURCE, SELF_VIEW_CHAR_LIMIT,
+    STEP_NUDGE_AMOUNT, effect_tools_text, run_effect,
 )
 
 
@@ -42,13 +42,17 @@ def _check(problems, name, ok, extra=""):
         problems.append(name + (f" <{extra}>" if extra else ""))
 
 
-def _state() -> CharacterSnapshot:
+def _state(*, axis=False) -> CharacterSnapshot:
     state = CharacterSnapshot(giantess_id="g1", name="测试", action_points=100,
                               intro_visible="原本的公开介绍",
                               intro_hidden="不该被改的隐藏介绍")
     state.record_change(intrusion=2.5, destruction=2.5)
     state.depth_intrusion = 1.0
     state.depth_destruction = 1.0
+    if axis:
+        state.axis_coordinates = [2.5, 2.5, 2.5]
+        state.axis_params = {"baseline": [2.5, 2.5, 2.5], "rhc": {}}
+        state.axis_event_log = []
     return state
 
 
@@ -66,7 +70,7 @@ def check_parse_effect() -> list:
     multiple = parse_chat_response(json.dumps({
         "messages": ["嗯"],
         "effect": [{"tool": "self_view", "args": {"text": "a"}},
-                   {"tool": "step_nudge", "args": {}}],
+                   {"tool": "axis_nudge", "args": {}}],
     }))
     _check(problems, "多个 effect 应整条丢弃", multiple.get("effect") == {},
            multiple.get("effect"))
@@ -114,6 +118,8 @@ def check_self_view() -> list:
            state.intro_visible)
     _check(problems, "不应改写隐藏介绍",
            state.intro_hidden == "不该被改的隐藏介绍")
+    _check(problems, "self_view 应带去重依据",
+           record.dedup_key.startswith("self_view:"), record.dedup_key)
 
     before = state.intro_visible
     run_effect(state, chat,
@@ -121,8 +127,8 @@ def check_self_view() -> list:
     _check(problems, "重复内容不应重复追加", state.intro_visible == before)
 
     long_text = "长" * (SELF_VIEW_CHAR_LIMIT + 80)
-    run_effect(state, chat, {"tool": "self_view",
-                             "args": {"text": long_text}})
+    run_effect(state, chat,
+               {"tool": "self_view", "args": {"text": long_text}})
     _check(problems, "单条追加应截断到上限",
            state.intro_visible.count("长") == SELF_VIEW_CHAR_LIMIT,
            state.intro_visible.count("长"))
@@ -139,43 +145,124 @@ def check_step_nudge() -> list:
     problems = []
     state = _state()
     chat = ChatState(giantess_id="g1")
-    record, changed = run_effect(
-        state, chat,
-        {"tool": "step_nudge",
-         "args": {"axis": "intrusion", "direction": 1}})
-    _check(problems, "step_nudge 应小幅增加步长",
+    effect = {"tool": "step_nudge",
+              "args": {"axis": "intrusion", "direction": 1}}
+    record, changed = run_effect(state, chat, effect)
+    _check(problems, "未授权的深度微调不应执行",
+           record is not None and not changed
+           and "未获玩家明确授权" in record.result
+           and record.source == PROPOSAL_SOURCE, record)
+
+    record, changed = run_effect(state, chat, effect, authorized=True)
+    _check(problems, "授权后的 step_nudge 应小幅增加步长",
            record is not None and changed
            and state.depth_intrusion > 1.0
            and state.depth_intrusion - 1.0 < STEP_NUDGE_AMOUNT,
            state.depth_intrusion)
+    _check(problems, "授权日志应记来源、目标与去重依据",
+           record.source == AUTHORIZED_SOURCE
+           and record.target == "axis:intrusion"
+           and ":intrusion:" in record.dedup_key, record)
 
+    old = state.depth_intrusion
+    record, changed = run_effect(state, chat, effect, authorized=True)
+    _check(problems, "同一日同目标只结算一次",
+           record is not None and not changed
+           and state.depth_intrusion == old
+           and "当日已结算" in record.result, record)
+
+    fresh = ChatState(giantess_id="g1")
     state.depth_intrusion = 4.99
     old = state.depth_intrusion
-    run_effect(state, chat,
-               {"tool": "step_nudge",
-                "args": {"axis": "intrusion", "direction": 1}})
+    run_effect(state, fresh, effect, authorized=True)
     _check(problems, "接近上限时应衰减",
            0.0 < state.depth_intrusion - old < STEP_NUDGE_AMOUNT * 0.1,
            state.depth_intrusion - old)
 
+    fresh2 = ChatState(giantess_id="g1")
     state.depth_destruction = 2.0
     record, changed = run_effect(
-        state, chat,
-        {"tool": "step_nudge",
-         "args": {"axis": "destruction", "direction": 0}})
+        state, fresh2,
+        {"tool": "step_nudge", "args": {"axis": "destruction", "direction": 0}},
+        authorized=True)
     _check(problems, "direction=0 应是合法空操作",
            record is not None and not changed
            and state.depth_destruction == 2.0)
 
     before = (state.depth_intrusion, state.depth_destruction)
     record, changed = run_effect(
-        state, chat,
-        {"tool": "step_nudge",
-         "args": {"axis": "gravity", "direction": 1}})
+        state, fresh2,
+        {"tool": "step_nudge", "args": {"axis": "gravity", "direction": 1}},
+        authorized=True)
     _check(problems, "非法轴应失败且不改步长",
            record is not None and not changed
            and (state.depth_intrusion, state.depth_destruction) == before,
            record)
+
+    axis_state = _state(axis=True)
+    record, changed = run_effect(axis_state, ChatState(giantess_id="g1"),
+                                 effect, authorized=True)
+    _check(problems, "新轨应退役旧 step_nudge",
+           record is not None and not changed
+           and "已在新轨退役" in record.result, record)
+    return problems
+
+
+def check_axis_nudge() -> list:
+    problems = []
+    state = _state(axis=True)
+    chat = ChatState(giantess_id="g1")
+    effect = {"tool": "axis_nudge",
+              "args": {"axis": "contact", "direction": 1}}
+    record, changed = run_effect(state, chat, effect)
+    _check(problems, "未授权的 axis_nudge 不应改坐标",
+           record is not None and not changed
+           and state.axis_coordinates == [2.5, 2.5, 2.5]
+           and record.source == PROPOSAL_SOURCE, record)
+
+    record, changed = run_effect(state, chat, effect, authorized=True)
+    _check(problems, "授权后的 axis_nudge 应小幅推进接触轴",
+           record is not None and changed
+           and state.axis_coordinates[0] > 2.5
+           and state.axis_coordinates[1] == 2.5
+           and state.axis_coordinates[2] == 2.5,
+           state.axis_coordinates)
+    _check(problems, "授权效果应写可追溯的 axis_event_log",
+           len(state.axis_event_log) == 1
+           and state.axis_event_log[-1].get("source") == "chat"
+           and state.axis_event_log[-1].get("event_type") == "contact.advance"
+           and state.axis_event_log[-1].get("rule") == f"chat.authorized.{record.id}"
+           and "chat" in state.axis_event_log[-1].get("tags", []),
+           state.axis_event_log)
+    _check(problems, "授权日志应记来源、目标、时间与去重依据",
+           record.source == AUTHORIZED_SOURCE
+           and record.target == "axis:contact"
+           and record.applied_at
+           and ":contact:" in record.dedup_key, record)
+
+    before = list(state.axis_coordinates)
+    log_len = len(state.axis_event_log)
+    again, changed = run_effect(state, chat, effect, authorized=True)
+    _check(problems, "同日同轴只结算一次",
+           again is not None and not changed
+           and "当日已结算" in again.result
+           and state.axis_coordinates == before
+           and len(state.axis_event_log) == log_len, again)
+
+    bad, changed = run_effect(state, chat,
+                              {"tool": "axis_nudge",
+                               "args": {"axis": "other", "direction": 1}},
+                              authorized=True)
+    _check(problems, "非法轴应失败且不改坐标",
+           bad is not None and not changed
+           and state.axis_coordinates == before, bad)
+    no_change, changed = run_effect(state, chat,
+                                    {"tool": "axis_nudge",
+                                     "args": {"axis": "regard", "direction": 0}},
+                                    authorized=True)
+    _check(problems, "direction=0 应是合法空操作",
+           no_change is not None and not changed
+           and state.axis_coordinates == before, no_change)
     return problems
 
 
@@ -215,17 +302,21 @@ def check_log_and_persistence() -> list:
 def check_prompt() -> list:
     problems = []
     state = _state()
-    chat = ChatState(giantess_id="g1")
+    chat = ChatState(giantess_id="g1", memory="他喜欢雨天。")
     prompt = build_chat_system_prompt(state, chat)
     _check(problems, "提示词应列出可用世界效果",
-           "self_view" in prompt and "step_nudge" in prompt)
-    _check(problems, "提示词应说明 effect 协议",
-           '"effect"' in prompt and "每轮最多一个" in prompt)
+           "self_view" in prompt and "step_nudge" in prompt
+           and "axis_nudge" in prompt)
+    _check(problems, "近期记忆应与角色提示分开",
+           "【近期记忆】" in prompt and "他喜欢雨天。" in prompt)
+    _check(problems, "提示词应说明授权门与 effect 协议",
+           '"effect"' in prompt and "每轮最多一个" in prompt
+           and "明确授权" in prompt)
     _check(problems, "旧 ops 的世界字段应已移除",
            "casualties" not in prompt
            and "仅当这次聊天内容涉及你造成人员伤亡" not in prompt)
     _check(problems, "工具清单只暴露已注册工具",
-           effect_tools_text().count("- ") == 2, effect_tools_text())
+           effect_tools_text().count("- ") == 3, effect_tools_text())
     return problems
 
 
@@ -252,9 +343,10 @@ def check_finish_exchange() -> list:
            state.intrusion == 2.5, state.intrusion)
     _check(problems, "self_view 应写入主档案",
            "我喜欢雨天。" in state.intro_visible)
-    _check(problems, "结果应带效果摘要",
+    _check(problems, "结果应带效果摘要与授权来源",
            result["effect_applied"]
-           and result["effect_applied"]["tool"] == "self_view",
+           and result["effect_applied"]["tool"] == "self_view"
+           and result["effect_applied"]["source"] == AUTHORIZED_SOURCE,
            result["effect_applied"])
 
     saved_chat = repo.load("g1")
@@ -269,18 +361,43 @@ def check_finish_exchange() -> list:
     silent_state = _state()
     silent_chat = ChatState(giantess_id="g1")
     old_step = silent_state.depth_destruction
-    service._finish_exchange(silent_state, silent_chat, {
+    result = service._finish_exchange(silent_state, silent_chat, {
         "messages": [],
         "silent_reason": "不想回",
         "topic": {"action": "continue"},
         "effect": {"tool": "step_nudge",
                    "args": {"axis": "destruction", "direction": 1}},
     })
-    _check(problems, "沉默轮也应应用 effect",
-           silent_state.depth_destruction > old_step,
-           silent_state.depth_destruction)
+    _check(problems, "普通沉默轮的效果未经授权不执行",
+           silent_state.depth_destruction == old_step
+           and result["effect_applied"]["authorized"] is False,
+           result["effect_applied"])
     _check(problems, "沉默轮不应排队消息",
            not silent_chat.messages)
+
+    axis_state = _state(axis=True)
+    axis_chat = ChatState(giantess_id="g1")
+    result = service._finish_exchange(axis_state, axis_chat, {
+        "messages": ["嗯"],
+        "effect": {"tool": "axis_nudge",
+                   "args": {"axis": "contact", "direction": 1}},
+    }, authorized_effect={"tool": "axis_nudge", "axis": "contact"})
+    _check(problems, "目标一致的玩家授权应落地",
+           result["effect_applied"]["authorized"] is True
+           and axis_state.axis_coordinates[0] > 2.5
+           and len(axis_state.axis_event_log) == 1,
+           result["effect_applied"])
+
+    mismatch_state = _state(axis=True)
+    result = service._finish_exchange(mismatch_state, ChatState(giantess_id="g1"), {
+        "messages": ["嗯"],
+        "effect": {"tool": "axis_nudge",
+                   "args": {"axis": "regard", "direction": 1}},
+    }, authorized_effect={"tool": "axis_nudge", "axis": "contact"})
+    _check(problems, "授权目标不一致不应执行",
+           result["effect_applied"]["authorized"] is False
+           and mismatch_state.axis_coordinates == [2.5, 2.5, 2.5],
+           result["effect_applied"])
 
     fail_state = _state()
     fail_chat = ChatState(giantess_id="g1")
@@ -359,7 +476,7 @@ def check_plain_text_reply() -> list:
 
 def main() -> int:
     problems = (check_parse_effect() + check_plain_text_reply()
-                + check_self_view() + check_step_nudge()
+                + check_self_view() + check_step_nudge() + check_axis_nudge()
                 + check_log_and_persistence() + check_prompt()
                 + check_finish_exchange() + check_apply_ops_only_chat_domain())
     if problems:
@@ -367,7 +484,7 @@ def main() -> int:
         for item in problems:
             print("  - " + item)
         return 1
-    print("[check_chat_effects] PASSED：效果解析、执行、日志与落地顺序符合预期")
+    print("[check_chat_effects] PASSED：授权门、效果解析、日志与落地顺序符合预期")
     return 0
 
 

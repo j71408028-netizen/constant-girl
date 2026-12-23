@@ -89,7 +89,8 @@ class ExplorationCatalog:
             material_table=self.material_table,
         )
         self.news_service = NewsService(group=self.material_table,
-                                        world_state=world_state)
+                                        world_state=world_state,
+                                        settings=settings)
         self.preset_repo.set_group(self.material_table)
         self.personality_repo.set_group(self.material_table)
 
