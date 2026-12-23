@@ -245,9 +245,10 @@ class CharacterAssembler:
         measure_all = self.settings.get("show_all_details", False)
         mentioned = {}
         for qr in (report.quip_results or []):
-            part = qr.get("part", "")
-            if part and part != "身高":
-                mentioned[part] = build_size_description(qr)
+            for row in qr.get("measurement_rows", [qr]):
+                part = row.get("part", "")
+                if part and part != "身高":
+                    mentioned[part] = build_size_description(row)
         unlocks = {}
         for part in body_parts:
             if part == "身高":

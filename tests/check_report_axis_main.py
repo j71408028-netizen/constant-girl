@@ -109,6 +109,9 @@ from services.exploration.arbiter import SlotRuling  # noqa: E402
 
 
 class _StubQuipRepo:
+    def load_style_registers(self, styles):
+        return dict.fromkeys(styles, "")
+
     def load_meta(self, style):
         return {"custom_types": {}}
 
@@ -263,11 +266,11 @@ with TemporaryDirectory() as folder:
 
     report = ctx.axis_report(restored, receipt)
     group, = report.document.groups
-    check("遇阻后再试合并为一组，无破坏不测量",
+    check("遇阻后再试合并为一组，常规测量只返还一次",
           group.kind == "sequence" and group.ticks == (0, 1)
           and len(report.document.evidence) > len(group.ticks)
-          and receipt["actions"][1]["retry"] and not report.comparisons
-          and not receipt["refund"] and all("comparison" not in a for a in receipt["actions"]))
+          and receipt["actions"][1]["retry"] and len(report.comparisons) == 1
+          and receipt["refund"] == 3 and restored.size_unlocks[report.comparisons[0]["part"]])
     check("收支可核对", receipt["action_points_after"] == receipt["action_points_before"]
           - receipt["exploration_cost"] - receipt["travel_cost"] + receipt["refund"])
     changed = replace(restored, name="新名字", height=99., body_parts={}, intro_visible="新简介")
@@ -417,12 +420,12 @@ with TemporaryDirectory() as folder:
           not protected["axis_scene"]["damage"] and not protected["landmark_durability"])
     hit = unique["batch"]["actions"][0]
     check("唯一同址破坏产生对比，歧义只留当地后果",
-          bool(unique["landmark_durability"]) and hit.get("comparison")
+          bool(unique["landmark_durability"]) and [m["source"] for m in hit["measurements"]] == ["reference", "contact"]
           and not ambiguous["landmark_durability"]
-          and "comparison" not in ambiguous["batch"]["actions"][0]
+          and len(ambiguous["batch"]["actions"][0]["measurements"]) == 1
           and unique["axis_scene"] == ambiguous["axis_scene"])
     check("响应先改变现场与内部偏移，不额外改变本次观测",
-          not undamaged["landmark_durability"] and "comparison" not in undamaged["batch"]["actions"][0]
+          not undamaged["landmark_durability"] and len(undamaged["batch"]["actions"][0]["measurements"]) == 2
           and unique["batch"]["coordinates"] == undamaged["batch"]["coordinates"]
           and unique["axis_scene"]["offsets"] != undamaged["axis_scene"]["offsets"])
     cat.settings["selected_parts"] = []
@@ -430,10 +433,75 @@ with TemporaryDirectory() as folder:
     del cat.settings["selected_parts"]
     check("测量不可用不抹掉地标破坏",
           unmeasured["landmark_durability"] == unique["landmark_durability"]
-          and "comparison" not in unmeasured["batch"]["actions"][0])
-    check("有无对比均能重看",
-          len(ctx.axis_report(loaded, unique["batch"]).comparisons) == 1
-          and not ctx.axis_report(loaded, ambiguous["batch"]).comparisons)
+          and not ctx.axis_report(loaded, unmeasured["batch"]).comparisons)
+    check("无需测量也能成文，歧义不点名",
+          landmark.name in ctx.axis_report(loaded, unmeasured["batch"]).report_text
+          and landmark.name not in ctx.axis_report(loaded, ambiguous["batch"]).report_text)
+    cat.selected_quip_styles = ["test"]
+    with patch.object(cat.quip_repo, "load_meta", return_value={"scene_descriptions": {
+            "use": ["{name}倚住{landmark}。"], "leave": ["无关动作"]}}):
+        common = damage_sample([replace(landmark, name="小塔", frequency="common")], .3)
+    cat.selected_quip_styles = []
+    story = ctx.axis_report(loaded, common["batch"]).report_text
+    check("常见地标按动作取句，重看无需风格，只作常规对比且无具名扣损",
+          "倚住小塔" in story and "无关动作" not in story and "当地耐久" not in story
+          and not common["landmark_durability"] and len(common["batch"]["actions"][0]["measurements"]) == 1
+          and common["axis_scene"] == unique["axis_scene"])
+    check("接触独特地标另加一条，保护状态不阻止测量",
+          all(len(ctx.axis_report(loaded, result["batch"]).comparisons) == 2
+              for result in (unique, protected, undamaged))
+          and len(ctx.axis_report(loaded, ambiguous["batch"]).comparisons) == 1)
+
+    from core.logic import ALL_PART_NAMES
+    from core.axis_scene import _nearby
+    from services.exploration.axis_explore import _reconcile
+    from services.exploration.axis_measurements import attach_measurements
+
+    from core.models import BodyPreset
+    from services.creation_service import CreationService
+
+    for height in (3., 30., 300., 3000.):
+        parts = CreationService.get_body_parts(height, BodyPreset("样本"))
+        collected = {}
+        for _ in range(len(parts) - 1):
+            action = dict(axis=1, action="ordinary")
+            attach_measurements([action], [], [], site,
+                                dict(height=height, body_parts=parts, size_unlocks=collected), {})
+            row, = action["measurements"]
+            collected[row["part"]] = "MEASURED"
+        check(f"{height:g} 米只有行人也能逐次收齐全部非身高部位",
+              set(collected) == set(ALL_PART_NAMES) - {"身高"})
+
+    collector = replace(loaded, giantess_id="collector", position=site, axis_scene={},
+                        body_parts=CreationService.get_body_parts(loaded.height, BodyPreset("样本")),
+                        axis_event_log=[], action_points=500, size_unlocks={})
+    cat.character_repo.save(collector)
+    street = SlotRuling(cand={"landmark": Landmark("住宅楼", 12., "vertical", "common")},
+                        addr=site, lanes=[], env_estimate=None)
+    with patch.object(ctx._arbiter, "arbitrate", return_value=dict(
+            chosen=[street], position=site, stuck=None)):
+        for index in range(len(ALL_PART_NAMES)):
+            batch = ctx.explore_axis(collector, f"collect-{index}")
+            collector = ctx.load_character_state("collector")
+            story = ctx.axis_report(collector, batch)
+            assert len(story.comparisons) == 1 and story.comparisons[0]["part"] in story.report_text
+    check("跨轮重载后集齐部位，重复测量不返还",
+          set(collector.size_unlocks) == set(ALL_PART_NAMES) - {"身高"} and not batch["refund"])
+
+    zone = dict(number=0, x=0., objects=[dict(key="tower", kind="塔楼", x=2., local=True,
+                size=3., dimension="vertical", basis="当地线索", durability=1.)])
+    ruling = SlotRuling(cand={"landmark": landmark}, addr=site, lanes=[], env_estimate=None)
+    def approach(tick):
+        action = dict(axis=1, action="ordinary", zone_number=0,
+                      facts=dict(nearby=_nearby(zone, 30., tick)))
+        durability, locations = {}, {}
+        matches = _reconcile([action], [ruling], site, ctx._addresses, durability, locations)
+        attach_measurements([action], matches, [ruling], site, scene_core, {})
+        assert not durability and not locations
+        return [m["source"] for m in action["measurements"]]
+    check("短暂停留和跨址间断不计，持续接近可额外对比且不扣损",
+          all(approach(t) == ["reference"] for t in (1, 2, 4, 5))
+          and approach(6) == ["reference", "nearby"])
 
     clue = dict(kind="货箱", size=1., dimension="vertical", local=True)
     drive = Mind(2., 6., .95, .1, .1, 1.)
@@ -481,9 +549,12 @@ with TemporaryDirectory() as folder:
         paid = ctx.explore_axis(sample, "paid-damage")
     resumed = ctx.load_character_state("sample")
     paid_report = ctx.axis_report(resumed, paid)
-    check("先受阻再破坏只测量返还一次，跨次重看不重扣",
-          "comparison" not in paid["actions"][0] and paid["actions"][1].get("comparison")
-          and paid["refund"] > 0 and len(paid_report.comparisons) == 1
+    check("先受阻再破坏两项测量各返还一次，跨次重看不重扣",
+          paid["actions"][0]["measurements"][0]["source"] == "reference"
+          and paid["actions"][1]["measurements"][0]["source"] == "contact"
+          and paid["refund"] == 6 and len(paid_report.comparisons) == 2
+          and set(resumed.size_unlocks) == set(sample.body_parts) - {"身高"}
+          and sum(line.kind == "compare" for line in paid_report.document.groups[0].lines) == 2
           and len(paid_report.document.groups) == 1 and resumed.axis_scene == sample.axis_scene
           and resumed.landmark_durability == sample.landmark_durability
           and ctx.explore_axis(resumed, "paid-damage") == paid

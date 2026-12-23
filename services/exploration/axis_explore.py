@@ -9,13 +9,15 @@ from core.address_model import canonical_key, depth_of, distance_interval_m, wor
 from core.axis_action import Mind
 from core.axis_model import AxisState
 from core.axis_scene import category, explore
-from core.logic import get_comparisons, get_size_category
+from core.logic import get_size_category
 from core.logic.text import contains_blocked_word
 from core.models import Landmark, durability_of, is_indestructible, is_valid_landmark_size
 from core.shallow_layer import exposure_unlock_prob, traits_from_personality, effective_action_point_cost
 from services.axis_track import axis_projection
 from services.exposure_lock import ExposureLockState
 from services.exploration.quips import comparison_lines
+from services.exploration.axis_narrative import describe, snapshot_narrative
+from services.exploration.axis_measurements import attach_measurements, measurement_lines, measurements
 
 
 WORLD_SWITCH_AP = 125
@@ -95,40 +97,59 @@ def _local_clues(rulings, position, addresses, social):
     return [clues[k] for k in sorted(clues)]
 
 
-def _reconcile(item, rulings, position, addresses, core, settings, durability, locations):
-    """仅在初始区域的同址线索能唯一解释实际破坏时归账。"""
-    facts = item["facts"]
-    if (depth_of(position) < 3 or item["zone_number"] or facts.get("basis") != "当地线索"
-            or not facts.get("local") or item["label"] == "物件"):
-        return
+def _identify(label, facts, rulings, position, addresses, durability, locations):
+    """仅接受能由同址线索唯一辨认的在场地标。"""
+    if depth_of(position) < 3 or label == "物件":
+        return None
     matches = {}
     for r in rulings:
         lm = r.cand["landmark"]
-        if (not r.addr or canonical_key(r.addr) != canonical_key(position)
-                or category(lm.name) != item["label"] or lm.dimension != facts["dimension"]
+        if (r.cand.get("address_uncertain") or not r.addr or canonical_key(r.addr) != canonical_key(position)
+                or category(lm.name) != label or lm.dimension != facts["dimension"]
                 or abs(lm.size - facts["size"]) > .05 * facts["size"]):
             continue
         matches[addresses.durability_key(lm)] = lm
     if len(matches) != 1:
         return
     key, lm = next(iter(matches.items()))
-    if lm.frequency != "unique" or is_indestructible(lm):
+    if lm.frequency != "unique":
         return
     prior = durability_of(durability, key, lm)
     if prior <= 0 or (locations.get(key) and canonical_key(locations[key]) != canonical_key(position)):
         return
-    loss = item["durability_before"] - item["durability_after"]
-    durability[key] = max(0., prior - loss)
-    locations[key] = position
-    item["landmark_damage"] = dict(key=key, before=prior, after=durability[key])
-    comparisons = get_comparisons([lm], core["body_parts"], limit=1,
-                                  selected_parts=settings.get("selected_parts"),
-                                  blocked_words=settings.get("blocked_words", []))
-    if comparisons:
-        item["comparison"] = dict(comparisons[0], landmark=asdict(lm), address=position)
+    return key, lm
 
 
-def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, *, budget=None):
+def _reconcile(records, rulings, position, addresses, durability, locations):
+    encounters = {}
+    for item in records:
+        facts = item["facts"]
+        if item["zone_number"]:
+            continue
+        if (item["action"] in ("touch", "blocked", "use", "expand")
+                and facts.get("basis") == "当地线索" and facts.get("local")):
+            match = _identify(item["label"], facts, rulings, position, addresses, durability, locations)
+            if match:
+                key, lm = match
+                item["report_landmark"] = asdict(lm)
+                loss = item["durability_before"] - item["durability_after"]
+                if loss > 0 and not is_indestructible(lm):
+                    prior = durability_of(durability, key, lm)
+                    durability[key] = max(0., prior - loss)
+                    locations[key] = position
+                    item["landmark_damage"] = dict(key=key, before=prior, after=durability[key])
+                if key not in encounters or loss > 0 or encounters[key][2] == "nearby":
+                    encounters[key] = item, lm, "contact"
+        for obj in facts.get("nearby", ()):
+            match = _identify(obj["kind"], obj, rulings, position, addresses, durability, locations)
+            if match:
+                key, lm = match
+                encounters.setdefault(key, (item, lm, "nearby"))
+    return encounters.values()
+
+
+def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, *, budget=None,
+           selected_quip_styles=None):
     """地址仲裁只提供环境线索，测量和具名归属在行动后处理。"""
     height = core["height"]
     settings = catalog.settings
@@ -153,9 +174,10 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
     scene, records, changes, stop = explore(
         core.get("axis_scene"), place, clues, mind, runtime.params.rhc.alpha_a,
         runtime.state.coordinates, height, budget.attempts, lock.unlocked, request_id)
-    for item in records:
-        if item["durability_after"] < item["durability_before"]:
-            _reconcile(item, plan["chosen"], position, addresses, core, settings, durability, locations)
+    encounters = _reconcile(records, plan["chosen"], position, addresses, durability, locations)
+    snapshot_narrative(records, plan["chosen"], position, catalog, selected_quip_styles,
+                       core["name"], request_id)
+    attach_measurements(records, encounters, plan["chosen"], position, core, settings)
     coords = tuple(records[-1]["coordinates"]) if records else runtime.state.coordinates
     batch = dict(source="exploration", version=3, request_id=request_id,
                  budget=asdict(budget), stop=stop, zones=changes, time=scene["tick"],
@@ -179,35 +201,25 @@ _SUMMARY = {"take": "抬起了目标。", "blocked": "尝试抬起目标，目�
             "conceal": "避开视线。", "yield": "主动让行。", "pass": "继续前行。"}
 
 
-_SUMMARY.update(touch="她与它短暂接触。", use="她试着借它施力。", expand="她继续扩大了占用范围。",
-                consult="她停下来和对方商量。", arrange="她替对方作了安排。",
-                pressure="她施加压力，等候对方答复。", ignore="她无视对方的通行诉求。",
-                ordinary="她照常现身。", expressive="她主动向人群表达情绪。",
-                full="她继续主动展露自己。")
-
-
 def present(core, batch):
     """从已结算的凭据派生报告，不读取描述池。"""
     slots, comparisons = [], []
     for item in batch["actions"]:
-        raw = item.get("comparison")
-        part = size = comparison = ""
-        if raw:
+        rows = []
+        for raw in measurements(item):
             comp = {**raw, "landmark": Landmark(**raw["landmark"])}
             comparisons.append(comp)
-            part = comp["part"]
-            size, comparison = comparison_lines(comp, batch["height"])
-        text = _SUMMARY[item["action"]]
-        if item.get("reaction"):
-            text += item["reaction"] + "。"
-        if item.get("facts", {}).get("connection_lost"):
-            text += "桥上的通路中断了。"
-        if item.get("interrupted"):
-            text += "可接触的位置已被封住。"
+            if "source" in raw:
+                size, comparison = measurement_lines(comp)
+            else:
+                size, comparison = comparison_lines(comp, batch["height"])
+            rows.append(dict(part=comp["part"], size_str=size, compare_text=comparison))
+        first = rows[0] if rows else dict(part="", size_str="", compare_text="")
+        text = describe(item) if "facts" in item else _SUMMARY[item["action"]]
         coords = tuple(item["coordinates"])
         c, r = axis_projection(coords)
-        slots.append(dict(part=part, size_str=size, compare_text=comparison,
-                          quip_text=text, quip_style="",
+        slots.append(dict(**first, measurement_rows=rows,
+                          quip_text=text, quip_style=item.get("quip_style", ""),
                           rating="general", intrusion=c, destruction=r, coord=(c, r),
                           step=0., environment_factor=None, casualty_increase=0.,
                           axis_coordinates=coords, event_type=item["action"],

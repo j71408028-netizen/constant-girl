@@ -1,0 +1,98 @@
+"""三轴报告的常规测量和独特地标附加测量。"""
+
+from dataclasses import asdict
+from math import log
+
+from core.address_model import canonical_key
+from core.logic import format_size, length_unit_label
+from core.logic.quips import comparison_candidate
+from core.logic.text import contains_blocked_word
+from core.models import Landmark, is_valid_landmark_size
+
+
+def measurements(item):
+    """旧凭据每次行动至多一条对比。"""
+    if item.get("comparison"):
+        return [item["comparison"]]
+    return item.get("measurements", ())
+
+
+def _size(value):
+    return format_size(value) if value >= .1 else f"{value:.3g} {length_unit_label()}"
+
+
+def measurement_lines(comp):
+    lm = comp["landmark"]
+    suffix = "高" if lm.dimension == "vertical" else (
+        "宽" if lm.horizontal_type == "width" else "长")
+    ratio = comp["ratio"]
+    if ratio < .1:
+        factor = f"1/{1 / ratio:,.0f}"
+    else:
+        factor = (f"{ratio:,.0f}" if ratio >= 100 else f"{ratio:.3g}") + " 倍"
+    return _size(comp["size"]), f"    └─ 约为{lm.name}（{suffix} {_size(lm.size)}）的 {factor}"
+
+
+def _select(parts, references, known, used):
+    best = None
+    for item, lm, priority in references:
+        standing = item["action"] not in ("touch", "use", "expand", "blocked")
+        for part, size in parts.items():
+            candidate = comparison_candidate(part, size, lm)
+            if not candidate or not 0 < candidate["ratio"] < float("inf"):
+                continue
+            ratio = candidate["ratio"]
+            poses = candidate["posture"]
+            compatible = 1 in poses if standing else any(p in poses for p in (2, 3, 4))
+            score = (part in known, part in used, not .1 <= ratio <= 50,
+                     priority, not compatible, abs(log(ratio)))
+            if best is None or score < best[0]:
+                best = score, item, candidate
+    return best
+
+
+def attach_measurements(records, encounters, rulings, position, core, settings):
+    if not records:
+        return
+    selected = settings.get("selected_parts")
+    parts = {part: float(size) for part, size in {**core["body_parts"], "身高": core["height"]}.items()
+             if (selected is None or part in selected) and is_valid_landmark_size(size)}
+    if not parts:
+        return
+    known = {"身高", *(p for p, value in core.get("size_unlocks", {}).items() if value)}
+    used = set()
+
+    def add(references, source):
+        choice = _select(parts, references, known, used)
+        if not choice:
+            return
+        _, item, candidate = choice
+        part = candidate["part"]
+        known.add(part)
+        used.add(part)
+        item.setdefault("measurements", []).append(dict(
+            candidate, landmark=asdict(candidate["landmark"]), source=source,
+            address=position if source != "reference" else ""))
+
+    blocked = settings.get("blocked_words")
+    references = []
+    for item in records:
+        lm = item.get("report_landmark")
+        if lm and lm["frequency"] == "common" and not contains_blocked_word(lm["name"], blocked):
+            references.append((item, Landmark(**lm), 0))
+    anchor = next((a for a in records if a["axis"] == 0), records[0])
+    for ruling in rulings:
+        lm = ruling.cand["landmark"]
+        if (lm.frequency == "common" and not contains_blocked_word(lm.name, blocked)
+                and not ruling.cand.get("address_uncertain")
+                and (not ruling.addr or canonical_key(ruling.addr) == canonical_key(position))):
+            references.append((anchor, lm, 1))
+    # 只作换算，不把参照物写入现场。两种方向都可用，避免步长或高度永久缺项。
+    for name, size, dimension in (("毫米尺的一小格", .001, "horizontal"),
+                                  ("米尺", 1., "horizontal"), ("百米赛道", 100., "horizontal"),
+                                  ("一扇门", 2., "vertical"), ("一栋高楼", 100., "vertical")):
+        if not contains_blocked_word(name, blocked):
+            references.append((anchor, Landmark(name, size, dimension, "common"), 2))
+    add(references, "reference")
+    for item, lm, source in encounters:
+        add([(item, lm, 0)], source)

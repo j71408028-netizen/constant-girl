@@ -93,7 +93,8 @@ class ReportEngine:
                  axis_runtime=None) -> dict:
         if axis_runtime is not None:
             result = axis_explore.settle(self.catalog, self.addresses, self.arbiter,
-                                         core_state, axis_runtime, "preview")
+                                         core_state, axis_runtime, "preview",
+                                         selected_quip_styles=selected_quip_styles)
             if result.get("stuck"):
                 return result
             return {**axis_explore.present(core_state, result["batch"]), **result}

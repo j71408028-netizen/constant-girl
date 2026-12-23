@@ -369,6 +369,23 @@ def sanitize_scene(saved):
         zones=zones, damage=damage)
 
 
+def _nearby(zone, height, tick):
+    """按行动结束时的位置累计连续停留，跨址或离开范围会中断。"""
+    nearby = []
+    if zone["number"]:
+        return nearby
+    for obj in zone["objects"]:
+        if (not obj.get("local") or obj["basis"] != "当地线索" or not obj["durability"]
+                or abs(obj["x"] - zone["x"]) > min(80., height)):
+            continue
+        previous = obj.get("near_tick")
+        count = _int(obj.get("near_count"), 0, 0) if previous == tick - 1 else 0
+        obj.update(near_tick=tick, near_count=count + 1)
+        if count >= 2:
+            nearby.append({k: obj[k] for k in ("key", "kind", "dimension", "size", "near_count")})
+    return nearby
+
+
 def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, seed):
     """以行动次数为预算推进当前地址。未用完的现场与其它地址的现场一同返回。"""
     state = sanitize_scene(saved)
@@ -404,8 +421,11 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
         retry = zone["retry"]
         tendency = [max(0., min(1., b + d)) for b, d in zip(base, offsets)]
         result = encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, state["tick"])
+        nearby = _nearby(zone, height, state["tick"])
         if result is None:
             continue
+        if nearby:
+            facts["nearby"] = nearby
         axis, obj, options, level, action, reaction, feedback = result
         before = list(coords)
         coords = observe_level(coords, axis, level, options, height)

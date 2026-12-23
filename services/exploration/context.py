@@ -426,6 +426,7 @@ class ExplorationContext:
         personality = state.personality
         return {
             "axis_scene": state.axis_scene,
+            "size_unlocks": state.size_unlocks,
             "name": state.name,
             "nick": state.nick,
             "appellation": state.appellation,
@@ -458,7 +459,7 @@ class ExplorationContext:
 
     def _axis_settle_work(self, work, request_id, *, consume_points,
                           resolve_stuck, social, outcome,
-                          state_service=None, persist=True, revision=None):
+                          state_service=None, persist=True, revision=None, selected_quip_styles=None):
         """在一份工作快照上结算一次三轴探索，返回 ``(work, batch)``。
 
         失败返回 ``(None, None)`` 并把分类写入 ``outcome``。``persist=False``
@@ -489,7 +490,8 @@ class ExplorationContext:
             core = self._snapshot_core(work)
             for attempt in range(5):
                 result = axis_explore.settle(self.catalog, self._addresses, self._arbiter,
-                                             core, runtime, request_id, social, budget=budget)
+                                             core, runtime, request_id, social, budget=budget,
+                                             selected_quip_styles=selected_quip_styles)
                 if not result.get("stuck"):
                     break
                 if attempt == 4 or not resolve_stuck:
@@ -523,8 +525,8 @@ class ExplorationContext:
             work.position = result["batch"]["position"]
             # 按凭据里的实际比对部位解锁，重看与文案不会重复返还。
             before_refund = work.action_points
-            measured = {a["comparison"]["part"] for a in result["batch"]["actions"]
-                        if a.get("comparison")}
+            measured = {row["part"] for a in result["batch"]["actions"]
+                        for row in axis_explore.measurements(a)}
             new_parts = {part for part in measured if part != "身高"
                          and part in work.body_parts and not work.size_unlocks.get(part)}
             work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))
@@ -598,7 +600,7 @@ class ExplorationContext:
         口径走一次场景。玩家选择保留时由 ``character_from_preview`` 直接承接
         已结算状态，不重演同一次探索。
         """
-        del selected_styles, selected_quip_styles
+        del selected_styles
         if not is_axis_track(self.settings) or not core or core.get("personality_obj") is None:
             return None
         if self.dungeon_active():
@@ -634,7 +636,7 @@ class ExplorationContext:
         request_id = uuid4().hex
         settled, batch = self._axis_settle_work(
             state, request_id, consume_points=False, resolve_stuck=resolve_stuck,
-            social=None, outcome=outcome, persist=False)
+            social=None, outcome=outcome, persist=False, selected_quip_styles=selected_quip_styles)
         if settled is None:
             return None
         report_data = axis_explore.present(self._snapshot_core(settled), batch)

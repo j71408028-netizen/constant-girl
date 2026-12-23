@@ -19,6 +19,40 @@ from core.personality_tags import (
 )
 
 
+_DIMENSIONS = {
+    "膝盖高度": ["vertical"],
+    "脚踝高度": ["vertical"],
+    "步长": ["horizontal"],
+}
+_POSTURES = {
+    "身高": {"vertical": [1], "horizontal": [3]},
+    "腿长": {"vertical": [1], "horizontal": [2, 3]},
+    "脚长": {"vertical": [2, 3], "horizontal": [1, 2, 4]},
+    "臂长": {"vertical": [1, 2, 4], "horizontal": [3]},
+    "胸宽": {"vertical": [3], "horizontal": [1, 2, 4]},
+    "大腿直径": {"vertical": [2, 3, 4], "horizontal": [1, 2, 3]},
+    "小臂直径": {"vertical": [2, 3], "horizontal": [1, 2, 3, 4]},
+    "手掌长度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
+    "食指长度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
+    "食指直径": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
+    "指纹宽度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
+    "指缝宽度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
+    "膝盖高度": {"vertical": [1], "horizontal": [1]},
+    "脚踝高度": {"vertical": [1, 4], "horizontal": [1, 4]},
+    "步长": {"vertical": [1], "horizontal": [1]},
+}
+
+
+def comparison_candidate(part, size, landmark):
+    """按尺寸方向组装候选，倍率窗口由调用方决定。"""
+    if landmark.dimension not in _DIMENSIONS.get(part, ("vertical", "horizontal")):
+        return None
+    ratio = size / landmark.size
+    return dict(part=part, size=size, landmark=landmark, ratio=ratio,
+                match_score=abs(1 - ratio),
+                posture=list(_POSTURES.get(part, {}).get(landmark.dimension, ())))
+
+
 @behavior_hook("logic", "get_comparisons")
 def get_comparisons(
     landmarks: List[Landmark],
@@ -43,29 +77,6 @@ def get_comparisons(
     N = sum(1 for tag in selected_tags)
     P = skip_base_prob / (N + 3)
 
-    dim_map = {
-        "膝盖高度": ["vertical"],
-        "脚踝高度": ["vertical"],
-        "步长": ["horizontal"],
-    }
-    posture_rules = {
-        "身高": {"vertical": [1], "horizontal": [3]},
-        "腿长": {"vertical": [1], "horizontal": [2, 3]},
-        "脚长": {"vertical": [2, 3], "horizontal": [1, 2, 4]},
-        "臂长": {"vertical": [1, 2, 4], "horizontal": [3]},
-        "胸宽": {"vertical": [3], "horizontal": [1, 2, 4]},
-        "大腿直径": {"vertical": [2, 3, 4], "horizontal": [1, 2, 3]},
-        "小臂直径": {"vertical": [2, 3], "horizontal": [1, 2, 3, 4]},
-        "手掌长度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
-        "食指长度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
-        "食指直径": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
-        "指纹宽度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
-        "指缝宽度": {"vertical": [2, 3, 4], "horizontal": [2, 3, 4]},
-        "膝盖高度": {"vertical": [1], "horizontal": [1]},
-        "脚踝高度": {"vertical": [1, 4], "horizontal": [1, 4]},
-        "步长": {"vertical": [1], "horizontal": [1]},
-    }
-
     all_candidates = []
     # 计算边界：加载/导入已挡过无效尺寸，但世界包与挑战包可能绕过 CSV 直接
     # 给出地标，这里再过滤一次，任何一条坏数据都不能让整份报告失败。
@@ -74,23 +85,12 @@ def get_comparisons(
     for part, size in body_parts.items():
         if part not in selected_parts:
             continue
-        allowed = dim_map.get(part, ["vertical", "horizontal"])
         for landmark in usable_landmarks:
             if contains_blocked_word(landmark.name, blocked_words):
                 continue
-            if landmark.dimension in allowed:
-                ratio = size / landmark.size
-                if ratio < 0.1 or ratio > 50:
-                    continue
-                posture = posture_rules.get(part, {}).get(landmark.dimension, [])
-                all_candidates.append({
-                    "part": part,
-                    "size": size,
-                    "landmark": landmark,
-                    "ratio": ratio,
-                    "match_score": abs(1 - ratio),
-                    "posture": posture,
-                })
+            candidate = comparison_candidate(part, size, landmark)
+            if candidate and 0.1 <= candidate["ratio"] <= 50:
+                all_candidates.append(candidate)
 
     order_effects = channel_effects(selected_tags, CHANNEL_QUIP_ORDER)
     if any(params.get("shuffle") for _, params in order_effects):
