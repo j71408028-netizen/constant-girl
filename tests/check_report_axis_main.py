@@ -506,6 +506,22 @@ with TemporaryDirectory() as folder:
     clue = dict(kind="货箱", size=1., dimension="vertical", local=True)
     drive = Mind(2., 6., .95, .1, .1, 1.)
 
+    tiny = dict(clue, size=.001)
+    small_scene, small_actions, _, _ = journey(
+        {}, "place", [tiny], drive, .2, [2.] * 3, 30., 2, True, "seed")
+    check("微小物件只作背景，不消耗行动或产生接触证据",
+          not small_actions and not small_scene["damage"] and not any(small_scene["previous"]))
+    mixed = [dict(tiny, size=tiny["size"] * i) for i in range(1, 20)] + [clue]
+    _, actions, _, _ = journey({}, "place", mixed, drive, .2, [2.] * 3, 30., 1, True, "seed")
+    check("微小线索不能挤掉可操作对象", actions and actions[0]["facts"]["size"] == clue["size"])
+
+    saved_zone = build_zone("place", 0, 42, [tiny])
+    saved_zone["retry"] = saved_zone["objects"][0]["key"]
+    saved = dict(zones={"place": saved_zone})
+    restored_scene, replay, _, _ = journey(saved, "place", [tiny], drive, 0., [2.] * 3, 30., 1, True, "seed")
+    check("重载后过小的待重试物件不再占用行动",
+          not replay and restored_scene["zones"]["place"]["retry"] is None)
+
     def step(saved, budget, coords, depth=.2):
         return journey(saved, "place", [clue], drive, depth, coords, 30., budget, True, "seed")
 

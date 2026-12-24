@@ -7,6 +7,11 @@ from core.axis_model import axis_level
 from core.shallow_layer import exposure_observed
 
 
+ZONE_LENGTH = 240
+OBJECT_LIMIT = 6
+MAX_STRIDE = 80.
+
+
 def category(name):
     """名称只提供环境类别线索，不用地址编码推断当地设施。"""
     for kind, words in (
@@ -25,7 +30,16 @@ def category(name):
     return "物件"
 
 
-def build_zone(place, number, seed, clues):
+def minimum_object_size(mind):
+    """用一成掌长近似指宽，更小的物件只参与环境遮挡。"""
+    return mind.palm / 10
+
+
+def update_offset(offset, depth, feedback):
+    return max(-.35, min(.35, .75 * offset + .12 * (depth + .5 * feedback)))
+
+
+def build_zone(place, number, seed, clues, minimum=0.):
     rng = Random(seed)
     zone_id = f"{seed:x}/{number}"
     kinds = sorted({c["kind"] for c in clues})
@@ -44,8 +58,10 @@ def build_zone(place, number, seed, clues):
         objects.append(dict(kind="坡面", size=rng.randint(10, 32), dimension="vertical", basis="地形"))
     rng.shuffle(objects)
     # 线索按种类及尺度归并。区内只展开一段行程。
-    objects = objects[:6]
-    length = 240
+    if len(objects) > OBJECT_LIMIT:
+        objects.sort(key=lambda obj: obj["size"] < minimum)
+    objects = objects[:OBJECT_LIMIT]
+    length = ZONE_LENGTH
     if "水域" in kinds and not any(o["kind"] == "桥梁" for o in objects):
         length = 115
     for index, obj in enumerate(objects):
@@ -65,11 +81,11 @@ def build_zone(place, number, seed, clues):
                 objects=objects, agents=agents, seen=[], pending=None, retry=None)
 
 
-def relations(zone, height):
+def relations(zone, height, minimum=0.):
     """沿行进区间投影视线、遮挡和通行。"""
     x = zone["x"]
-    ahead = [o for o in zone["objects"] if not o["done"] and o["x"] >= x]
-    end = min(zone["length"], x + max(12., min(80., height)), ahead[0]["x"] if ahead else zone["length"])
+    ahead = [o for o in zone["objects"] if not o["done"] and o["x"] >= x and o["size"] >= minimum]
+    end = min(zone["length"], x + max(12., min(MAX_STRIDE, height)), ahead[0]["x"] if ahead else zone["length"])
     crowd, crossing, blocked = [], [], []
     for person in zone["agents"]:
         if person["gone"]:
@@ -369,14 +385,14 @@ def sanitize_scene(saved):
         zones=zones, damage=damage)
 
 
-def _nearby(zone, height, tick):
+def _nearby(zone, height, tick, minimum=0.):
     """按行动结束时的位置累计连续停留，跨址或离开范围会中断。"""
     nearby = []
     if zone["number"]:
         return nearby
     for obj in zone["objects"]:
         if (not obj.get("local") or obj["basis"] != "当地线索" or not obj["durability"]
-                or abs(obj["x"] - zone["x"]) > min(80., height)):
+                or obj["size"] < minimum or abs(obj["x"] - zone["x"]) > min(80., height)):
             continue
         previous = obj.get("near_tick")
         count = _int(obj.get("near_count"), 0, 0) if previous == tick - 1 else 0
@@ -397,13 +413,14 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
     stop = "no_target"
     if not clues or limit <= 0:
         return state, records, changes, stop
+    minimum = minimum_object_size(mind)
     # 240 米区间最小步幅 12 米，另留一次跨区和两次相遇的余量。
     for _ in range(limit * 24):
         zone = zones.get(place)
         if not zone or (zone["x"] >= zone["length"] and not zone["pending"] and not zone["retry"]):
             number = zone["number"] + 1 if zone else 0
             zone_seed = Random(f"{seed}/{place}/{number}").getrandbits(63)
-            zone = zones[place] = build_zone(place, number, zone_seed, clues)
+            zone = zones[place] = build_zone(place, number, zone_seed, clues, minimum)
             for obj in zone["objects"]:
                 if obj["key"] in damage:
                     obj["durability"] = min(obj["durability"], damage[obj["key"]])
@@ -416,12 +433,14 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
         for p in zone["agents"]:
             if p["key"] != zone["pending"] and not p["gone"]:
                 p["x"] += p["speed"]
-        facts, ahead = relations(zone, height)
+        facts, ahead = relations(zone, height, minimum)
+        if zone["retry"] and (not ahead or ahead[0]["key"] != zone["retry"]):
+            zone["retry"] = None
         facts["people"] = [[p["key"], p["x"], p["speed"]] for p in zone["agents"] if not p["gone"]]
         retry = zone["retry"]
         tendency = [max(0., min(1., b + d)) for b, d in zip(base, offsets)]
         result = encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, state["tick"])
-        nearby = _nearby(zone, height, state["tick"])
+        nearby = _nearby(zone, height, state["tick"], minimum)
         if result is None:
             continue
         if nearby:
@@ -435,7 +454,7 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
         if len(options) > 1:
             transition = ("start" if not prior else "up" if level > prior else
                           "down" if level < prior else "hold")
-            offsets[axis] = max(-.35, min(.35, .75 * offset + .12 * (depth + .5 * feedback)))
+            offsets[axis] = update_offset(offset, depth, feedback)
         if options:
             previous[axis] = level
         after = obj.get("durability", 1.)
