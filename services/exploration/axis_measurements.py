@@ -51,12 +51,41 @@ def _select(parts, references, known, used):
     return best
 
 
-def attach_measurements(records, encounters, rulings, position, core, settings):
+def _parts(core, settings):
+    selected = settings.get("selected_parts")
+    return {part: float(size) for part, size in {**core["body_parts"], "身高": core["height"]}.items()
+            if (selected is None or part in selected) and is_valid_landmark_size(size)}
+
+
+def scale_measurements(core, settings, landmarks, limit):
+    """超出常规体型时独立换算，参照物不代表现场实体。"""
+    parts = _parts(core, settings)
+    references = [lm for lm in landmarks if not lm.address and lm.frequency == "common"]
+    known = core.get("size_unlocks", {})
+    # 每个部位只保留倍率最接近 1 的参照。优先展示不同参照物，再补足其余部位。
+    choices = []
+    for part, size in parts.items():
+        candidates = (comparison_candidate(part, size, lm) for lm in references)
+        best = min((c for c in candidates if c and .1 <= c["ratio"] <= 50),
+                   key=lambda c: abs(log(c["ratio"])), default=None)
+        if best:
+            choices.append(best)
+    rows = []
+    used = set()
+    while choices and len(rows) < limit:
+        candidate = min(choices, key=lambda c: (
+            c["part"] != "身高", bool(known.get(c["part"])),
+            c["landmark"].name in used, abs(log(c["ratio"]))))
+        choices.remove(candidate)
+        used.add(candidate["landmark"].name)
+        rows.append(dict(candidate, landmark=asdict(candidate["landmark"]), source="reference", address=""))
+    return rows
+
+
+def attach_measurements(records, encounters, rulings, position, core, settings, *, include_reference=True):
     if not records:
         return
-    selected = settings.get("selected_parts")
-    parts = {part: float(size) for part, size in {**core["body_parts"], "身高": core["height"]}.items()
-             if (selected is None or part in selected) and is_valid_landmark_size(size)}
+    parts = _parts(core, settings)
     if not parts:
         return
     known = {"身高", *(p for p, value in core.get("size_unlocks", {}).items() if value)}
@@ -74,6 +103,13 @@ def attach_measurements(records, encounters, rulings, position, core, settings):
             candidate, landmark=asdict(candidate["landmark"]), source=source,
             address=position if source != "reference" else ""))
 
+    if include_reference:
+        add(_references(records, rulings, position, settings), "reference")
+    for item, lm, source in encounters:
+        add([(item, lm, 0)], source)
+
+
+def _references(records, rulings, position, settings):
     blocked = settings.get("blocked_words")
     references = []
     for item in records:
@@ -93,6 +129,4 @@ def attach_measurements(records, encounters, rulings, position, core, settings):
                                   ("一扇门", 2., "vertical"), ("一栋高楼", 100., "vertical")):
         if not contains_blocked_word(name, blocked):
             references.append((anchor, Landmark(name, size, dimension, "common"), 2))
-    add(references, "reference")
-    for item, lm, source in encounters:
-        add([(item, lm, 0)], source)
+    return references

@@ -39,7 +39,7 @@ def update_offset(offset, depth, feedback):
     return max(-.35, min(.35, .75 * offset + .12 * (depth + .5 * feedback)))
 
 
-def build_zone(place, number, seed, clues, minimum=0.):
+def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False):
     rng = Random(seed)
     zone_id = f"{seed:x}/{number}"
     kinds = sorted({c["kind"] for c in clues})
@@ -50,11 +50,11 @@ def build_zone(place, number, seed, clues, minimum=0.):
         objects.append(dict(clue, basis="当地线索"))
     street = any(k in kinds for k in ("楼房", "街区", "车站", "桥梁", "车辆"))
     street = street or any(c["kind"] == "塔楼" and c["size"] >= 100 for c in clues)
-    if street:
+    if street and not objects_only:
         for kind, size in ((rng.choice(("路旁货箱", "路边矮桩")), rng.uniform(.5, 1.3)),
                            ("沿街楼房", rng.randint(8, 26))):
             objects.append(dict(kind=kind, size=size, dimension="vertical", basis="街区生成"))
-    if "坡地" in kinds:
+    if "坡地" in kinds and not objects_only:
         objects.append(dict(kind="坡面", size=rng.randint(10, 32), dimension="vertical", basis="地形"))
     rng.shuffle(objects)
     # 线索按种类及尺度归并。区内只展开一段行程。
@@ -69,7 +69,7 @@ def build_zone(place, number, seed, clues, minimum=0.):
         obj.update(key=f"{zone_id}/object/{index}", x=x, durability=1.,
                    angles=rng.randint(2, 4), occupied=False, done=False, turns=0)
     agents = []
-    if street or any(c.get("visible") or c.get("crossing") for c in clues):
+    if not objects_only and (street or any(c.get("visible") or c.get("crossing") for c in clues)):
         for role in ("路上行人", "附近行人"):
             crossing = role == "路上行人"
             if not street and not any(c.get("crossing" if crossing else "visible") for c in clues):
@@ -402,7 +402,7 @@ def _nearby(zone, height, tick, minimum=0.):
     return nearby
 
 
-def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, seed):
+def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, seed, *, objects_only=False):
     """以行动次数为预算推进当前地址。未用完的现场与其它地址的现场一同返回。"""
     state = sanitize_scene(saved)
     zones = state["zones"]
@@ -414,13 +414,18 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
     if not clues or limit <= 0:
         return state, records, changes, stop
     minimum = minimum_object_size(mind)
+    if objects_only and place in zones:
+        zone = zones[place]
+        zone.update(agents=[], seen=[], pending=None)
+        zone["objects"] = [o for o in zone["objects"] if o.get("local") and o["basis"] == "当地线索"]
     # 240 米区间最小步幅 12 米，另留一次跨区和两次相遇的余量。
     for _ in range(limit * 24):
         zone = zones.get(place)
         if not zone or (zone["x"] >= zone["length"] and not zone["pending"] and not zone["retry"]):
             number = zone["number"] + 1 if zone else 0
             zone_seed = Random(f"{seed}/{place}/{number}").getrandbits(63)
-            zone = zones[place] = build_zone(place, number, zone_seed, clues, minimum)
+            zone = zones[place] = build_zone(
+                place, number, zone_seed, clues, minimum, objects_only=objects_only)
             for obj in zone["objects"]:
                 if obj["key"] in damage:
                     obj["durability"] = min(obj["durability"], damage[obj["key"]])

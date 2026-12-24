@@ -8,8 +8,9 @@ from random import Random
 from core.address_model import canonical_key, depth_of, distance_interval_m, world_of
 from core.axis_action import Mind
 from core.axis_model import AxisState
-from core.axis_scene import category, explore
+from core.axis_scene import category, explore, minimum_object_size
 from core.logic import get_size_category
+from core.logic.sizing import MAX_CATEGORY_HEIGHT
 from core.logic.text import contains_blocked_word
 from core.models import Landmark, durability_of, is_indestructible, is_valid_landmark_size
 from core.shallow_layer import exposure_unlock_prob, traits_from_personality, effective_action_point_cost
@@ -17,7 +18,9 @@ from services.axis_track import axis_projection
 from services.exposure_lock import ExposureLockState
 from services.exploration.quips import comparison_lines
 from services.exploration.axis_narrative import describe, snapshot_narrative
-from services.exploration.axis_measurements import attach_measurements, measurement_lines, measurements
+from services.exploration.axis_measurements import (
+    attach_measurements, measurement_lines, measurements, scale_measurements,
+)
 
 
 WORLD_SWITCH_AP = 125
@@ -158,6 +161,13 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
     landmarks = [lm for lm in catalog.merged_landmarks if is_valid_landmark_size(lm.size)
                  and not contains_blocked_word(lm.name, blocked)]
     landmarks.sort(key=lambda lm: (lm.address or "", category(lm.name), lm.size, lm.dimension))
+    extreme = height > MAX_CATEGORY_HEIGHT
+    mind = _mind(core, runtime)
+    references = []
+    if extreme:
+        references = scale_measurements(core, settings, landmarks, budget.attempts)
+        # 无地址的天体、距离等仅用于换算，不参与落点选择。
+        landmarks = [lm for lm in landmarks if lm.address and lm.size >= minimum_object_size(mind)]
     durability = dict(core["landmark_durability"])
     locations = dict(core["landmark_addresses"])
     # 已耗损的具名地标仍可提供当地背景，不能由它决定整段行程是否可走。
@@ -169,15 +179,19 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
     position = plan["position"] or core["position"]
     clues = _local_clues(plan["chosen"], position, addresses, social)
     lock = ExposureLockState.from_event_log(runtime.event_log)
-    mind = _mind(core, runtime)
+    if extreme:
+        clues = [c for c in clues if c["local"]]
     place = str(canonical_key(position) or "local")
     scene, records, changes, stop = explore(
         core.get("axis_scene"), place, clues, mind, runtime.params.rhc.alpha_a,
-        runtime.state.coordinates, height, budget.attempts, lock.unlocked, request_id)
+        runtime.state.coordinates, height, budget.attempts, lock.unlocked, request_id,
+        objects_only=extreme)
     encounters = _reconcile(records, plan["chosen"], position, addresses, durability, locations)
-    snapshot_narrative(records, plan["chosen"], position, catalog, selected_quip_styles,
-                       core["name"], request_id)
-    attach_measurements(records, encounters, plan["chosen"], position, core, settings)
+    if not extreme:
+        snapshot_narrative(records, plan["chosen"], position, catalog, selected_quip_styles,
+                           core["name"], request_id)
+    attach_measurements(records, encounters, plan["chosen"], position, core, settings,
+                        include_reference=not extreme)
     coords = tuple(records[-1]["coordinates"]) if records else runtime.state.coordinates
     batch = dict(source="exploration", version=3, request_id=request_id,
                  budget=asdict(budget), stop=stop, zones=changes, time=scene["tick"],
@@ -187,6 +201,8 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
                  position=position if records else core["position"],
                  actions=records, coordinates=list(coords),
                  height=height, action_points=runtime.action_points)
+    if extreme:
+        batch["scale_measurements"] = references
     if not lock.unlocked and any(a["axis"] == 1 for a in records):
         probability = exposure_unlock_prob(mind.restraint, lock.attempts)
         roll = Random(f"lock/{request_id}").random()
@@ -204,9 +220,10 @@ _SUMMARY = {"take": "抬起了目标。", "blocked": "尝试抬起目标，目�
 def present(core, batch):
     """从已结算的凭据派生报告，不读取描述池。"""
     slots, comparisons = [], []
-    for item in batch["actions"]:
+
+    def render_rows(raw_rows):
         rows = []
-        for raw in measurements(item):
+        for raw in raw_rows:
             comp = {**raw, "landmark": Landmark(**raw["landmark"])}
             comparisons.append(comp)
             if "source" in raw:
@@ -214,8 +231,15 @@ def present(core, batch):
             else:
                 size, comparison = comparison_lines(comp, batch["height"])
             rows.append(dict(part=comp["part"], size_str=size, compare_text=comparison))
+        return rows
+
+    scale_rows = render_rows(batch.get("scale_measurements", ()))
+    for item in batch["actions"]:
+        rows = render_rows(measurements(item))
         first = rows[0] if rows else dict(part="", size_str="", compare_text="")
-        text = describe(item) if "facts" in item else _SUMMARY[item["action"]]
+        text = ""
+        if "scale_measurements" not in batch:
+            text = describe(item) if "facts" in item else _SUMMARY[item["action"]]
         coords = tuple(item["coordinates"])
         c, r = axis_projection(coords)
         slots.append(dict(**first, measurement_rows=rows,
@@ -225,6 +249,7 @@ def present(core, batch):
                           axis_coordinates=coords, event_type=item["action"],
                           axis_coordinates_before=tuple(item["before"])))
     c, r = axis_projection(batch["coordinates"])
-    return dict(core, axis_batch=batch, comparisons=comparisons, quip_results=slots, total_casualties=0.,
+    return dict(core, axis_batch=batch, scale_rows=scale_rows, comparisons=comparisons,
+                quip_results=slots, total_casualties=0.,
                 curr_intrusion=c, curr_destruction=r, position=batch["position"],
                 size_cat=get_size_category(core["height"]), stuck=None)

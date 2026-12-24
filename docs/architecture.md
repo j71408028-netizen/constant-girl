@@ -209,6 +209,8 @@ RHC 仅保留给独立显式事件接口。角色探索由 `ExplorationContext.e
 新轨载入只做一次迁移与头像补全（不跑离线补演或负向演化），在线闲置由双端共用的 `ExplorationContext.tick_online_idle` 结算（仅自然回复 AP；副本活动、轴探索进行中或磁盘修订已变化时不覆盖写入）。
 新轨报告入口可按请求 ID 重放去重凭据，`outcome` 返回 `reason` 区分成功、余额不足、无路可走、取消、副本占用、档案已变化、保存失败与已结算但呈现失败。
 `services/exploration/axis_explore.py` 负责地址线索与破坏后的地标归属，报告只呈现凭据。
+超过常规身高分类上限时，三轴报告把尺度对比单独存入批次的 `scale_measurements`，即使没有现场行动也可测量、解锁和重看。
+尺度对比只从已选地标风格取无地址常见参照，`extension` 也需明确选用。没有合适对比和行动时显示等待报告。沙盒只处理同址且达到操作尺度下限的地物，不生成街区行人或选取描述。
 `core/report_document.py` 定义报告头、事件组、收尾和依据。专业版和挂件共用结构化行，
 `services/exploration/report_text.py` 负责编排、纯文本输出及历史文本解析。
 档案导出优先按 `persistence/report_layout.py` 保存的行索引恢复样式。

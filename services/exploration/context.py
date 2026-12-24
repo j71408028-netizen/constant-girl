@@ -527,6 +527,7 @@ class ExplorationContext:
             before_refund = work.action_points
             measured = {row["part"] for a in result["batch"]["actions"]
                         for row in axis_explore.measurements(a)}
+            measured.update(row["part"] for row in result["batch"].get("scale_measurements", ()))
             new_parts = {part for part in measured if part != "身高"
                          and part in work.body_parts and not work.size_unlocks.get(part)}
             work.size_unlocks.update(dict.fromkeys(new_parts, "MEASURED"))

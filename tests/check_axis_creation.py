@@ -20,7 +20,7 @@ from core import axis_model as am  # noqa: E402
 from core.models import BodyPreset, CharacterSnapshot, Landmark, Personality, ReportData  # noqa: E402
 from persistence.character_repo import CharacterRepo  # noqa: E402
 from services.axis_runtime import AxisPreview, initial_axis_fields  # noqa: E402
-from services.creation_service import customize_personality, merge_personality_preserve  # noqa: E402
+from services.creation_service import CreationService, customize_personality, merge_personality_preserve  # noqa: E402
 from services.exploration.address_plan import AddressPlanner  # noqa: E402
 from services.exploration.arbiter import SelectionArbiter  # noqa: E402
 from services.exploration.character import CharacterAssembler  # noqa: E402
@@ -258,7 +258,62 @@ with TemporaryDirectory() as folder:
           and busy_outcome.get("reason") == "dungeon_busy"
           and len(repo.list_ids()) == 1)
 
-# ==================== 4. 完整存档与角色卡分离 ====================
+# ==================== 4. 极大体型的独立对比 ====================
+
+with TemporaryDirectory() as folder:
+    ctx = make_ctx(folder)
+    rng = Mock()
+    rng.uniform.return_value = 1.5
+    rng.random.return_value = 0.
+    height, status = CreationService.calculate_height("random", "", 0., 3., True, 100, rng)
+    huge = dict(make_core(), height=height, will=True, will_status=status,
+                body_parts=CreationService.get_body_parts(height, BodyPreset("样本")))
+    ref = Landmark("天体直径", height, "horizontal", "common", horizontal_type="width")
+    ctx.catalog.landmark_repo.get_styles.return_value = ["extension"]
+    ctx.catalog.landmark_repo.load.return_value = [ref]
+    ctx.catalog.merged_landmarks = []
+    empty = ctx.preview_axis_from_core(huge)
+    check("未选扩展风格时允许空报告，重看不依赖资源",
+          not empty.report.comparisons and not empty.batch["actions"]
+          and empty.report.document.groups[0].kind == "wait"
+          and not empty.state.size_unlocks and not empty.batch["refund"]
+          and ctx.axis_report(empty.state, json.loads(json.dumps(empty.batch))).report_text == empty.report.report_text)
+    ctx.catalog.landmark_repo.load.assert_not_called()
+    ctx.catalog.selected_styles = ["extension"]
+    ctx.catalog.merged_landmarks = [ref]
+    preview = ctx.preview_axis_from_core(huge)
+    batch = preview.batch
+    check("贪婪突破无现场仍有极大尺度对比，且不虚构行动或描述",
+          preview.report.comparisons and ref.name in preview.report.report_text
+          and all(g.kind == "comparison" for g in preview.report.document.groups)
+          and not batch["actions"] and not preview.report.quip_results
+          and tuple(batch["coordinates"]) == tuple(initial_axis_fields(huge["personality_obj"])["axis_coordinates"])
+          and not preview.state.landmark_durability)
+    kept = ctx.character_from_preview(preview)
+    saved = ctx.character_repo.load(kept.giantess_id)
+    paid = ctx.explore_axis(saved, "extreme-paid")
+    balance = saved.action_points
+    check("无现场付费测量可解锁，重取同一凭据不重复结算",
+          paid["refund"] > 0 and all(row["part"] == "身高" or saved.size_unlocks.get(row["part"])
+                                    for row in paid["scale_measurements"])
+          and ctx.explore_axis(saved, "extreme-paid") == paid and saved.action_points == balance)
+    ctx.catalog.selected_styles = []
+    ctx.catalog.merged_landmarks = []
+    check("取消扩展风格后仍可按原凭据重看",
+          ctx.axis_report(saved, saved.axis_event_log[0]).report_text == preview.report.report_text)
+    ctx.catalog.selected_styles = ["extension"]
+    ctx.settings["blocked_words"] = [ref.name]
+    ctx.catalog.merged_landmarks = [ref, Landmark("高塔", height / 10, "vertical", "unique",
+                                             address="10000_100_10@W-A-B-C")]
+    encounter = ctx.preview_axis_from_core(huge)
+    check("适尺度现场可独立行动，屏蔽参照物不显示且不选描述",
+          encounter.batch["actions"]
+          and ref.name not in encounter.report.report_text
+          and all(a["axis"] == 0 and "description" not in a for a in encounter.batch["actions"])
+          and all(not r["quip_text"] for r in encounter.report.quip_results))
+
+
+# ==================== 5. 完整存档与角色卡分离 ====================
 
 with TemporaryDirectory() as folder:
     ctx = make_ctx(folder)

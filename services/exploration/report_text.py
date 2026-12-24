@@ -156,9 +156,17 @@ def _action_group(items, data_height):
 
 def _axis_document(header, data, batch):
     actions = batch["actions"]
-    paired = zip(actions, data["quip_results"], strict=True)
-    groups = tuple(_action_group(list(items), batch["height"]) for _, items in
-                   groupby(paired, key=lambda pair: pair[0]["key"]))
+    if "scale_measurements" in batch:
+        rows = list(data["scale_rows"])
+        for result in data["quip_results"]:
+            rows.extend(result["measurement_rows"])
+        groups = tuple(ReportGroup("comparison", row["part"],
+                                   measurement(row["part"], row["size_str"], row["compare_text"]) + (BLANK,))
+                       for row in rows)
+    else:
+        paired = zip(actions, data["quip_results"], strict=True)
+        groups = tuple(_action_group(list(items), batch["height"]) for _, items in
+                       groupby(paired, key=lambda pair: pair[0]["key"]))
     stop = _STOP.get(batch.get("stop"))
     if not groups:
         message = stop or "本次没有记录到行动。"

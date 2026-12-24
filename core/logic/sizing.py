@@ -13,6 +13,7 @@ ALL_PART_NAMES = [
     "手掌长度", "食指长度", "食指直径", "指缝宽度", "指纹宽度"
 ]
 
+MAX_CATEGORY_HEIGHT = 150000
 SIZE_CATEGORIES = ["small", "medium", "large", "huge", "colossal"]
 #: 观测等级档位名（拉丁名，不译；界面与提示词统一用它，区间串只作附注）
 SIZE_LEVEL_NAMES = {
@@ -73,7 +74,7 @@ def length_unit_label() -> str:
 
 def get_size_category(height: float) -> str:
     """根据身高返回大小类别"""
-    if height < 7.5 or height > 150000:
+    if height < 7.5 or height > MAX_CATEGORY_HEIGHT:
         return ""
     if height >= 10000:
         return "colossal"
