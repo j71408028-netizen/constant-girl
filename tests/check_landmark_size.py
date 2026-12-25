@@ -152,7 +152,7 @@ def _ctx(reports, repo):
     """绕过构造函数组装上下文：本测试只关心编排入口里的扣点与落盘。"""
     ctx = object.__new__(ExplorationContext)
     ctx.catalog = types.SimpleNamespace(
-        settings={"comparison_count": 5},
+        settings={"comparison_count": 5, "axis_track": "legacy"},
         state_service=StateService,
         character_repo=repo,
     )

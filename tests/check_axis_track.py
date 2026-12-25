@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""三轴双轨开关与旧档一次写入自检（工作包 B4）。
+"""三轴默认轨道与旧档一次写入自检。
 
 用法：``python tests/check_axis_track.py``
 只跑纯决策与内存快照，不建窗口、不联网、不写 data/。
 
-覆盖：默认旧轨与非法值回退、与 RHC 内核开关解耦、旧档按 B1 一次写入、幂等与
-坏值重映射、旧两轴字段不反写、迁移后新轨事件入口可用。
+覆盖：默认三轴与非法值回退、显式 legacy 回退、与 RHC 内核开关解耦、旧档按 B1
+一次写入、幂等与坏值重映射、旧两轴字段不反写、迁移后事件入口可用。
 """
 
 import os
@@ -51,25 +51,25 @@ def legacy_snapshot(gid, name, personality=None, intrusion=0.0,
 
 # ---------------- 1. 开关默认与回退 ----------------
 
-check("缺省 / 空设置走旧轨",
-      DEFAULT_TRACK == TRACK_LEGACY
-      and resolve_track() == TRACK_LEGACY
-      and resolve_track({}) == TRACK_LEGACY
-      and not is_axis_track())
-check("显式新轨生效",
-      resolve_track({TRACK_SETTING_KEY: TRACK_AXIS}) == TRACK_AXIS
-      and is_axis_track({TRACK_SETTING_KEY: TRACK_AXIS}))
-check("非法值回退旧轨",
-      all(resolve_track({TRACK_SETTING_KEY: value}) == TRACK_LEGACY
+check("缺省 / 空设置走三轴",
+      DEFAULT_TRACK == TRACK_AXIS
+      and resolve_track() == TRACK_AXIS
+      and resolve_track({}) == TRACK_AXIS
+      and is_axis_track())
+check("显式旧轨仍可回退",
+      resolve_track({TRACK_SETTING_KEY: TRACK_LEGACY}) == TRACK_LEGACY
+      and not is_axis_track({TRACK_SETTING_KEY: TRACK_LEGACY}))
+check("非法值回退默认三轴",
+      all(resolve_track({TRACK_SETTING_KEY: value}) == TRACK_AXIS
           for value in ("", "Axis", "new", None, 1, [])))
-check("设置默认值与新轨解耦但默认仍是旧轨",
+check("设置默认值与 RHC 解耦且默认三轴",
       SettingsRepo(tempfile.mkdtemp())._defaults[TRACK_SETTING_KEY]
-      == TRACK_LEGACY)
-check("双轨不读 RHC 开关（内核已无 enabled）",
+      == TRACK_AXIS)
+check("轨道判定不读 RHC 开关（内核已无 enabled）",
       not hasattr(am.RhcParams(), "enabled")
-      and resolve_track({TRACK_SETTING_KEY: TRACK_AXIS,
-                         "rhc_enabled": False}) == TRACK_AXIS
-      and resolve_track({"rhc": {"enabled": True}}) == TRACK_LEGACY)
+      and resolve_track({TRACK_SETTING_KEY: TRACK_LEGACY,
+                         "rhc_enabled": False}) == TRACK_LEGACY
+      and resolve_track({"rhc": {"enabled": True}}) == TRACK_AXIS)
 
 
 # ---------------- 2. 旧档一次写入 ----------------

@@ -23,7 +23,6 @@ from core.ai import profile_labels, resolve_ai_config
 from core.models import BodyPreset, CharacterSnapshot, Personality
 from core.resource_spec import type_labels
 from paths import APP_NAME
-from services.axis_track import is_axis_track
 from services.state_service import charge_dungeon_entry
 from services.chat import events as chat_events
 from services.challenges import ChallengeService, landmarks_from_pack
@@ -454,7 +453,7 @@ class MiniApp:
             detail += f" · 线索 {inv.world_hint_name}"
         if inv.address_note:
             detail += f"　（{inv.address_note}）"
-        if inv.has_scenario and is_axis_track(self.context.settings):
+        if inv.has_scenario:
             detail = "副本属性与伤亡仅本局有效 · " + detail
         self._set_status("调查完成：" + detail)
 
@@ -628,20 +627,13 @@ class MiniApp:
                 return
             outcome = {}
             try:
-                if is_axis_track(self.context.settings):
-                    preview = self.context.preview_axis_from_core(
-                        core, self.context.selected_styles,
-                        self.context.selected_quip_styles,
-                        resolve_stuck=self._resolve_stuck_choice,
-                        outcome=outcome)
-                    self._axis_preview = preview
-                    report = preview.report if preview is not None else None
-                else:
-                    self._axis_preview = None
-                    report = self.context.report_from_core_or_character(
-                        core, self.context.selected_styles,
-                        self.context.selected_quip_styles, consume_points=False,
-                        outcome=outcome)
+                preview = self.context.preview_axis_from_core(
+                    core, self.context.selected_styles,
+                    self.context.selected_quip_styles,
+                    resolve_stuck=self._resolve_stuck_choice,
+                    outcome=outcome)
+                self._axis_preview = preview
+                report = preview.report if preview is not None else None
             except Exception as e:
                 self.notify(f"生成失败：\n{e}", tone="danger", title="出错了")
                 return
@@ -662,13 +654,13 @@ class MiniApp:
                 # 挂件版没有保存按钮：有角色时报告一律直接归档。
                 path = self.report_view.archive_report(gid, self.current_state.name)
                 archived = bool(path) or not report.report_text.strip()
-            if not archived and gid and is_axis_track(self.context.settings):
+            if not archived and gid:
                 self._unpresented_request_id = (gid, outcome.get("request_id"))
                 self.notify("报告已生成，但归档写入失败。再次点击「报告」可重试，不会重复扣费。",
                             tone="danger", title="归档失败")
                 return
         except Exception as e:
-            if gid and is_axis_track(self.context.settings) and outcome.get("request_id"):
+            if gid and outcome.get("request_id"):
                 self._unpresented_request_id = (gid, outcome["request_id"])
             self.notify(f"报告展示或归档失败：\n{e}", tone="danger", title="出错了")
             return

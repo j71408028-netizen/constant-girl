@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""双轨开关与旧档一次写入（工作包 B4）。
+"""探索轨道判定与旧档一次写入。
 
-新轨探索按可见行动逐轴更新。独立的显式事件接口保留原内核。默认走旧路径，
-直到真实三轴语料复标完成；设置键 ``axis_track`` 缺省或非法值均回退到构建常量。
+探索主路径默认走三轴；显式 ``axis_track=legacy`` 仅作旧档回退与副本按开局轨
+判定的窗口。设置键缺省或非法值均回退到构建常量。
 
 切到新轨时，旧档按 B1 映射一次写入三轴坐标和参数，已有事件日志保留；已有
 合法坐标的档案不改写，坏值按旧档重映射。旧两轴字段、深度与演化表一律不动，
@@ -16,12 +16,12 @@ from core import axis_model as am
 TRACK_LEGACY = "legacy"
 TRACK_AXIS = "axis"
 TRACK_SETTING_KEY = "axis_track"
-#: 构建期兜底：缺省设置或未识别的值都回到旧两轴。
-DEFAULT_TRACK = TRACK_LEGACY
+#: 构建期兜底：缺省设置或未识别的值都走三轴。
+DEFAULT_TRACK = TRACK_AXIS
 
 
 def resolve_track(settings: Optional[Dict[str, Any]] = None) -> str:
-    """设置 → 轨道 id；不读任何 RHC 开关，非法值一律回退旧轨。"""
+    """设置 → 轨道 id；不读任何 RHC 开关，非法值一律回退默认轨。"""
     value = (settings or {}).get(TRACK_SETTING_KEY, DEFAULT_TRACK)
     return value if value in (TRACK_LEGACY, TRACK_AXIS) else DEFAULT_TRACK
 

@@ -26,7 +26,6 @@ from ui.ctk import fonts as ui_fonts
 from core.models import CharacterSnapshot
 from services.exploration.context import ExplorationContext
 from services.exploration.axis_explore import ExplorationBudget, WORLD_SWITCH_AP, estimate_cost, move_cost
-from services.axis_track import is_axis_track
 from core.address_model import world_of, distance_interval_m, format_addr
 
 
@@ -486,9 +485,9 @@ class ExplorationPanel(ctk.CTkFrame):
 
     # ---------- 核心功能 ----------
     def _resolve_stuck_choice(self, state, stuck, ctx):
-        """地址系统“无路可走”时的决策入口（切换地址 / 维度，或放弃负向演化）。"""
+        """地址系统“无路可走”时的决策入口（切换地址 / 维度，或取消探索）。"""
         options = ctx.stuck_options(state, stuck)
-        dialog = _StuckRelocateDialog(self, state, stuck, options, ctx.state_service)
+        dialog = _StuckRelocateDialog(self, state, stuck, options)
         if dialog.result is None:
             self._report_aborted_stuck = True
         return dialog.result
@@ -523,7 +522,7 @@ class ExplorationPanel(ctk.CTkFrame):
                 self.report_panel.mark_saved()
         except Exception as exc:
             req_id = outcome.get("request_id")
-            if gid and req_id and is_axis_track(self.app.settings):
+            if gid and req_id:
                 self._unpresented_request_id = (gid, req_id)
             ui.ctk.dialogs.showerror("呈现失败", f"报告已结算，但展示或归档失败：\n{exc}\n再次生成可凭原请求找回。")
             return
@@ -595,38 +594,23 @@ class ExplorationPanel(ctk.CTkFrame):
         if core is None:
             ui.ctk.dialogs.showerror("错误", "参数无效，请检查输入。")
             return None
-        if is_axis_track(self.context.settings):
-            preview = self.context.preview_axis_from_core(
-                core,
-                self.context.selected_styles,
-                self.context.selected_quip_styles,
-                resolve_stuck=self._resolve_stuck_choice,
-                outcome=self._last_report_outcome,
-            )
-            self._axis_preview = preview
-            return preview.report if preview is not None else None
-        return self.context.report_from_core_or_character(
+        preview = self.context.preview_axis_from_core(
             core,
             self.context.selected_styles,
             self.context.selected_quip_styles,
-            consume_points=False
+            resolve_stuck=self._resolve_stuck_choice,
+            outcome=self._last_report_outcome,
         )
+        self._axis_preview = preview
+        return preview.report if preview is not None else None
 
     def _update_report_cost_label(self):
         if self.current_state is None:
             self.report_cost_label.pack_forget()
             return
-        if is_axis_track(self.app.settings):
-            budget = ExplorationBudget.quote(self.app.settings, self.current_state.report_generated)
-            cost = budget.estimate(self.current_state.personality)
-            self.report_cost_label.configure(text=f"预计消耗 {cost} AP")
-            self.report_cost_label.pack(side='right', padx=(0, 10))
-            return
-        report_cost = 5 * int(self.app.settings.get("comparison_count", 5))
-        if self.current_state.report_generated:
-            self.report_cost_label.configure(text=f"- {report_cost} AP")
-        else:
-            self.report_cost_label.configure(text="- 0 AP")
+        budget = ExplorationBudget.quote(self.app.settings, self.current_state.report_generated)
+        cost = budget.estimate(self.current_state.personality)
+        self.report_cost_label.configure(text=f"预计消耗 {cost} AP")
         self.report_cost_label.pack(side='right', padx=(0, 10))
 
     def _create_character(self):
@@ -803,14 +787,12 @@ class _StuckRelocateDialog(BaseDialog):
     落到该维度第一个可用地标地址）、或放弃并进入负向演化。
     """
 
-    def __init__(self, host, state, stuck, options, state_service):
+    def __init__(self, host, state, stuck, options):
         super().__init__(host)
         self.title("角色无法行动")
         self.state = state
-        self.axis = is_axis_track(host.context.settings)
         self.stuck = stuck
         self.options = options
-        self.state_service = state_service
         self.result = None
         top = host.winfo_toplevel()
         self.transient(top)
@@ -871,14 +853,13 @@ class _StuckRelocateDialog(BaseDialog):
                           fg_color="transparent", border_width=1,
                           border_color=EXP_DUNGEON, text_color=EXP_DUNGEON,
                           hover_color=EXP_DUNGEON_HOVER).pack(side='left', padx=(0, 8))
-        ctk.CTkButton(btn_frame, text="取消探索" if self.axis else "💤 放弃（负向演化）", width=170,
+        ctk.CTkButton(btn_frame, text="取消探索", width=170,
                       font=ui_fonts.ui_font(12), command=self._decline,
                       fg_color="transparent", border_width=1, border_color=EXP_ERR,
                       text_color=EXP_ERR, hover_color=EXP_ERR_HOVER).pack(side='left')
 
         ctk.CTkLabel(self,
-                     text=("切换地址消耗 = 0.05 × 距离 ÷ 身高 的行动点数。"
-                           + ("取消探索不扣费。" if self.axis else "不切换则进入负向演化。")),
+                     text="切换地址消耗 = 0.05 × 距离 ÷ 身高 的行动点数。取消探索不扣费。",
                      font=ui_fonts.ui_font(10), text_color=EXP_TEXT_DISABLED).pack(
             anchor='w', padx=18, pady=(10, 0))
 
@@ -920,13 +901,6 @@ class _StuckRelocateDialog(BaseDialog):
             ui.ctk.dialogs.showerror("无法直接前往", "该地址与角色位置不在同一维度，请使用「切换维度」。")
             return
         cost = move_cost(interval[1], self.state.height) if self.state.position else 0
-        if not self.axis and cost and not self.state_service.consume_action_points(self.state, cost):
-            ui.ctk.dialogs.showerror(
-                "行动点数不足",
-                f"前往该地址预计需要 {self._estimate(cost)} 行动点数，当前仅剩 {self.state.action_points}。\n"
-                "无法切换时将进入负向演化。")
-            self._close_with(None)
-            return
         self._close_with({"kind": "address", "address": it["address"]})
 
     def _apply_world_switch(self):
@@ -942,13 +916,6 @@ class _StuckRelocateDialog(BaseDialog):
                 break
         if anchor is None:
             ui.ctk.dialogs.showerror("无法切换维度", "目标维度内没有已注册地标可作为落脚点。")
-            return
-        if not self.axis and not self.state_service.consume_action_points(self.state, WORLD_SWITCH_AP):
-            ui.ctk.dialogs.showerror(
-                "行动点数不足",
-                f"切换维度预计需要 {self._estimate(WORLD_SWITCH_AP)} 行动点数，当前仅剩 {self.state.action_points}。\n"
-                "无法切换时将进入负向演化。")
-            self._close_with(None)
             return
         self._close_with({"kind": "world", "address": anchor})
 

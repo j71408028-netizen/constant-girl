@@ -101,8 +101,12 @@ class MiniStateCard(px.Panel):
             text=f"行动点 {px.block_bar(points, 100, 10)} {points}",
             text_color=px.color(tone))
 
-        self._stat_label.configure(
-            text=f"介入 {state.intrusion:.1f}　破坏 {state.destruction:.1f}")
+        coords = getattr(state, "axis_coordinates", None)
+        if isinstance(coords, (list, tuple)) and len(coords) == 3:
+            stat = f"接触 {coords[0]:.1f}　示人 {coords[1]:.1f}　俯视 {coords[2]:.1f}"
+        else:
+            stat = "接触 ?　示人 ?　俯视 ?"
+        self._stat_label.configure(text=stat)
         self._refresh_sprite(state)
 
     def _refresh_sprite(self, state: CharacterSnapshot):

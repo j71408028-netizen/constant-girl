@@ -151,12 +151,15 @@ class GiantessStatePanel(ctk.CTkFrame):
         self.progress_frame = ctk.CTkFrame(content_frame, fg_color="transparent", width=320)
         self.progress_frame.grid(row=0, column=1, sticky='new')
 
-        self.intrusion_block, self.intrusion_label, self.intrusion_progress, \
-            self.intrusion_question, _ = self._build_stat_block(
-            "介入度", STATE_METRIC_BAR)
-        self.destruction_block, self.destruction_label, self.destruction_progress, \
-            self.destruction_question, _ = self._build_stat_block(
-            "破坏性", STATE_METRIC_BAR)
+        self.contact_block, self.contact_label, self.contact_progress, \
+            self.contact_question, _ = self._build_stat_block(
+            "接触", STATE_METRIC_BAR)
+        self.exposure_block, self.exposure_label, self.exposure_progress, \
+            self.exposure_question, _ = self._build_stat_block(
+            "示人", STATE_METRIC_BAR)
+        self.regard_block, self.regard_label, self.regard_progress, \
+            self.regard_question, _ = self._build_stat_block(
+            "俯视", STATE_METRIC_BAR)
         self.action_block, self.action_label, self.action_progress, _, \
             self.action_pct_label = self._build_stat_block(
             "行动点数", STATE_METRIC_BAR, with_pct=True)
@@ -250,8 +253,7 @@ class GiantessStatePanel(ctk.CTkFrame):
                 "nick": state_data.nick,
                 "appellation": state_data.appellation,
                 "height": state_data.height,
-                "intrusion": state_data.intrusion,
-                "destruction": state_data.destruction,
+                "axis_coordinates": state_data.axis_coordinates,
                 "action_points": state_data.action_points,
                 "total_casualties": state_data.total_casualties,
                 "body_parts": state_data.body_parts,
@@ -264,8 +266,9 @@ class GiantessStatePanel(ctk.CTkFrame):
         name = data.get("name", "")
         nick = data.get("nick", "")
         height = data.get("height", 1.6)
-        intrusion = data.get("intrusion") or data.get("curr_intrusion", 0.0)
-        destruction = data.get("destruction") or data.get("curr_destruction", 0.0)
+        coords = data.get("axis_coordinates")
+        if not (isinstance(coords, (list, tuple)) and len(coords) == 3):
+            coords = (None, None, None)
         action_points = data.get("action_points", 0)
 
         # 更新基本信息
@@ -291,49 +294,30 @@ class GiantessStatePanel(ctk.CTkFrame):
         else:
             self.position_label.pack_forget()
 
-        # ---- 介入度（上限 4.5） ----
-        intrusion_val = min(4.5, max(0, intrusion))
-        intrusion_ratio = intrusion_val / 4.5
-
-        if intrusion_val > 0:
-            self.intrusion_progress.pack(fill='both', expand=True)
-            self.intrusion_question.pack_forget()
-            self.intrusion_progress.set(intrusion_ratio)
-            c1, c2 = self._gradient_color(intrusion_ratio)
-            colors = (c1, c2)
-            self.intrusion_progress.configure(
+        # ---- 三轴读数（上限 4.5；未定显示 ?，有效零显示空条） ----
+        for label, progress, question, raw in (
+            (self.contact_label, self.contact_progress, self.contact_question, coords[0]),
+            (self.exposure_label, self.exposure_progress, self.exposure_question, coords[1]),
+            (self.regard_label, self.regard_progress, self.regard_question, coords[2]),
+        ):
+            try:
+                val = min(4.5, max(0.0, float(raw))) if raw is not None else 0.0
+                known = raw is not None
+            except (TypeError, ValueError):
+                val, known = 0.0, False
+            ratio = val / 4.5
+            colors = self._gradient_color(ratio)
+            if known:
+                progress.pack(fill='both', expand=True)
+                question.pack_forget()
+                progress.set(ratio)
+            else:
+                progress.pack_forget()
+                question.pack(fill='both', expand=True)
+            progress.configure(
                 progress_color=colors, fg_color=self._progress_track_color(colors)
             )
-        else:
-            self.intrusion_progress.pack_forget()
-            self.intrusion_question.pack(fill='both', expand=True)
-            colors = self._gradient_color(intrusion_ratio)
-            self.intrusion_progress.configure(
-                progress_color=colors, fg_color=self._progress_track_color(colors)
-            )
-        self.intrusion_label.configure(text_color=self._gradient_color(intrusion_ratio))
-
-        # ---- 破坏性（上限 4.5） ----
-        destruction_val = min(4.5, max(0, destruction))
-        destruction_ratio = destruction_val / 4.5
-
-        if destruction_val > 0:
-            self.destruction_progress.pack(fill='both', expand=True)
-            self.destruction_question.pack_forget()
-            self.destruction_progress.set(destruction_ratio)
-            c1, c2 = self._gradient_color(destruction_ratio)
-            colors = (c1, c2)
-            self.destruction_progress.configure(
-                progress_color=colors, fg_color=self._progress_track_color(colors)
-            )
-        else:
-            self.destruction_progress.pack_forget()
-            self.destruction_question.pack(fill='both', expand=True)
-            colors = self._gradient_color(destruction_ratio)
-            self.destruction_progress.configure(
-                progress_color=colors, fg_color=self._progress_track_color(colors)
-            )
-        self.destruction_label.configure(text_color=self._gradient_color(destruction_ratio))
+            label.configure(text_color=colors)
 
         # ---- 行动点数（0–100%） ----
         action_val = min(100, max(0, action_points))
