@@ -117,7 +117,7 @@ def main(folder):
 
     with experiment, (out / "requests.jsonl").open("w", encoding="utf8") as stream:
         for scene in ("默认", "北京"):
-            for h in (3, 30, 300, 3000, 3000000):
+            for h in (3, 30, 50, 300, 1000, 3000, 10000, 150000, 3000000):
                 for seed in (0, 1):
                     for mode in ("自然", "补足"):
                         c = counts[f"{scene}/{h}/{seed}/{mode}"]

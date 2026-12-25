@@ -11,6 +11,11 @@ from services.exploration.arbiter import build_quip_lanes
 
 
 _DEFAULT = {
+    "spare": "她想到这里还有人要用，便小心地绕了过去。",
+    "admire": "她停下来细看了一会儿，没舍得碰。",
+    "delicate": "她怕弄坏眼前的景致，只用指尖轻轻碰了一下。",
+    "familiar": "这样的东西她见得多了，只扫了一眼就走了。",
+    "toe": "她用脚尖轻轻碰了一下，随即移开了脚。",
     "scale": "她比量了一下，发现自己没法挪动它，便没有伸手。",
     "terrain": "她顺着坡势走了过去。",
     "leave": "她看了一眼，没碰它就走了。",
@@ -22,6 +27,14 @@ _DEFAULT = {
     "arrange": "她指了指前方，替行人安排了路线。",
     "pressure": "她催促行人让路，等着对方答复。",
     "ignore": "行人想要过去，她却没理会。",
+    "cloud_cover": "她借着低云掩住身形，绕开了远处的视线。",
+    "wait_cloud": "晴空下，远处也能看清她。她等到云层低垂才露面。",
+    "reserved": "她换上高领长袖的外套，扣好衣襟才露面。",
+    "open_view": "她照常前行，远处也能望见她的身影。",
+    "appear": "她走到开阔处，朝远处的观测点挥了挥手。",
+    "panorama": "她迎着远处的镜头舒展开双臂，让整片城区都能看清她的全貌。",
+    "screen": "她扬起一道厚厚的尘幕，隔断了远处的视线。",
+    "disable_outlook": "她把这片区域的观测设施尽数摧毁，最后一处监控画面也熄灭了。",
     "conceal": "她借着遮挡，避开了行人的视线。",
     "ordinary": "她照常走进了行人的视野。",
     "expressive": "她朝行人望去，毫不掩饰脸上的神情。",
@@ -44,11 +57,24 @@ _RESULT = {
 
 
 def _verb(item):
+    facts = item["facts"]
+    response = facts.get("response")
+    if facts.get("contact_side") == "foot":
+        return "toe"
+    if response == "避让":
+        return "spare"
+    if response == "惜景":
+        return "admire" if item["action"] == "leave" else "delicate"
+    if response == "略过" and item["action"] == "leave":
+        return "familiar"
     return item["reason"] if item["reason"] in ("scale", "terrain") else item["action"]
 
 
 def describe(item):
     text = item.get("description") or _DEFAULT[_verb(item)]
+    facts = item["facts"]
+    if "posture_before" in facts:
+        text = ("她俯下身来。" if facts["posture"] == "bent" else "她直起身来。") + text
     text += _RESULT.get(item.get("reaction"), "")
     if item["facts"].get("connection_lost"):
         text += "桥上的路也断了。"

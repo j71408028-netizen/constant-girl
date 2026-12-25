@@ -88,7 +88,8 @@ def _legacy_group(res):
 def _scene_group(items):
     first = items[0][0]
     landmark = first.get("report_landmark") or first.get("comparison", {}).get("landmark")
-    title = landmark["name"] if landmark else {1: "行人的目光", 2: "路上相遇"}.get(
+    outlook = "远处的观测点" if first["facts"].get("regional") else "行人的目光"
+    title = landmark["name"] if landmark else {1: outlook, 2: "路上相遇"}.get(
         first["axis"], first["label"])
     lines = [ReportLine("measure", title),
              ReportLine("quip", "".join(row["display_text"] for _, row in items))]
@@ -112,9 +113,12 @@ def _scene_evidence(item, axis):
     options = "、".join(map(str, item["options"])) or "无"
     change = {"forced": "受限", "start": "首次选择", "hold": "维持",
               "up": "提高", "down": "回落"}[item["transition"]]
+    if facts.get("regional"):
+        view = "远处可见" if facts["visible"] else "无远处视线"
+    else:
+        view = f"视线内 {len(facts['visible'])} 人，通行者 {len(facts['crossing'])} 人"
     return (f"{item['tick'] + 1}. {item['label']} · 区域 {item['zone_number'] + 1}，"
-            f"时刻 {item['time']}，视线内 {len(facts['visible'])} 人，"
-            f"通行者 {len(facts['crossing'])} 人。{axis}可选档 {options}，"
+            f"时刻 {item['time']}，{view}。{axis}可选档 {options}，"
             f"{change}（{item['level'] or '无'}），"
             f"{item['before'][i]:.2f} → {item['coordinates'][i]:.2f}")
 

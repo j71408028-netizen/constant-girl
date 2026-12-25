@@ -19,7 +19,7 @@ def category(name):
         ("水域", ("水库", "河道", "大坝")),
         ("坡地", ("山峰", "山顶", "山脊")),
         ("车站", ("车站", "航站楼")),
-        ("街区", ("广场", "剧院", "街区", "公园", "街道")),
+        ("街区", ("园区", "广场", "剧院", "街区", "公园", "街道")),
         ("楼房", ("楼", "大厦", "房屋", "住宅")),
         ("塔楼", ("塔", "碑")),
         ("车辆", ("汽车", "卡车", "轿车")),
@@ -39,7 +39,95 @@ def update_offset(offset, depth, feedback):
     return max(-.35, min(.35, .75 * offset + .12 * (depth + .5 * feedback)))
 
 
-def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False):
+# 每组为同类环境的备选实例，尺寸以米计，横向取局部跨度。
+_CITY = {
+    0: (("vertical", .5, 1.3, ("路旁货箱", "路边花坛", "消防栓")),
+        ("vertical", 8, 26, ("沿街楼房", "街边商铺"))),
+    50: (("vertical", 3, 9, ("公交站棚", "花店雨棚", "路灯")),
+         ("vertical", 12, 45, ("沿街楼房", "临街办公楼"))),
+    300: (("vertical", 12, 35, ("沿街楼房", "立体车库")),
+          ("vertical", 60, 180, ("办公高楼", "彩窗钟楼"))),
+}
+_DISTRICTS = {
+    1000: (("vertical", 80, 320, ("办公高楼", "玻璃尖塔")),
+           ("horizontal", 45, 260, ("街区一角", "花园一角")),
+           ("horizontal", 70, 800, ("园区一角", "铁路枢纽一侧"))),
+    10000: (("horizontal", 250, 3500, ("住宅街区", "商业街区")),
+            ("horizontal", 600, 6500, ("工业园区", "供电园区")),
+            ("horizontal", 900, 14000, ("城区组团", "湖畔花园城区"))),
+}
+
+
+# 现场可辨认的用途和外观，与资源的稀有度、是否具名无关。
+_FEATURES = {
+    "日常": ("路旁货箱", "沿街楼房", "路灯", "立体车库", "办公高楼", "商业街区", "岩块",
+           "街边商铺", "临街办公楼", "街区一角", "园区一角", "城区组团", "岸边卵石", "岩壁", "浅滩"),
+    "景致": ("路边花坛", "花店雨棚", "彩窗钟楼", "玻璃尖塔", "花园一角", "湖畔花园城区", "水中岛屿",
+           "石柱", "山崖", "山峰", "山脊", "浅滩礁石", "沙洲一角", "沙洲"),
+    "民生": ("消防栓", "公交站棚", "桥梁", "车站", "铁路枢纽一侧", "住宅街区", "供电园区", "工业园区"),
+}
+
+
+def contact_level(tendency, options, response):
+    level = choose_level(0, tendency, options)
+    if response == "避让":
+        return 1
+    if response == "惜景":
+        return min(level, 2)
+    if response == "略过":
+        return max(1, level - 1)
+    return level
+
+
+def _approach(obj, facts, tendency, mind):
+    feature = next((k for k, names in _FEATURES.items() if obj["kind"] in names), None)
+    if feature:
+        facts["feature"] = feature
+    if obj["occupied"]:
+        return
+    if feature == "民生" and choose_level(2, tendency[2], [1, 2, 3, 4]) <= 2:
+        return "避让"
+    if feature == "景致" and mind.care >= .5:
+        return "惜景"
+    if feature == "日常" and mind.persistence < .5:
+        return "略过"
+
+
+def _band(height):
+    return max(h for h in (*_CITY, *_DISTRICTS) if h <= max(0., height))
+
+
+def _surroundings(rng, kinds, street, band, minimum, mind):
+    def sample(dimension, lo, hi, names):
+        if mind and (band >= 1000 or not street):
+            hi = min(hi, mind.reach if dimension == "vertical" else mind.palm)
+        lo = max(lo, minimum)
+        if lo <= hi:
+            yield dict(kind=rng.choice(names), size=rng.uniform(lo, hi),
+                       dimension=dimension, basis="环境生成")
+
+    if street:
+        for spec in (_CITY[band] if band in _CITY else _DISTRICTS[band]):
+            yield from sample(*spec)
+    if "坡地" in kinds:
+        if band < 1000:
+            yield dict(kind="坡面", size=rng.randint(10, 32), dimension="vertical", basis="地形")
+        if band < 300:
+            yield from sample("vertical", 1, 18, ("岩块", "石柱"))
+        elif band < 10000:
+            yield from sample("vertical", 35, 650, ("岩壁", "山崖"))
+        else:
+            yield from sample("vertical", 700, 4800, ("山峰", "山脊"))
+    if "水域" in kinds:
+        if band < 300:
+            yield from sample("horizontal", .2, 18, ("岸边卵石", "浅滩礁石"))
+        elif band < 10000:
+            yield from sample("horizontal", 20, 750, ("浅滩", "沙洲一角"))
+        else:
+            yield from sample("horizontal", 600, 9000, ("沙洲", "水中岛屿"))
+
+
+def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False, height=0., mind=None):
     rng = Random(seed)
     zone_id = f"{seed:x}/{number}"
     kinds = sorted({c["kind"] for c in clues})
@@ -50,13 +138,23 @@ def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False):
         objects.append(dict(clue, basis="当地线索"))
     street = any(k in kinds for k in ("楼房", "街区", "车站", "桥梁", "车辆"))
     street = street or any(c["kind"] == "塔楼" and c["size"] >= 100 for c in clues)
-    if street and not objects_only:
-        for kind, size in ((rng.choice(("路旁货箱", "路边矮桩")), rng.uniform(.5, 1.3)),
-                           ("沿街楼房", rng.randint(8, 26))):
-            objects.append(dict(kind=kind, size=size, dimension="vertical", basis="街区生成"))
-    if "坡地" in kinds and not objects_only:
-        objects.append(dict(kind="坡面", size=rng.randint(10, 32), dimension="vertical", basis="地形"))
+    band = _band(height)
+    if band >= 1000 and not objects_only:
+        objects = [o for o in objects if o.get("local") and o["size"] >= minimum
+                   and o["kind"] not in ("货箱", "车辆")
+                   and (o["kind"] not in ("楼房", "塔楼") or o["size"] >= 80)]
+    if not objects_only:
+        objects.extend(_surroundings(rng, kinds, street, band, minimum, mind))
     rng.shuffle(objects)
+    if band >= 1000 and mind and not objects_only:
+        def priority(obj):
+            reach = mind.reach if obj["dimension"] == "vertical" else mind.palm
+            return (obj["size"] > reach, obj["basis"] == "当地线索")
+
+        # 留出区段内的环境对象，避免同类线索填满行程。
+        objects.sort(key=priority)
+        objects = objects[:OBJECT_LIMIT]
+        rng.shuffle(objects)
     # 线索按种类及尺度归并。区内只展开一段行程。
     if len(objects) > OBJECT_LIMIT:
         objects.sort(key=lambda obj: obj["size"] < minimum)
@@ -64,20 +162,27 @@ def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False):
     length = ZONE_LENGTH
     if "水域" in kinds and not any(o["kind"] == "桥梁" for o in objects):
         length = 115
+    if band >= 1000 and not objects_only:
+        length = max(length, height * 2)
     for index, obj in enumerate(objects):
         x = (index + 1) * length / (len(objects) + 1)
         obj.update(key=f"{zone_id}/object/{index}", x=x, durability=1.,
                    angles=rng.randint(2, 4), occupied=False, done=False, turns=0)
     agents = []
-    if not objects_only and (street or any(c.get("visible") or c.get("crossing") for c in clues)):
+    public = not objects_only and (street or (band < 1000 or not number) and any(
+        c.get("visible") or c.get("crossing") for c in clues))
+    if public and band < 1000:
         for role in ("路上行人", "附近行人"):
             crossing = role == "路上行人"
+            if crossing and band >= 300:
+                continue
             if not street and not any(c.get("crossing" if crossing else "visible") for c in clues):
                 continue
             agents.append(dict(key=f"{zone_id}/{role}", kind=role, crossing=crossing,
                                x=rng.uniform(16, length * .7), speed=-rng.uniform(.6, 1.6),
                                request=crossing, pressure=0, surrendered=False, gone=False))
     return dict(id=zone_id, place=place, seed=seed, number=number, x=0., length=length, kinds=kinds,
+                band=band, outlook=bool(public and band >= 1000),
                 objects=objects, agents=agents, seen=[], pending=None, retry=None)
 
 
@@ -85,8 +190,11 @@ def relations(zone, height, minimum=0.):
     """沿行进区间投影视线、遮挡和通行。"""
     x = zone["x"]
     ahead = [o for o in zone["objects"] if not o["done"] and o["x"] >= x and o["size"] >= minimum]
-    end = min(zone["length"], x + max(12., min(MAX_STRIDE, height)), ahead[0]["x"] if ahead else zone["length"])
+    stride = height if zone.get("band", 0) >= 1000 else max(12., min(MAX_STRIDE, height))
+    end = min(zone["length"], x + stride, ahead[0]["x"] if ahead else zone["length"])
     crowd, crossing, blocked = [], [], []
+    if zone.get("outlook"):
+        crowd.append(zone["id"] + "/outlook")
     for person in zone["agents"]:
         if person["gone"]:
             continue
@@ -104,7 +212,10 @@ def relations(zone, height, minimum=0.):
                 break
         else:
             crowd.append(person["key"])
-    return dict(x=x, end=end, visible=crowd, crossing=crossing, blockers=blocked), ahead
+    facts = dict(x=x, end=end, visible=crowd, crossing=crossing, blockers=blocked)
+    if zone.get("band", 0) >= 1000:
+        facts["regional"] = True
+    return facts, ahead
 
 
 def choose_level(axis, tendency, options):
@@ -177,6 +288,26 @@ def negotiate(person, level, roll):
     return ("consult", "arrange", "pressure", "ignore")[level - 1], reaction, feedback
 
 
+def _regional_exposure(zone, facts, group, level, tendency):
+    if level >= 3:
+        return "appear" if level == 3 else "panorama"
+    if tendency[1] >= .5:
+        return "open_view"
+    if zone["band"] < 10000:
+        facts["weather"] = "晴" if zone["seed"] % 2 else "阴"
+        if facts["weather"] == "晴":
+            return "wait_cloud"
+        return "cloud_cover" if level == 1 else "reserved"
+
+    zone["outlook"] = False
+    # 只有兼具主动施力和支配倾向时，才直接破坏本区的观测设施。
+    if choose_level(0, tendency[0], [1, 2, 3]) >= 3 and choose_level(2, tendency[2], [1, 2, 3, 4]) >= 3:
+        facts["durability"] = 1.
+        group["durability"] = 0.
+        return "disable_outlook"
+    return "screen"
+
+
 def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, tick):
     """每次仅结算一项选择。没有遭遇时只推进位置。"""
     people = {p["key"]: p for p in zone["agents"]}
@@ -198,7 +329,10 @@ def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, ti
     if fresh and not retry:
         zone["seen"] = sorted(visible)
         options = [2]
-        if axis_level(exposure_observed(0., height)) == 1:
+        regional = zone.get("outlook")
+        if regional:
+            options.insert(0, 1)
+        elif axis_level(exposure_observed(0., height)) == 1:
             for x in range(int(zone["x"]) + 1, int(facts["end"]) + 1):
                 view, _ = relations(dict(zone, x=x), height)
                 if not view["visible"] and view["blockers"]:
@@ -210,6 +344,12 @@ def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, ti
             if previous[1] >= 3:
                 options.append(4)
         level = choose_level(1, tendency[1], options)
+        if regional:
+            group = dict(key=facts["visible"][0], kind="远处的观测点")
+            action = _regional_exposure(zone, facts, group, level, tendency)
+            if action in ("wait_cloud", "cloud_cover"):
+                zone["outlook"] = False
+            return 1, group, options, level, action, "", 0.
         if level == 1:
             zone["x"] = facts["cover"]
         reaction, feedback = "", 0.
@@ -235,7 +375,23 @@ def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, ti
         zone["retry"] = None
         return 0, obj, [], 0, "leave", "", 0.
     options = [1, 2, 3, 4] if obj["occupied"] else [1, 2, 3]
-    level = choose_level(0, tendency[0], options)
+    response = _approach(obj, facts, tendency, mind)
+    if response:
+        facts["response"] = response
+    pose = facts.get("posture", "standing")
+    # 垂手高度按肩高减去臂长估计，横向地物按地面处理。
+    low = obj["dimension"] == "horizontal" or obj["size"] < .8 * height - mind.reach
+    if low and pose == "standing" and facts.get("cooldown"):
+        options = [1, 2]
+    level = contact_level(tendency[0], options, response)
+    if not facts.get("cooldown"):
+        if low and (level >= 3 or response == "惜景"):
+            pose = "bent"
+        elif level == 1 or not low:
+            pose = "standing"
+    if level > 1:
+        facts["contact_side"] = "foot" if low and pose == "standing" else "hand"
+    facts["posture"] = pose
     action, reaction, feedback = contact(obj, level, reaction_roll(zone["seed"], tick))
     if obj["kind"] == "桥梁" and not obj["durability"]:
         zone["length"] = zone["x"]
@@ -338,7 +494,7 @@ def _clean_agents(raw_agents, zone_id):
 def sanitize_scene(saved):
     """把存档里的现场数据清洗成可继续结算的结构，不修改入参。"""
     if not isinstance(saved, dict) or not saved:
-        return dict(tick=0, offsets=[0.] * 3, previous=[0] * 3, zones={}, damage={})
+        return dict(tick=0, posture="standing", cooldown=0, offsets=[0.] * 3, previous=[0] * 3, zones={}, damage={})
     raw_damage = saved.get("damage")
     damage = {}
     if isinstance(raw_damage, dict):
@@ -378,6 +534,8 @@ def sanitize_scene(saved):
     raw_offsets, raw_previous = saved.get("offsets"), saved.get("previous")
     return dict(
         tick=_int(saved.get("tick"), 0, 0),
+        posture="bent" if saved.get("posture") == "bent" else "standing",
+        cooldown=_int(saved.get("cooldown"), 0, 0, 2),
         offsets=[_num(raw_offsets[i], 0., -.35, .35) if isinstance(raw_offsets, (list, tuple)) and i < len(raw_offsets) else 0.
                  for i in range(3)],
         previous=[_int(raw_previous[i], 0, 0, 4) if isinstance(raw_previous, (list, tuple)) and i < len(raw_previous) else 0
@@ -414,9 +572,12 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
     if not clues or limit <= 0:
         return state, records, changes, stop
     minimum = minimum_object_size(mind)
+    if place in zones and zones[place].get("band", 0) != _band(height):
+        old = zones[place]
+        old.update(x=old["length"], pending=None, retry=None)
     if objects_only and place in zones:
         zone = zones[place]
-        zone.update(agents=[], seen=[], pending=None)
+        zone.update(agents=[], seen=[], pending=None, outlook=False)
         zone["objects"] = [o for o in zone["objects"] if o.get("local") and o["basis"] == "当地线索"]
     # 240 米区间最小步幅 12 米，另留一次跨区和两次相遇的余量。
     for _ in range(limit * 24):
@@ -425,14 +586,14 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
             number = zone["number"] + 1 if zone else 0
             zone_seed = Random(f"{seed}/{place}/{number}").getrandbits(63)
             zone = zones[place] = build_zone(
-                place, number, zone_seed, clues, minimum, objects_only=objects_only)
+                place, number, zone_seed, clues, minimum, objects_only=objects_only, height=height, mind=mind)
             for obj in zone["objects"]:
                 if obj["key"] in damage:
                     obj["durability"] = min(obj["durability"], damage[obj["key"]])
                     obj["done"] = obj["done"] or obj["durability"] <= 0.
             changes.append(dict(zone=zone["id"], tick=state["tick"], seed=zone_seed,
                                 kinds=zone["kinds"], length=zone["length"]))
-        if not zone["objects"] and not zone["agents"]:
+        if not (zone["objects"] or zone["agents"] or zone.get("outlook") or zone["seen"]):
             break
         state["tick"] += 1
         for p in zone["agents"]:
@@ -441,13 +602,22 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
         facts, ahead = relations(zone, height, minimum)
         if zone["retry"] and (not ahead or ahead[0]["key"] != zone["retry"]):
             zone["retry"] = None
+        facts.update(posture=state["posture"], cooldown=state["cooldown"])
         facts["people"] = [[p["key"], p["x"], p["speed"]] for p in zone["agents"] if not p["gone"]]
         retry = zone["retry"]
         tendency = [max(0., min(1., b + d)) for b, d in zip(base, offsets)]
         result = encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, state["tick"])
         nearby = _nearby(zone, height, state["tick"], minimum)
         if result is None:
+            if not zone["objects"] and not zone["agents"]:
+                zone["x"] = zone["length"]
             continue
+        # 只按已结算的行动计步，空走、换区和重载都不消耗冷却。
+        if facts["posture"] != state["posture"]:
+            facts["posture_before"] = state["posture"]
+            state.update(posture=facts["posture"], cooldown=2)
+        else:
+            state["cooldown"] = max(0, state["cooldown"] - 1)
         if nearby:
             facts["nearby"] = nearby
         axis, obj, options, level, action, reaction, feedback = result

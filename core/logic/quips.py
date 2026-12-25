@@ -43,14 +43,21 @@ _POSTURES = {
 }
 
 
-def comparison_candidate(part, size, landmark):
+def size_candidate(part, size, landmark):
     """按尺寸方向组装候选，倍率窗口由调用方决定。"""
     if landmark.dimension not in _DIMENSIONS.get(part, ("vertical", "horizontal")):
         return None
     ratio = size / landmark.size
     return dict(part=part, size=size, landmark=landmark, ratio=ratio,
-                match_score=abs(1 - ratio),
-                posture=list(_POSTURES.get(part, {}).get(landmark.dimension, ())))
+                match_score=abs(1 - ratio))
+
+
+def comparison_candidate(part, size, landmark):
+    """旧轨描述按部位和地标方向筛选姿势。"""
+    candidate = size_candidate(part, size, landmark)
+    if candidate:
+        candidate["posture"] = list(_POSTURES.get(part, {}).get(landmark.dimension, ()))
+    return candidate
 
 
 @behavior_hook("logic", "get_comparisons")

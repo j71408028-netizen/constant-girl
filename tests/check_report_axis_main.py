@@ -597,6 +597,58 @@ with TemporaryDirectory() as folder:
           hidden[4] == "conceal" and locked[4] == "ordinary"
           and expressive[4] == "expressive" and full[4] == "full")
 
+    street_clues = [dict(clue, kind="街区"), dict(clue, kind="桥梁", size=30000., local=False)]
+
+    def district(h, restraint, care, saved=None, limit=1):
+        actor = Mind(h / 10, h * .4, .9, restraint, care, 1.)
+        return journey(saved or {}, "test", street_clues, actor, 0., [2.] * 3, h, limit, False, "city")
+
+    nearby_state = dict(zones={"test": build_zone("test", 0, 42, street_clues)})
+    _, area_actions, _, _ = district(2000., .6, .9, nearby_state, 15)
+    check("长到千米后退出旧街道，连续街区只遇到可操作地物与远处视线",
+          any(a["axis"] == 0 and a["facts"]["dimension"] == "horizontal" for a in area_actions)
+          and all(a["facts"]["regional"] and a["axis"] != 2 and a["options"]
+                  and not a["facts"]["people"] for a in area_actions))
+    check("千米档低示人按天气收敛，不再寻找街边遮挡",
+          all(a["action"] == ("wait_cloud" if a["facts"]["weather"] == "晴" else "reserved")
+              for a in area_actions if a["axis"] == 1))
+    for care, action in ((.9, "screen"), (.1, "disable_outlook")):
+        state, rows, _, _ = district(20000., .8, care)
+        restored = json.loads(json.dumps(state))
+        _, later, _, _ = district(20000., .8, care, restored)
+        check("高空主动遮挡或破坏观测设施后，重载不会再次触发同一视线",
+              rows[0]["action"] == action and later[0]["axis"] == 0
+              and not later[0]["facts"]["visible"]
+              and (rows[0]["key"] in state["damage"]) == (action == "disable_outlook"))
+
+    # 同一体型、性格和尺寸，只有物件的现场意义不同。
+    attentive = Mind(3., 12., .6, .8, .9, .3)
+    site_zone = build_zone("test", 0, 42, [clue] * 5)
+    for obj, kind in zip(site_zone["objects"], ("路边花坛", "消防栓", "路旁货箱", "消防栓", "货箱")):
+        obj["kind"] = kind
+
+    def visit(saved, count, coords):
+        return journey(saved, "test", [clue], attentive, 0., coords, 30., count, True, "features")
+
+    start = dict(zones={"test": site_zone})
+    end_scene, actions, _, _ = visit(start, 5, [2.] * 3)
+    paused, first, _, _ = visit(start, 1, [2.] * 3)
+    again, tail, _, _ = visit(json.loads(json.dumps(paused)), 4, first[-1]["coordinates"])
+    check("同尺寸的景致、民生设施和常见物引出不同反应",
+          [a["facts"]["response"] for a in actions[:3]] == ["惜景", "避让", "略过"]
+          and actions[0]["action"] == "touch" and actions[1]["action"] == "leave")
+    check("换姿后保持姿势，恢复站立后冷却约束施力，跨请求保持一致",
+          paused["posture"] == "bent" and actions[1]["facts"]["posture"] == "bent"
+          and actions[3]["facts"]["posture_before"] == "bent"
+          and tail[-1]["facts"]["contact_side"] == "foot"
+          and again == end_scene and [a["facts"] for a in tail] == [a["facts"] for a in actions[1:]])
+    from services.exploration.axis_measurements import _select
+    ref = Landmark("长堤", 500., "horizontal", "common")
+    sizes = {"脚长": 500., "手掌长度": 2.}
+    choice = _select(sizes, [(actions[0], ref, 0)], set(), set(), "contact")[2]
+    check("实际手部接触优先于等长足部，换算不会生成姿势",
+          choice["part"] == "手掌长度" and "posture" not in choice)
+
 
 from core.axis_action import Mind, Target, explore, observe
 

@@ -5,7 +5,7 @@ from math import log
 
 from core.address_model import canonical_key
 from core.logic import format_size, length_unit_label
-from core.logic.quips import comparison_candidate
+from core.logic.quips import size_candidate
 from core.logic.text import contains_blocked_word
 from core.models import Landmark, is_valid_landmark_size
 
@@ -33,19 +33,24 @@ def measurement_lines(comp):
     return _size(comp["size"]), f"    └─ 约为{lm.name}（{suffix} {_size(lm.size)}）的 {factor}"
 
 
-def _select(parts, references, known, used):
+_CONTACT_PARTS = {
+    "hand": {"手掌长度", "食指长度", "食指直径", "指纹宽度", "指缝宽度", "小臂直径", "臂长"},
+    "foot": {"脚长", "脚踝高度"},
+}
+
+
+def _select(parts, references, known, used, source):
     best = None
     for item, lm, priority in references:
-        standing = item["action"] not in ("touch", "use", "expand", "blocked")
+        side = item.get("facts", {}).get("contact_side") if source == "contact" else None
         for part, size in parts.items():
-            candidate = comparison_candidate(part, size, lm)
+            candidate = size_candidate(part, size, lm)
             if not candidate or not 0 < candidate["ratio"] < float("inf"):
                 continue
             ratio = candidate["ratio"]
-            poses = candidate["posture"]
-            compatible = 1 in poses if standing else any(p in poses for p in (2, 3, 4))
-            score = (part in known, part in used, not .1 <= ratio <= 50,
-                     priority, not compatible, abs(log(ratio)))
+            # 现场接触先看实际施力部位，换算参照不要求她摆姿势。
+            related = not side or part in _CONTACT_PARTS.get(side, ())
+            score = (not related, part in known, part in used, priority, abs(log(ratio)))
             if best is None or score < best[0]:
                 best = score, item, candidate
     return best
@@ -65,7 +70,7 @@ def scale_measurements(core, settings, landmarks, limit):
     # 每个部位只保留倍率最接近 1 的参照。优先展示不同参照物，再补足其余部位。
     choices = []
     for part, size in parts.items():
-        candidates = (comparison_candidate(part, size, lm) for lm in references)
+        candidates = (size_candidate(part, size, lm) for lm in references)
         best = min((c for c in candidates if c and .1 <= c["ratio"] <= 50),
                    key=lambda c: abs(log(c["ratio"])), default=None)
         if best:
@@ -92,7 +97,7 @@ def attach_measurements(records, encounters, rulings, position, core, settings, 
     used = set()
 
     def add(references, source):
-        choice = _select(parts, references, known, used)
+        choice = _select(parts, references, known, used, source)
         if not choice:
             return
         _, item, candidate = choice

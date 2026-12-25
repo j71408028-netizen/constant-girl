@@ -14,6 +14,7 @@ OUT = ROOT / "developer_tools/_out/axis_scene_report"
 from core import axis_scene as scene
 from core.address_model import canonical_key
 from core.models import Landmark
+from core.logic.sizing import MAX_CATEGORY_HEIGHT
 from core.axis_action import Mind
 from persistence import PersonalityRepo
 from services.axis_runtime import AxisRuntime, initial_axis_fields
@@ -28,6 +29,8 @@ CASES = {
     "无人": [dict(BOX, size=n) for n in range(1, 10)],
     "桥头": [dict(BOX, kind="桥梁", size=3., dimension="horizontal"), dict(BOX, kind="水域")],
     "街区": [STREET],
+    "山地": [dict(BOX, kind="坡地")],
+    "水岸": [dict(BOX, kind="水域")],
     "遮挡": [STREET, dict(BOX, kind="楼房", size=45.)],
     "旁观": [dict(BOX, visible=True)],
 }
@@ -40,7 +43,9 @@ def fixed(actions, base, depth, update):
         axis, options = a["axis"], a["options"]
         if len(options) < 2:
             continue
-        level = scene.choose_level(axis, base[axis] + offsets[axis], options)
+        t = base[axis] + offsets[axis]
+        level = (scene.contact_level(t, options, a["facts"].get("response")) if axis == 0
+                 else scene.choose_level(axis, t, options))
         changed[axis] += level != a["level"]
         offsets[axis] = update(offsets[axis], depth, a["feedback"])
     return changed
@@ -53,7 +58,7 @@ def routes(people):
     for p in people:
         runtime = AxisRuntime.from_snapshot(SimpleNamespace(personality=p, **initial_axis_fields(p)))
         depth = runtime.params.rhc.alpha_a
-        for h in (3, 30, 300, 3000, 3000000):
+        for h in (3, 30, 50, 300, 999, 1000, 3000, 10000, 30000, MAX_CATEGORY_HEIGHT, 3000000):
             mind = _mind(dict(height=h, body_parts={}, personality_obj=p), runtime)
             base = (mind.contact, 1 - mind.restraint, 1 - mind.care)
             for name, clues in CASES.items():
@@ -61,7 +66,10 @@ def routes(people):
                     for unlocked in (False, True):
                         args = ({}, "site", clues, mind, depth, runtime.state.coordinates,
                                 h, 20, unlocked, str(seed))
-                        state, actions, zones, stop = scene.explore(*args)
+                        def run():
+                            return scene.explore(*args, objects_only=h > MAX_CATEGORY_HEIGHT)
+
+                        state, actions, zones, stop = run()
                         row = dict(person=p.name, height=h, scene=name, seed=seed, unlocked=unlocked,
                                    stop=stop, zones=len(zones), actions=len(actions))
                         for axis in range(3):
@@ -69,6 +77,10 @@ def routes(people):
                             row[f"{axis}/饱和"] = sum(abs(a["offset_after"]) >= .35 for a in group)
                             for tr, count in Counter(a["transition"] for a in group).items():
                                 row[f"{axis}/{tr}"] = count
+                        row["换姿"] = sum("posture_before" in a["facts"] for a in actions)
+                        row["反应"] = Counter(a["facts"]["response"] for a in actions if "response" in a["facts"])
+                        row["地物"] = Counter(a["label"] for a in actions if a["axis"] == 0)
+                        row["示人方式"] = Counter(a["action"] for a in actions if a["axis"] == 1)
                         row["示人可藏"] = sum(a["axis"] == 1 and 1 in a["options"] for a in actions)
                         row["示人躲藏"] = sum(a["axis"] == 1 and a["level"] == 1 for a in actions)
                         row["断桥后换区"] = sum(bool(a["facts"].get("connection_lost")) and
@@ -79,14 +91,14 @@ def routes(people):
                             for axis, count in fixed(actions, base, depth, fn).items():
                                 row[f"{label}/固定/{axis}"] = count
                             with patch.object(scene, "update_offset", fn):
-                                other = scene.explore(*args)[1]
+                                other = run()[1]
                             row[f"{label}/改道"] = signature(actions) != signature(other)
                         for key, value in (("ZONE_LENGTH", 180), ("OBJECT_LIMIT", 9), ("MAX_STRIDE", 40.)):
                             with patch.object(scene, key, value):
-                                other = scene.explore(*args)[1]
+                                other = run()[1]
                             row[f"{key}={value}/改道"] = signature(actions) != signature(other)
                         if not actions:
-                            again = scene.explore(state, *args[1:])
+                            again = scene.explore(state, *args[1:], objects_only=h > MAX_CATEGORY_HEIGHT)
                             row["连续等待"] = not again[1]
                         yield row
 
@@ -131,13 +143,16 @@ def continuity():
 def main():
     people = PersonalityRepo().load()
     summary = defaultdict(Counter)
+    bands = defaultdict(lambda: dict(地物=Counter(), 示人方式=Counter(), 反应=Counter()))
     OUT.mkdir(parents=True, exist_ok=True)
     with (OUT / "routes.jsonl").open("w", encoding="utf8") as stream:
         for row in routes(people):
             print(json.dumps(row, ensure_ascii=False), file=stream)
+            for field, counts in bands[str(row["height"]) + "/" + row["scene"]].items():
+                counts.update(row[field])
             summary[row["scene"]].update({k: v for k, v in row.items()
                                           if k not in ("height", "seed", "unlocked") and isinstance(v, int)})
-    result = dict(scenes=summary, continuity=continuity(), attribution=dict(attribution()),
+    result = dict(bands=bands, scenes=summary, continuity=continuity(), attribution=dict(attribution()),
                   world_cost={p.name: estimate_cost(p, WORLD_SWITCH_AP) for p in people})
     (OUT / "summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
 
