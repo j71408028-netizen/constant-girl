@@ -296,7 +296,7 @@ TopicKind：coord · frame（聊什么）· prompt（怎么写）· 预算 · �
   [components](../../dungeon/components.md)（显示组件）
 - **character/**：[README](../README.md)（全景）·
   [evolution](../evolution.md)（介入度 / 深度 / 行动点）·
-  [time](../time.md)（恢复结算 / 作息 / 导出）·
+  [time](../time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](README.md)（话题与好感 / 紧张度）·
   [lens](lens.md)（本页）
 - **behaviors/**：[README](../../behaviors/README.md)（玩家向）·

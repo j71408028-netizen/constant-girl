@@ -52,7 +52,7 @@
   [scenario_graph](scenario_graph.md)（编排图模型）
 - **character/**：[README](../character/README.md)（全景）·
   [evolution](../character/evolution.md)（介入度 / 深度 / 行动点）·
-  [time](../character/time.md)（恢复结算 / 作息 / 导出）·
+  [time](../character/time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](../character/chat/README.md)（话题与好感 / 紧张度）·
   [lens](../character/chat/lens.md)（信息视角细节）
 - **behaviors/**：[README](../behaviors/README.md)（玩家向）·

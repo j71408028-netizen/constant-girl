@@ -160,8 +160,8 @@ data/packs/minigames/<id>/manifest.json
 | `names.csv` 姓名 | `surname, ppm, name, name_ppm, last, last_ppm, sep` | 姓 / 名 / 末段三段按位置拼接、各自收集、各自加权：哪格空着就不贡献那条，写 `NONE` 则贡献一个带权空候选；`last` 只是第三段，不重排西式姓/名。`ppm` / `name_ppm` / `last_ppm` 是三段各自的抽样权重（缺省 1，非数字也按 1，非正数不入场）。`sep` 是整表拼接分隔符，取第一个非空值：空 = 直接相连，`SPACE` = 空格，其余按字面值。`name_ppm` / `last` / `last_ppm` / `sep` 都可缺省 |
 | `nicks.csv` 昵称 | `nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` | 一行一条昵称，与姓名表各读各的：删一条昵称不带走一个名。`nick` 可写 `{sur}` / `{given}` / `{last}` / `{1}`；`appellation` 是该行的实际称呼（可选，写法同 `nick`，缺省按姓名落库）；`nick_note` 是这一行的说明（不参与抽取）；`nick_weight` 是这一行的抽取权重（缺省 1，非正数不入场） |
 | `presets.csv` 身材 | `name` + 15 个 `*_ratio` 比例列 | 比例列必须全部填、取值在 0 与 2 之间（越界按该字段默认值补，空着则整行跳过）；`weight` 可选，缺省 1 |
-| `personalities.csv` 性格 | `name` + `init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, baseline_c, baseline_e, baseline_r, r_in, r_out, gamma, explore_depth, description` | 前七列是旧两轴路径继续读的口径；后七列是新轨三轴心智模型（缺省基线 `none`、增益与深度 0），不参与旧路径；数值列缺一格整行跳过（`gravity` 例外，旧表没有按 0） |
-| `news.csv` 新闻 | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2, rating` | 表头顺序即索引优先级顺序；`rating` 是条目级展示分级，不进索引 |
+| `personalities.csv` 性格 | `name` + `init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, baseline_c, baseline_e, baseline_r, r_in, r_out, gamma, explore_depth, description` | 前七列保留给副本局内与旧两轴兼容钩子；后七列是探索主路径的三轴心智模型（缺省基线 `none`、增益与深度 0；旧表缺列或全缺省时回退前七列映射）；数值列缺一格整行跳过（`gravity` 例外，旧表没有按 0） |
+| `news.csv` 新闻 | `size_category, axis_band, memorial, intrusion, destruction, text, substitute_1, substitute_2, rating` | `size_category` 与 `axis_band`（`high` / `low`，空为通配）做粗档筛选，`memorial` 做日历命中；`intrusion` / `destruction` 仅在旧表缺 `axis_band` 时用于粗化；`rating` 是条目级展示分级，不进筛选 |
 
 **姓名与昵称各占一个成员**：删一条昵称不该带走一个名，调昵称配额也不该动姓名的行——
 两件事的维护节奏不同。拆表前导出的旧表仍可读：`nicks.csv` 在整个回落链上都不存在时，
@@ -229,18 +229,20 @@ data/packs/minigames/<id>/manifest.json
 注释怎么标、称呼池怎么算。
 
 **为什么身材 / 性格 / 新闻只能整组换**：这三张表共用一套角色状态坐标系——新闻表的
-索引列（尺寸档、介入度、破坏性）正是另外两张表产出的状态，所以单表混搭会让索引对不上
-内容。姓名与昵称不吃这套坐标系，但同样随组切换：资源设置里只占一个键
+筛选列（尺寸档、三轴总体高低；旧表缺列时才由旧介入度/破坏性粗化）来自另外两张表产出的
+状态，所以单表混搭会让筛选对不上内容。姓名与昵称不吃这套坐标系，但同样随组切换：资源设置里只占一个键
 （`material_table`），切一次就整组换掉。
 
 **缺席会回落**，所以只覆盖一两张表是可行的：组内缺哪个成员，就依次往下找
 `data/packs/materials/<组>/` → 非 `default` 组再找 `.../default/`；全都没有就按空表处理，
 不抛异常。取材表的选择行会标出哪些成员是回落来的。
 
-**新闻怎么取一条**：按表头顺序逐层收窄——`size_category` 必须精确命中（不中直接放弃）；
-`memorial` 对不上就忽略这个条件；`intrusion` / `destruction` 把状态值四舍五入到 0～4 的
-整数格、取最近值。`text` 里的 `{name}` / `{nick}` 和 `substitute_1/2`（逗号分隔、随机取一）
-是渲染用的，不参与索引。碎片表不走这套索引，只按权重抽行、按槽位填词。
+**新闻怎么取一条**：`memorial` 命中当天生日或固定节日时直接取纪念条目；否则先按
+`info_update_rate` 决定是否只抽通用条目（`size_category` 与 `axis_band` 都为空），再按
+`size_category` 精确匹配和 `axis_band` 的高低档做粗档打分，取匹配分最高的候选并尽量避开
+上次正文。空列视为通配；旧表缺 `axis_band` 列时用 `intrusion` / `destruction` 两列平均值
+粗化出高/低（不低于 2.5 为高）。`text` 里的 `{name}` / `{nick}` 和 `substitute_1/2`
+（逗号分隔、随机取一）是渲染用的，不参与筛选。碎片表不走这套筛选，只按权重抽行、按槽位填词。
 
 ## 8. 描述语料：`quips.csv` 与 `config.json`
 
@@ -250,8 +252,9 @@ data/packs/minigames/<id>/manifest.json
 - **`quips.csv`**：列 `size_category, intrusion, destruction, text, style, step, summary,
   type, rating`，前四列必填。`size_category` 只有五个取值：`small` / `medium` / `large` /
   `huge` / `colossal`。每行一个条目，运行时按「尺寸档 + (介入度, 破坏性)」分组取用；
-  `text` 里的类型标记（`[c:3:街道]` 这类）会从替换池里挑词填进槽位。旧轨按二维列选池并使用 `step`。
-  三轴适用列仍供选池接口读取。新轨角色探索直接展示行动摘要，
+  `text` 里的类型标记（`[c:3:街道]` 这类）会从替换池里挑词填进槽位。旧两轴兼容报告
+  按二维列选池并使用 `step`；`quips.csv` 仍供选池接口读取。三轴探索从
+  `scene_descriptions` / `scene_notes` / `scene_csv` 读取动作短句和旁注，直接展示行动摘要，
   不从 `type`、`step` 或描述文字生成行动、伤亡或观测。
   `type` 是事件类型 id，登记处只有 `core/shallow_layer.py::EVENT_TYPES`（方向、默认强度、
   重复策略），资源侧只写引用；未登记按 `general` 零方向处理并告警，不猜方向。
@@ -384,14 +387,14 @@ data/packs/minigames/<id>/manifest.json
 | `nicks.csv` | `nick, appellation, nick_note, nick_weight, substitute_1, substitute_2, substitute_3` |
 | `presets.csv` | `name` + `height_ratio, leg_ratio, foot_length_ratio, arm_span_ratio, index_finger_ratio, palm_length_ratio, chest_width_ratio, thigh_diameter_ratio, forearm_diameter_ratio, index_finger_diameter_ratio, fingerprint_width_ratio, finger_gap_ratio, knee_height_ratio, ankle_height_ratio, stride_ratio`（`weight` 可选） |
 | `personalities.csv` | `name, init_intrusion, depth_intrusion, init_destruction, depth_destruction, sensitivity, gravity, skip_base_prob, baseline_c, baseline_e, baseline_r, r_in, r_out, gamma, explore_depth, description`（`weight` 可选） |
-| `news.csv` | `size_category, memorial, intrusion, destruction, text, substitute_1, substitute_2, rating` |
+| `news.csv` | `size_category, axis_band, memorial, intrusion, destruction, text, substitute_1, substitute_2, rating` |
 
 性格表七个旧数值列会被夹进各自区间：`init_intrusion` / `init_destruction` 取 0～4，
 `depth_intrusion` / `depth_destruction` / `sensitivity` / `gravity` 取 −5～5，
 `skip_base_prob` 取 0～5；写超范围不会报错，只会被改成最近的边界。
 
-三轴新轨列（`baseline_c/e/r`、`r_in`、`r_out`、`gamma`、`explore_depth`）是心智模型，
-只由新轨读取：基线取 0～4.5，作者未定写 `none`（0 是合法基线，不能当哨兵）；
+三轴列（`baseline_c/e/r`、`r_in`、`r_out`、`gamma`、`explore_depth`）是探索主路径的心智模型，
+由三轴路径读取：基线取 0～4.5，作者未定写 `none`（0 是合法基线，不能当哨兵）；
 `r_in` / `r_out` 取 −3～3，`gamma` 取 0～1，`explore_depth` 取 −0.5～0.5，
 缺省均为 0。旧表没有这些列时按上述缺省读取，不会整行跳过；`none` 基线闲置不回落。
 
@@ -474,7 +477,7 @@ data/packs/minigames/<id>/manifest.json
   [components](dungeon/components.md)（显示组件）
 - **character/**：[README](character/README.md)（全景）·
   [evolution](character/evolution.md)（介入度 / 深度 / 行动点）·
-  [time](character/time.md)（恢复结算 / 作息 / 导出）·
+  [time](character/time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](character/chat/README.md)（话题与好感 / 紧张度）·
   [lens](character/chat/lens.md)（信息视角细节）
 - **behaviors/**：[README](behaviors/README.md)（玩家向）·

@@ -55,7 +55,7 @@
 | 用**剧本编辑器**（页签 / 编排图 / 校验条 / 素材导入） | [scenario_editor.md](scenario_editor.md) |
 | 写**副本显示组件**（钩子 / 参数 / slot 代管区） | [dungeon/components.md](dungeon/components.md) |
 | 理解**专业 / 挂件双界面**、主题配色或字体解析 | [ui_modes.md](ui_modes.md) |
-| 理解**恢复结算 / 作息 / 近况新闻 / 档案与角色卡导出** | [character/time.md](character/time.md) |
+| 理解**载入与在线闲置 / 作息 / 近况新闻 / 档案与角色卡导出** | [character/time.md](character/time.md) |
 | 理解**创建 / 调身材预设时的剪影预览图**（兼作无头像兜底） | [body_preview.md](body_preview.md) |
 | **检查更新**（入口 / 结果窗口 / 会不会自动查） | [update_check.md](update_check.md) |
 

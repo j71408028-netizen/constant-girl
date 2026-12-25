@@ -8,9 +8,9 @@
 > 所属机制：[行为包](README.md)（玩家向）· [开发指南](dev-guide.md)。注册方式、签名一致性
 > 与层级约定见开发指南的「注册 API」「钩子目录与层级」。
 
-`SelectionArbiter` 在地标候选与描述风格供给之间做配对仲裁：车道资格窗口与
-近匹配提拔是裁定级输出，联合分是建议级（报告引擎的预算走步与坐标演化可
-自由偏离）。`ruling` 参数是 :class:`~services.exploration.arbiter.SlotRuling`
+`SelectionArbiter` 在地标候选与描述风格供给之间做配对仲裁，三轴探索仍通过它结算地址行动；
+车道资格窗口与近匹配提拔是裁定级输出，联合分是建议级（旧两轴报告引擎的预算走步与坐标
+演化可自由偏离）。`ruling` 参数是 :class:`~services.exploration.arbiter.SlotRuling`
 （字段 `cand` / `addr` / `lanes` / `affordance` / `starved` / `promoted` /
 `env_estimate`）。硬闸（可达 / 私有名 / 维度 / 耐久）、物理走查（位置
 演化）与 stuck 判定不开放。描述选句 `select_quip_with_budget` 与尺寸对比
@@ -18,9 +18,11 @@
 预算选取见 `select_quip_with_budget`），后者作为 `logic.get_comparisons` 保留
 （scope `logic` 是已部署契约）。
 
-报告引擎（`services/exploration/report.py`）的伤亡 / 耐久数值也在此组：
-突破概率缩放、耐久伤害系数、残破阈值与无事件兜底（见下表常量行）。
-终局坐标锁 `(4, 4)` 与突破的 `will` 门控语义不开放。
+> **兼容说明**：`ReportEngine`（`services/exploration/report.py`）及其伤亡 / 耐久数值与
+> 终局参数只保留在旧两轴兼容接口与自检中，当前探索主路径不再调用它；三轴探索在现场结算
+> 后直接成文，不按旧报告引擎推算伤亡或耐久。下表的仲裁函数、常量以及旧引擎的突破概率
+> 缩放、耐久伤害系数、残破阈值与无事件兜底仍全部注册在 `report` 组；终局坐标锁
+> `(4, 4)` 与突破的 `will` 门控语义不开放。
 
 | 目标 | 类型 | 签名 / 默认 | 说明 |
 |------|------|------|------|
@@ -74,8 +76,8 @@ def register(runtime):
   [minigame](../dungeon/minigame.md)（小游戏）·
   [components](../dungeon/components.md)（显示组件）
 - **character/**：[README](../character/README.md)（全景）·
-  [evolution](../character/evolution.md)（介入度 / 深度 / 行动点）·
-  [time](../character/time.md)（恢复结算 / 作息 / 导出）·
+  [evolution](../character/evolution.md)（三轴 / 介入度 / 深度 / 行动点）·
+  [time](../character/time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](../character/chat/README.md)（话题与好感 / 紧张度）·
   [lens](../character/chat/lens.md)（信息视角细节）
 - **behaviors/**：[README](../behaviors/README.md)（玩家向）·

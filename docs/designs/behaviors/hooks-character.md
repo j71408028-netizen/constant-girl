@@ -1,6 +1,6 @@
 # 行为包钩子：角色与结算（面向作者）
 
-> **这一篇回答什么问题**：想改身高怎么抽、坐标怎么推进、恢复结算怎么算，该覆盖哪个目标、
+> **这一篇回答什么问题**：想改身高怎么抽、坐标怎么推进、三轴状态怎么演化，该覆盖哪个目标、
 > 签名长什么样、哪些目标故意不开放。
 > - **查某个方法能不能覆盖**：直接看各节表格。
 > - **想知道为什么某个目标不开放**：看每节末尾的说明，或 [dev-guide.md](dev-guide.md) 的
@@ -8,8 +8,8 @@
 >
 > 所属机制：[行为包](README.md)（玩家向）· [开发指南](dev-guide.md)。注册方式、签名一致性
 > 与层级约定见开发指南的「注册 API」「钩子目录与层级」。本节覆盖四个域：
-> `CreationService`（创建期算法与出身烙印）、`StateService`（坐标与行动点）、
-> `offline`（恢复计划）、`spatial`（空间先验的调制入口）。
+> `CreationService`（创建期算法与出身烙印）、`StateService`（三轴状态、旧两轴兼容与行动点）、
+> `offline`（兼容的离线恢复计划）、`spatial`（空间先验的调制入口）。
 
 ## `CreationService`
 
@@ -34,9 +34,10 @@
 
 ## `StateService`
 
-角色状态（坐标 = 介入度/破坏性、行动点数）操作的统一入口。坐标方法分两层：
-纯数值运算（接受任意状态来源的数值，报告生成等字典流程可直接使用），
+旧两轴状态（坐标 = 介入度/破坏性、行动点数）操作的统一入口，三轴状态见下方小节。
+坐标方法分两层：纯数值运算（接受任意状态来源的数值，兼容报告流程可直接使用），
 以及快照级操作（传入 `CharacterSnapshot`，有变化时向演化表追加一行）。
+旧两轴钩子继续保留给副本局内、兼容接口与行为包；当前探索主路径改用下方三轴状态模型。
 
 | 方法                         | 签名 | 说明                                                      |
 |----------------------------|------|---------------------------------------------------------|
@@ -49,18 +50,18 @@
 | `decayed_coordinates`      | `(personality, intrusion, destruction, fraction) -> (float, float)` | 闲置衰减的纯计算：仅当坐标越过性格边界（初始值 - 0.5 × 性格深度）时向边界回落 fraction 个深度。 |
 | `apply_negative_evolution` | `(state) -> None` | 行动点数不足（<50）时应用负向演化：介入深度取 -1 - 0.5 × 性格敏感值（由敏感值直接控制），破坏深度取 -1 - 0.5 × 性格重力；深度演化叠加不适应性衰减；有变化时向演化表追加一行（步进取本次负向步进之和）。 |
 | `apply_step_decay`         | `(state, fraction=0.1) -> None` | 闲置衰减（角色面板逗留每分钟 fraction=0.1），有变化时向演化表追加一行。              |
-| `nudge_depths`         | `(state, axis, direction, amount=0.02) -> Optional[(float, float)]` | 聊天 effect 的深度微调：`axis` 取 intrusion/destruction，`direction` 取 -1/0/1；单次幅度很小，接近 ±5 时衰减；只改深度、不写演化表，返回 `(旧值, 新值)` 或 `None`。 |
+| `nudge_depths`         | `(state, axis, direction, amount=0.02) -> Optional[(float, float)]` | 旧两轴深度微调兼容钩子：`axis` 取 intrusion/destruction，`direction` 取 -1/0/1；单次幅度很小，接近 ±5 时衰减；只改深度、不写演化表，返回 `(旧值, 新值)` 或 `None`。当前聊天效果不再调用它（改用 `axis_nudge`）。 |
 | `consume_action_points`    | `(state, cost) -> bool` | 消耗行动点数；点数不足返回 `False`。正成本先乘日常性格「身心耐受」系数（`1 − 0.25·b`，四舍五入），中性角色与原值一致；覆盖本钩子会整体接管成本计算与扣点，系数不再另行叠加。                                 |
-| `receive_action_points`    | `(state, amount) -> int` | 自然回复行动点数（恢复结算、角色面板逗留恢复），夹取到 0~100，返回实际变化量。 |
+| `receive_action_points`    | `(state, amount) -> int` | 自然回复行动点数（在线闲置恢复与兼容恢复结算），夹取到 0~100，返回实际变化量。 |
 | `refund_action_points`     | `(state, amount) -> int` | 返还行动点数（副本结算、报告解锁返还等），不设 100 上限，返回实际变化量。 |
-| `recover_action_points`    | `(state) -> None` | 在角色面板逗留时，根据性格恢复行动点数（内部调用 `receive_action_points`，覆盖前者会自动生效）。 |
+| `recover_action_points`    | `(state) -> None` | 在线闲置每分钟按性格自然回复行动点数（内部调用 `receive_action_points`，覆盖前者会自动生效）。 |
 
-### 三轴状态模型（2.x 核心，与上方旧两轴入口并存）
+### 三轴状态模型（当前探索主路径，旧两轴入口保留兼容）
 
 这组入口直接委托 `core.axis_model`，使用接触/示人/俯视三轴 + 三驱动。
-它们是 2.x 的新契约：行为包可覆盖以替换三轴演化算法；当前调用侧尚未切换，旧两轴 key 仍然有效，两条路径互不影响。
+它们是探索主路径的状态契约：行为包可覆盖以替换三轴演化算法；旧两轴 key 仍保留给副本局内与兼容调用，两条路径互不影响。
 坐标与状态对象来自 `core.axis_model`（`AxisState` / `AxisParams` / `EventResult` / `IdleSettlement`），不是 `CharacterSnapshot`。
-迁移口径见 [character/evolution.md](../character/evolution.md)：潜质 0 → 基线 `None`，`r_in`=敏感值、`r_out`=−重力、`γ=0`。
+迁移口径见 [character/evolution.md](../character/evolution.md)：潜质 0 → 基线 `None`，`r_in`=敏感值、`r_out`=−重力；参数装配优先读取性格表三轴列，旧列映射作为回退。
 
 | 方法 | 签名 | 说明 |
 |------|------|------|
@@ -71,7 +72,10 @@
 | `axis_settle_idle` | `(state, params, minutes, action_points=50, traits=None) -> IdleSettlement` | 闲置结算：每分钟一拍向非 `None` 基线回落；`action_points<50` 时额外一拍。`traits=None` 用中性参考 6%/拍；传入日常性格快照时回落速率取特质锚定 `falloff_ratio(σ)`（σ=3.0 与中性一致）。 |
 | `axis_derived_destruction` | `(coordinates, params) -> float` | 派生破坏：只读接触、俯视与出射增益（与示人无关），可由历史坐标复算。 |
 
-## `offline`（恢复计划）
+## `offline`（兼容的离线恢复计划）
+
+当前探索主路径载入角色时不调用离线恢复：`load_character_state` 只做三轴迁移与头像补全，
+在线闲置只自然回复行动点。下列钩子与 `OfflineService` 保留给兼容调用与行为包。
 
 结算拆成两层：`offline.recover_plan` 只读取状态并返回
 `OfflineRecoveryPlan`，不写状态、不记演化；`OfflineService` 把计划写回角色并
@@ -80,7 +84,7 @@
 的模型参数快照，**由角色出身烙印构造**（`OfflineModel.from_tuning
 (state.model_tuning)`，创建期经 `CreationService.derive_model_tuning` 派生并
 已夹取；8 项结算默认值见 `core/models.py::ModelTuning`）。72 小时明细窗口与
-2 小时精度同时是导出图表、演化表和 UI 的跨模块契约，固定不开放。
+2 小时精度是兼容离线接口与明细数据的固定口径，不开放。
 
 | 目标 | 类型 | 签名 / 默认 | 说明 |
 |------|------|------|------|
@@ -145,7 +149,7 @@ def register(runtime):
   [components](../dungeon/components.md)（显示组件）
 - **character/**：[README](../character/README.md)（全景）·
   [evolution](../character/evolution.md)（介入度 / 深度 / 行动点）·
-  [time](../character/time.md)（恢复结算 / 作息 / 导出）·
+  [time](../character/time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](../character/chat/README.md)（话题与好感 / 紧张度）·
   [lens](../character/chat/lens.md)（信息视角细节）
 - **behaviors/**：[README](../behaviors/README.md)（玩家向）·

@@ -23,8 +23,8 @@
 | `logic.PREDEFINED_TAGS` | `List[str]` | 预定义标签常量。覆盖可注册列表值，或返回列表的可调用对象；读取入口为 `logic.get_predefined_tags()`。                          |
 | `apply_size_unlock_updates` | `(unlocks, updates, info_update_rate=0.5) -> Dict[str, str]` | 写入部位解锁信息。                                                                                  |
 | `compute_environment_factor` | `(text) -> float` | 按文本中的环境关键词给出伤亡环境系数。                                                                        |
-| `compute_casualty` | `(height, step, destruction, text, env_factor=None) -> float` | 计算一段文本的伤亡增量（旧轨：读旧破坏性，保持原样）。                                                         |
-| `logic.compute_axis_casualty` | `(height, step, contact, exposure, regard, text, env_factor=None) -> float` | 新轨三轴伤亡：三轴直接进公式，消费前统一取观测下限 0.5；接触乘身高² 接触面积，示人加性修正碰撞项，俯视作乘性破坏因子。 |
+| `compute_casualty` | `(height, step, destruction, text, env_factor=None) -> float` | 计算一段文本的伤亡增量（旧两轴路径：读旧破坏性，供副本与兼容报告使用）。                                                         |
+| `logic.compute_axis_casualty` | `(height, step, contact, exposure, regard, text, env_factor=None) -> float` | 三轴伤亡口径：三轴直接进公式，消费前统一取观测下限 0.5；接触乘身高² 接触面积，示人加性修正碰撞项，俯视作乘性破坏因子。供三轴显式事件接口使用；探索报告本身不推算伤亡。 |
 | `format_size` | `(size, base_size=None) -> str` | 尺寸格式化（米 / 千米，含小数位对齐），全流程共用。                                                                |
 | `length_unit_label` | `() -> str` | 当前基础长度单位标签（默认“米”），供界面输入/单位标签显示。覆盖 `format_size` 换单位时，一般也覆盖本函数让输入标签一致。 |
 | `replace_quip_tags` | `(quip_text, style, size_cat, detail_pools, quips_working=None, intr=None, dest=None, enable_confusion=False, allow_confusion_map=None) -> str` | 替换描述中的 `[类型:编号:文本]` 标记。                                                                    |
@@ -80,7 +80,7 @@ def register(runtime):
   [components](../dungeon/components.md)（显示组件）
 - **character/**：[README](../character/README.md)（全景）·
   [evolution](../character/evolution.md)（介入度 / 深度 / 行动点）·
-  [time](../character/time.md)（恢复结算 / 作息 / 导出）·
+  [time](../character/time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](../character/chat/README.md)（话题与好感 / 紧张度）·
   [lens](../character/chat/lens.md)（信息视角细节）
 - **behaviors/**：[README](../behaviors/README.md)（玩家向）·

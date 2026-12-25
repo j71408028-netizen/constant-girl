@@ -2,16 +2,18 @@
 
 ## 三轴探索的报告
 
-启用三轴探索后，现场先结算行动，报告再根据凭据选择称呼、短句和尺寸参照。
+探索主路径走三轴：现场先结算行动，报告再根据凭据选择称呼、短句和尺寸参照。
 身高如何改变现场、换姿有什么代价、何时扣地标耐久，以及三轴描述风格的写法，见[三轴探索的沙盒与报告](axis_scene.md)。
 
-## 默认旧轨的选取规则
+## 旧两轴报告引擎的选取规则（兼容保留）
 
-> **这一篇回答什么问题**：你点下「生成报告」之后，报告里的地标对比和事件描述是怎么凑到一起的——哪些地标能进、每条地标配哪段话、谁排在前面。同一套规则也决定着你写的地标 / 描述风格什么时候会被用上。
+> **这一篇回答什么问题**：旧两轴报告引擎里，地标对比和事件描述是怎么凑到一起的——哪些地标能进、每条地标配哪段话、谁排在前面。同一套规则也决定着你写的地标 / 描述风格什么时候会被这个兼容引擎用上。
+>
+> 当前探索主路径不再调用 `ReportEngine`，本页描述的配对与推进规则只保留在兼容接口与相关自检中；三轴现场与成文见上节。
 > - **普通玩家**：§1 讲一份报告由什么凑成，§2～§3 解释「这段描述为什么配的是这个地标」「合身的地标为什么没排第一」，§4 是报告里那些额外信息。
 > - **地标 / 描述风格作者**：§2 的车道决定你的内容能不能用上，§3 的顺序决定它排在哪，§6 有两个现成写法。
 >
-> 相关页面：地址怎么写、怎么注册 [address_system.md](address_system.md) · 她的空间档案与离线结算 [character/time.md](character/time.md) · 演化公式 [character/evolution.md](character/evolution.md)。
+> 相关页面：地址怎么写、怎么注册 [address_system.md](address_system.md) · 角色的长期行为 [character/time.md](character/time.md) · 演化公式 [character/evolution.md](character/evolution.md)。
 
 > **名词对照**：程序里把「谁配谁」的裁决叫**仲裁**，把「一段描述能作用在哪些地标上」叫**车道**。正文沿用这两个词，界面上都不会出现。
 
@@ -131,7 +133,7 @@
   [components](dungeon/components.md)（显示组件）
 - **character/**：[README](character/README.md)（全景）·
   [evolution](character/evolution.md)（介入度 / 深度 / 行动点）·
-  [time](character/time.md)（恢复结算 / 作息 / 导出）·
+  [time](character/time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](character/chat/README.md)（话题与好感 / 紧张度）·
   [lens](character/chat/lens.md)（信息视角细节）
 - **behaviors/**：[README](behaviors/README.md)（玩家向）·

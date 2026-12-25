@@ -26,14 +26,14 @@
 - `profile`（`services/character/profile_text.py`，档案派生层的文本化出口）：作息与
   空间偏好的可读结论与实时提示（见 [hooks-logic.md](hooks-logic.md) 的 `profile` 组）。
   scope 同样是与文件位置无关的字面量契约——以后新域按此模式扩展。
-- `offline`（`services/character/offline.py`，恢复结算）：纯计划
+- `offline`（`services/character/offline.py`，兼容离线恢复结算）：纯计划
   `offline.recover_plan` 与展示文案 `offline.report_text`；计划收到的模型参数
-  快照来自角色出身烙印（见下文三层模型）。执行与持久化仍由服务层负责
-  （见 [hooks-character.md](hooks-character.md) 的 `offline` 组）。
+  快照来自角色出身烙印（见下文三层模型）。当前探索载入与在线闲置不调用它，
+  执行与持久化仍由服务层负责（见 [hooks-character.md](hooks-character.md) 的 `offline` 组）。
 - `report`（`services/exploration/arbiter.py` 报告选取仲裁 +
-  `services/exploration/report.py` 报告引擎）：车道窗口 / 联合分 /
-  近匹配提拔是模块策略；仲裁模型参数与引擎的伤亡 / 耐久参数是
-  `report.model.*` 常量钩子。硬闸、物理走查与 stuck 判定不开放；
+  `services/exploration/report.py` 旧两轴报告引擎）：车道窗口 / 联合分 /
+  近匹配提拔是模块策略，三轴探索仍经仲裁器使用；仲裁模型参数与旧引擎的伤亡 /
+  耐久参数是 `report.model.*` 常量钩子。硬闸、物理走查与 stuck 判定不开放；
   描述选句 `select_quip_with_budget` 不在开放面
   （见 [hooks-report.md](hooks-report.md) 的 `report` 组）。
 - `chat`（`services/chat/`，聊天提示词与投递节奏）：世界语境、话题候选 /
@@ -60,7 +60,7 @@
 ## 钩子分组
 
 可覆盖目标按 scope 分组：[hooks-character.md](hooks-character.md)（`CreationService`、
-`StateService`、`offline`、`spatial`）、[hooks-report.md](hooks-report.md)（`report`）、
+`StateService`（含三轴）、`offline` 兼容、`spatial`）、[hooks-report.md](hooks-report.md)（`report`）、
 [hooks-logic.md](hooks-logic.md)（`logic`、`profile`）、[hooks-chat.md](hooks-chat.md)
 （`chat`）。完整示例见 [example-imperial.md](example-imperial.md)。
 
@@ -70,14 +70,14 @@
 
 | 层 | 内容 | 生效方式 |
 |---|---|---|
-| 世界规则 | `report.*`（含 `report.model.*` 常量）、`StateService` 坐标/行动点、`logic.*`、`offline.recover_plan` / `report_text`、`profile.*` 文本化 | 运行时钩子，随世界包启停 |
+| 世界规则 | `report.*`（含 `report.model.*` 常量）、`StateService` 坐标/行动点（三轴与旧两轴兼容）、`logic.*`、兼容 `offline.recover_plan` / `report_text`、`profile.*` 文本化 | 运行时钩子，随世界包启停 |
 | 角色出身 | 结算参数与空间/环境先验的调制烙印（`ModelTuning`） | `CreationService.derive_model_tuning` 创建时烙印，终身携带 |
 | 角色习性 | rhythm / spatial 演化表学习 | 模型内部，参数封闭（不开放） |
 
 一句话：世界包能改「世界如何运转」，不能重写「她是谁」（取舍论证见
 `docs/architecture.md` §2.6）。
 
-- **世界规则可以换**：坐标演化、选取仲裁（`report.*`）、恢复结算
+- **世界规则可以换**：三轴与旧两轴坐标演化、选取仲裁（`report.*`）、兼容恢复结算
   （`offline.recover_plan`，收到的 model 即来自角色烙印）都是「世界如何运转」
   的算法，覆盖它们不重新解释角色已学到的东西。
 - **角色出身只在创建时烙印**：结算参数与空间 / 环境先验以 `ModelTuning` 烙印在
@@ -206,7 +206,7 @@ data/worlds/<world_id>/
 |------|------|------|
 | `infra/point` | 固定流程中的单个算法点 | `logic.*` 数值核、`StateService` 坐标 / 行动点原语 |
 | `infra/data` | 固定流程中的模型参数（数值 / 表） | `report.model.*` |
-| `module/strategy` | 模块门面的决策策略，返回决策或计划 | `profile.*`、`offline.recover_plan`、`report.*`、`chat.*`、`CreationService.derive_model_tuning`（创建期烙印）；后续 `news.*` |
+| `module/strategy` | 模块门面的决策策略，返回决策或计划 | `profile.*`、兼容 `offline.recover_plan`、`report.*`、`chat.*`、`CreationService.derive_model_tuning`（创建期烙印）；后续 `news.*` |
 | `content/data` | 数据表、文案、阈值 | `logic.PREDEFINED_TAGS` |
 | 核心不变式 | 不开放，不进入目录 | 坐标夹取、AP 上限、JSON 协议、消息状态机、持久化、习性学习参数 |
 
@@ -271,7 +271,7 @@ data/worlds/<world_id>/
   [components](../dungeon/components.md)（显示组件）
 - **character/**：[README](../character/README.md)（全景）·
   [evolution](../character/evolution.md)（介入度 / 深度 / 行动点）·
-  [time](../character/time.md)（恢复结算 / 作息 / 导出）·
+  [time](../character/time.md)（载入与在线闲置 / 作息 / 导出）·
   [chat](../character/chat/README.md)（话题与好感 / 紧张度）·
   [lens](../character/chat/lens.md)（信息视角细节）
 - **behaviors/**：[README](README.md)（玩家向）·

@@ -347,7 +347,7 @@ AI 只输出 `effect: {tool, args}`，服务层按注册表校验、夹取、执
 |---|---|---|
 | news | `state.last_news` | 新闻正文（内容变化即新事件） |
 | position | `state.position` | 位置文本 |
-| evolution | 演化表最近 10 条有效记录（步进非 0，或恢复结算/聊天写入） | `changed_at` |
+| evolution | 演化表最近 10 条有效记录（步进非 0，或旧两轴/兼容结算、聊天写入） | `changed_at` |
 | ending | `achieved_endings` | `achieved_at + name` |
 
 收集是纯函数；消费只在 AI 决策成功后由服务层执行，失败保持未消费、

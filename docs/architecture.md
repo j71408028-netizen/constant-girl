@@ -99,11 +99,12 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
 
 每个 hook 还带 `layer` / `contract` / `since` / `deprecated` 元数据，
 `runtime.catalog()` 可列出。`layer` 按语义所有权划分，不按目录：基础设施
-算法点 / 模型参数、模块决策策略、内容数据。结算开放为 `offline` 组
-（`recover_plan` / `report_text`，执行走 `OfflineService` 直连）；报告选取
-仲裁开放为 `report` 组（车道 / 联合分 / 提拔与仲裁 `report.model.*` 常量），
-硬闸与物理走查不开放；报告引擎的伤亡 / 耐久参数同为 `report.model.*`
-常量（突破缩放、耐久伤害系数、残破阈值、无事件兜底）。世界包在 world.json
+算法点 / 模型参数、模块决策策略、内容数据。兼容离线结算开放为 `offline` 组
+（`recover_plan` / `report_text`，执行走 `OfflineService` 直连；当前探索载入不调用）；
+报告选取仲裁开放为 `report` 组（车道 / 联合分 / 提拔与仲裁 `report.model.*` 常量，
+三轴探索仍经仲裁器使用），硬闸与物理走查不开放；旧两轴报告引擎的伤亡 / 耐久参数
+同为 `report.model.*` 常量（突破缩放、耐久伤害系数、残破阈值、无事件兜底，仅兼容
+接口与自检使用）。世界包在 world.json
 用 `behavior_api`（整数，未声明按 1）声明面向的契约版本，与运行时
 `BEHAVIOR_API_VERSION` 不符时仅在启用诊断中警告；导航栏悬停世界包信息可
 展开完整诊断。
@@ -180,7 +181,7 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
   三层开放模型与「学习层不开放」的边界见
   `docs/designs/behaviors/dev-guide.md`。
 
-「三层开放模型」的取舍：世界规则层开放，是因为坐标演化、选取仲裁与恢复结算
+「三层开放模型」的取舍：世界规则层开放，是因为坐标演化、选取仲裁与仍保留的兼容恢复结算
 都是「世界如何运转」的算法，覆盖它们不重新解释角色已学到的东西；出身层只允许
 在创建时调制——烙印定**包络**（整体活动量、先验偏向），学习定**形状**
 （何时活跃、常去哪里），现有结构（`step_per_hour × rhythm.factor_at`、
@@ -202,13 +203,13 @@ data/packs/behaviors/imperial_units/imperial_units.py:45
 身材表算出的尺寸等级与性格表演化的介入度/破坏性——所以只能整组替换，资源设置里
 也只占一个键（`material_table`）。
 
-新轨的三轴心智模型不另起资源表，直接在 `personalities.csv` 追加七列
-（`baseline_c/e/r` / `r_in` / `r_out` / `gamma` / `explore_depth`），旧两轴列保留给旧路径；
+三轴心智模型不另起资源表，直接在 `personalities.csv` 追加七列
+（`baseline_c/e/r` / `r_in` / `r_out` / `gamma` / `explore_depth`），旧两轴列保留给副本局内与兼容钩子；
 RHC 仅保留给独立显式事件接口。角色探索由 `ExplorationContext.explore_axis` 结算，
 `core/axis_scene.py` 按一维行程生成遭遇、延续现场后果和内部偏移（载入现场先经 `sanitize_scene` 清洗并按损坏记录压低耐久），只用选择证据逐轴更新。
-姿势与换姿冷却随角色保存在 `axis_scene`，跨地址延续。三轴测量用 `size_candidate` 处理尺寸方向，旧轨 `comparison_candidate` 另附姿势候选。现场与成文分工见[三轴探索的沙盒与报告](designs/axis_scene.md)。
-新轨载入只做一次迁移与头像补全（不跑离线补演或负向演化），在线闲置由双端共用的 `ExplorationContext.tick_online_idle` 结算（仅自然回复 AP；副本活动、轴探索进行中或磁盘修订已变化时不覆盖写入）。
-新轨报告入口可按请求 ID 重放去重凭据，`outcome` 返回 `reason` 区分成功、余额不足、无路可走、取消、副本占用、档案已变化、保存失败与已结算但呈现失败。
+姿势与换姿冷却随角色保存在 `axis_scene`，跨地址延续。三轴测量用 `size_candidate` 处理尺寸方向，旧两轴报告引擎的 `comparison_candidate` 另附姿势候选（兼容保留）。现场与成文分工见[三轴探索的沙盒与报告](designs/axis_scene.md)。
+探索载入只做一次三轴迁移与头像补全（不跑离线补演或负向演化），在线闲置由双端共用的 `ExplorationContext.tick_online_idle` 结算（仅自然回复 AP；副本活动、轴探索进行中或磁盘修订已变化时不覆盖写入）。
+探索报告入口可按请求 ID 重放去重凭据，`outcome` 返回 `reason` 区分成功、余额不足、无路可走、取消、副本占用、档案已变化、保存失败与已结算但呈现失败。
 `persistence/landmark_repo.py` 从风格地址伴随文件读取环境模板，`services/exploration/catalog.py` 随所选地标风格装配。
 `services/exploration/axis_explore.py` 解析同址和上级环境，排除仅供换算的条目，并在现场结算后核对独特地标身份与损失。
 `core/axis_scene.py` 在一维区段刷新时选择常规或开阔切面。配置区段的布局以地址和区段序号取种，反应另用请求种子。
