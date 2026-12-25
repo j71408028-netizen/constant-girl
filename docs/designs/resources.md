@@ -347,6 +347,7 @@ data/packs/minigames/<id>/manifest.json
 | `horizontal_type` | str | `length` | 仅 `horizontal` 有意义：`length` / `width` |
 | `address` | str | 空 | 注册地址（见 [address_system.md](address_system.md)） |
 | `address_mode` | str | 空 | 空 / `inherit` / `portable` / `exact` / `relative` |
+| `scene_kind` | str | 空 | 三轴探索的现场形制，如 `楼房`、`塔楼`，留空按名称推断，`reference` 仅供换算 |
 | `destructible` | str | 空 | 空 = 可破坏；`no` = 不可破坏（耐久恒为完好） |
 
 **`frequency` 判的是「报告里有没有真的靠近它」**：`unique` 是报告语境中**确实观察到了物理
@@ -359,6 +360,11 @@ data/packs/minigames/<id>/manifest.json
 
 措辞跟着这个字段走：`common` 用定性说法（尚不足 / 相当于 / 完全超过），`unique` 才给
 两位小数的倍数——只有后者是「量过」的。
+
+三轴探索中，`scene_kind` 描述对象的形制，`frequency` 决定其常见或独特身份，`destructible` 控制耐久。
+例如一座塔可写 `塔楼`，两地间的距离可写 `reference`。内置全球地标与极大尺度参照物均只供三轴换算。
+地址伴随文件还可用 `environments` 把地址关联到 `templates` 中的环境模板。
+配置示例见 `data/packs/landmarks/chinese_mix.addr.json`，字段和同址转向规则见[三轴探索的沙盒与报告](axis_scene.md)。
 
 **`destructible` 管的是另一件事：物理上能坏，不等于叙事上允许坏。** 独特地标默认随报告扣
 耐久（`残破` → 耗尽后不再入选），对建筑、桥梁是对的；行星、山脉、海沟这类实体往往必须

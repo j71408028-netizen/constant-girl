@@ -209,9 +209,13 @@ RHC 仅保留给独立显式事件接口。角色探索由 `ExplorationContext.e
 姿势与换姿冷却随角色保存在 `axis_scene`，跨地址延续。三轴测量用 `size_candidate` 处理尺寸方向，旧轨 `comparison_candidate` 另附姿势候选。现场与成文分工见[三轴探索的沙盒与报告](designs/axis_scene.md)。
 新轨载入只做一次迁移与头像补全（不跑离线补演或负向演化），在线闲置由双端共用的 `ExplorationContext.tick_online_idle` 结算（仅自然回复 AP；副本活动、轴探索进行中或磁盘修订已变化时不覆盖写入）。
 新轨报告入口可按请求 ID 重放去重凭据，`outcome` 返回 `reason` 区分成功、余额不足、无路可走、取消、副本占用、档案已变化、保存失败与已结算但呈现失败。
-`services/exploration/axis_explore.py` 负责地址线索与破坏后的地标归属，报告只呈现凭据。
-超过常规身高分类上限时，三轴报告把尺度对比单独存入批次的 `scale_measurements`，即使没有现场行动也可测量、解锁和重看。
-尺度对比只从已选地标风格取无地址常见参照，`extension` 也需明确选用。没有合适对比和行动时显示等待报告。沙盒只处理同址且达到操作尺度下限的地物，不生成街区行人或选取描述。
+`persistence/landmark_repo.py` 从风格地址伴随文件读取环境模板，`services/exploration/catalog.py` 随所选地标风格装配。
+`services/exploration/axis_explore.py` 解析同址和上级环境，排除仅供换算的条目，并在现场结算后核对独特地标身份与损失。
+`core/axis_scene.py` 在一维区段刷新时选择常规或开阔切面。配置区段的布局以地址和区段序号取种，反应另用请求种子。
+切面选择不改变角色地址。环境暴露估计只参与选择，不写入角色空间档案，也不作为耐久损失。
+`services/exploration/axis_narrative.py` 分别保存现场称呼、换算参照和旁注。重看按凭据呈现，不重新生成现场。
+超过常规身高分类上限，或只选换算资源且没有现场行动时，三轴报告把尺度对比单独存入批次的 `scale_measurements`，即使没有现场行动也可测量、解锁和重看。
+尺度对比只从已选地标风格取无地址常见参照，`extension` 也需明确选用。没有合适对比和行动时显示等待报告。超过常规身高分类上限时，沙盒只处理同址且达到操作尺度下限的地物，不生成街区行人或选取描述。
 `core/report_document.py` 定义报告头、事件组、收尾和依据。专业版和挂件共用结构化行，
 `services/exploration/report_text.py` 负责编排、纯文本输出及历史文本解析。
 档案导出优先按 `persistence/report_layout.py` 保存的行索引恢复样式。
