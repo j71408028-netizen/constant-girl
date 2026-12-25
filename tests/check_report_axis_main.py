@@ -178,11 +178,24 @@ check("重复目标只处理一次，超尺度离开不制造证据",
       len(results) == len(batch["actions"]) == 1
       and results[0]["axis_coordinates"] == runtime.state.coordinates
       and results[0]["event_type"] == "leave")
+def _runtime_outcome(rt):
+    """行动与读数，不含随描述语料变化的叙述文本。"""
+    log = []
+    for batch in rt.event_log:
+        b = dict(batch)
+        b["actions"] = [{k: v for k, v in a.items()
+                         if k not in ("description", "csv_description", "quip_style")}
+                        for a in batch.get("actions", [])]
+        log.append(b)
+    return rt.state, rt.action_points, log
+
+
 for matrix in ({}, {"small": {(2, 2): [{"type": "contact.advance", "step": 99,
                                         "text": "完全不同的描述"}]}}):
     engine.catalog.quips = matrix
     other = engine.generate(_core_state(), [], axis_runtime=runtime)
-    check("替换或移除语料不改变行动和读数", other["axis_runtime"] == data["axis_runtime"])
+    check("替换或移除语料不改变行动和读数",
+          _runtime_outcome(other["axis_runtime"]) == _runtime_outcome(data["axis_runtime"]))
 check("旧二维展示仅为投影",
       all((r["intrusion"], r["destruction"]) ==
           (r["axis_coordinates"][0], r["axis_coordinates"][2]) for r in results))
@@ -438,10 +451,12 @@ with TemporaryDirectory() as folder:
           landmark.name in ctx.axis_report(loaded, unmeasured["batch"]).report_text
           and landmark.name not in ctx.axis_report(loaded, ambiguous["batch"]).report_text)
     cat.selected_quip_styles = ["test"]
+    cat.merged_landmarks = [Landmark("小塔", 3., "vertical", "common")]
     with patch.object(cat.quip_repo, "load_meta", return_value={"scene_descriptions": {
             "use": ["{name}倚住{landmark}。"], "leave": ["无关动作"]}}):
         common = damage_sample([replace(landmark, name="小塔", frequency="common")], .3)
     cat.selected_quip_styles = []
+    cat.merged_landmarks = []
     story = ctx.axis_report(loaded, common["batch"]).report_text
     check("常见地标按动作取句，重看无需风格，只作常规对比且无具名扣损",
           "倚住小塔" in story and "无关动作" not in story and "当地耐久" not in story
@@ -570,7 +585,8 @@ with TemporaryDirectory() as folder:
           and paid["actions"][1]["measurements"][0]["source"] == "contact"
           and paid["refund"] == 6 and len(paid_report.comparisons) == 2
           and set(resumed.size_unlocks) == set(sample.body_parts) - {"身高"}
-          and sum(line.kind == "compare" for line in paid_report.document.groups[0].lines) == 2
+          and all(m["part"] in paid_report.report_text for m in paid_report.comparisons)
+          and "└─" not in paid_report.report_text and "📏" not in paid_report.report_text
           and len(paid_report.document.groups) == 1 and resumed.axis_scene == sample.axis_scene
           and resumed.landmark_durability == sample.landmark_durability
           and ctx.explore_axis(resumed, "paid-damage") == paid
@@ -648,6 +664,91 @@ with TemporaryDirectory() as folder:
     choice = _select(sizes, [(actions[0], ref, 0)], set(), set(), "contact")[2]
     check("实际手部接触优先于等长足部，换算不会生成姿势",
           choice["part"] == "手掌长度" and "posture" not in choice)
+
+    from services.exploration.axis_narrative import (
+        _release_probability, describe, snapshot_narrative, translate_landmark,
+    )
+    pools = [Landmark("消防栓", .8, "vertical", "common"),
+             Landmark("六层砖混住宅", 18., "vertical", "common"),
+             Landmark("山区峡谷", 1000., "vertical", "common")]
+    sample = dict(key="k", axis=0, action="leave", reason="choice", label="沿街楼房", tick=0, level=1,
+                  facts=dict(size=18.5, dimension="vertical", feature="日常", local=True),
+                  coordinates=(2., 2., 2.), durability_before=1., durability_after=1.)
+    check("沙盒对象按尺寸与属性就近转译为常见地标",
+          translate_landmark(sample, pools, set(), "", False)["name"] == "六层砖混住宅")
+    alien = dict(sample, label="塔楼", facts=dict(size=600., dimension="vertical",
+                                                  feature="日常", local=True))
+    check("常见地标只是假设性参照，不硬凑沙盒名也不要求同址类别",
+          translate_landmark(alien, pools, set(), "", False)["name"] == "山区峡谷")
+    style_cat = _StubCatalog({"blocked_words": []}, {})
+    style_cat.merged_landmarks = pools
+    style_cat.quip_repo = _StubQuipRepo()
+    cond = dict(sample, tick=1, facts=dict(sample["facts"], posture="bent"))
+    plain = dict(sample, tick=2, facts=dict(sample["facts"], posture="standing"))
+    style_cat.quips = {"small": {(2, 2): [
+        {"text": "她[b:4:俯身细看]{landmark}。", "style": "test", "step": .5,
+         "axis_applicable": (2, None, 2)},
+        {"text": "她[b:1:站着打量]{landmark}。", "style": "test", "step": .9,
+         "axis_applicable": (2, None, 2)},
+        {"text": "远处才有{landmark}。", "style": "test", "step": .5,
+         "axis_applicable": (4, 4, 4)},
+    ]}}
+    with patch.object(style_cat.quip_repo, "load_meta", return_value={"scene_descriptions": {
+            "leave": ["经过{landmark}时，{name}只是看了看。"]}}):
+        with patch("services.exploration.axis_narrative.Random") as rng_cls:
+            rng_cls.return_value.random.side_effect = [0., 0.]
+            rng_cls.return_value.choices.side_effect = (
+                lambda seq, weights=None, k=1: [seq[0]])
+            snapshot_narrative([cond, plain], [], "", style_cat, ["test"], "阿恒", "cond",
+                               size_cat="small")
+    check("按 CSV 现成坐标与姿势选句生成独立描述行",
+          "俯身细看" in cond["csv_description"] and "俯身细看" not in describe(cond)
+          and "站着打量" in plain["csv_description"] and "站着打量" not in describe(plain)
+          and "只是看了看" in describe(cond) and "远处才有" not in describe(cond)
+          and "六层砖混住宅" in describe(cond))
+    check("累积步进越多释放概率越高",
+          _release_probability(0.) == 0. and _release_probability(1.) < _release_probability(2.)
+          < _release_probability(3.) < 1.)
+    steps = [dict(sample, tick=3 + i, facts=dict(sample["facts"], posture="standing"))
+             for i in range(4)]
+    with patch.object(style_cat.quip_repo, "load_meta", return_value={"scene_descriptions": {
+            "leave": ["{name}只是看了看。"]}}):
+        with patch("services.exploration.axis_narrative.Random") as rng_cls:
+            rng_cls.return_value.random.side_effect = [.8, .5, .7, .1]
+            rng_cls.return_value.choices.side_effect = (
+                lambda seq, weights=None, k=1: [seq[0]])
+            snapshot_narrative(steps, [], "", style_cat, ["test"], "阿恒", "credit",
+                               size_cat="small")
+    check("步进累积到阈值才释放，成功后扣掉条目步进",
+          "csv_description" not in steps[0] and "csv_description" in steps[1]
+          and "csv_description" not in steps[2] and "csv_description" in steps[3])
+    from services.exploration.report_text import _scene_group
+    grouped = _scene_group([(sample, dict(
+        display_text="阿恒停下来，问行人想从哪边过去。双方商量妥了。",
+        comparison_text="她的臂长约 12.00 米，是广州塔高度的 1/50。",
+        description_text="阿恒的轮廓在夕阳下维持着少女特有的柔和。",
+        narrative=True))])
+    check("日志行、地标对比行与描述行各自独立成行",
+          [(line.kind, line.text) for line in grouped.lines[:-1]]
+          == [("body", "阿恒停下来，问行人想从哪边过去。双方商量妥了。"),
+              ("compare", "她的臂长约 12.00 米，是广州塔高度的 1/50。"),
+              ("quip", "阿恒的轮廓在夕阳下维持着少女特有的柔和。")])
+    from services.exploration.axis_explore import _birth_position
+
+    class _BirthAddresses:
+        def address_ex(self, lm):
+            return lm.address, ""
+
+    dense_a = "1e5_1e3_1e2@W-A-B-x"
+    dense_b = "1e5_1e3_1e2@W-A-B-y"
+    sparse = "1e5_1e3_1e2@W-C-D-x"
+    birth_lms = [Landmark(n, 100., "vertical", "unique", address=a)
+                 for n, a in (("甲", dense_a), ("乙", dense_a),
+                              ("丙", dense_b), ("丁", dense_b), ("戊", sparse))]
+    picks = {_birth_position(_BirthAddresses(), birth_lms, f"birth-{i}")
+             for i in range(16)}
+    check("无位置的新角色随机落在地标密集的地址",
+          picks == {dense_a, dense_b} and sparse not in picks)
 
 
 from core.axis_action import Mind, Target, explore, observe
