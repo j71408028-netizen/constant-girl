@@ -183,7 +183,8 @@ _, doc = _export(_state(_rows), _root(), name="口径.html")
 for _word in ("编者", "无法观测", "角色扮演"):
     check(f"页面不出现「{_word}」", _word not in doc, _word)
 check("页脚保留出处", "由 GtsWiki 导出" in doc)
-check("灾害分析保留模型口径", "GtsWiki 内部模型推算" in doc)
+check("无三轴读数的档案也不伪造疏散推算",
+      "影响范围尚无结算依据" in doc and "GtsWiki 内部模型推算" not in doc)
 check("简介不声明模型推算", "由内部模型" not in doc and "活动记录推得" not in doc)
 
 # ---------------- 汇总 ----------------

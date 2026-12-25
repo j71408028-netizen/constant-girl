@@ -127,14 +127,14 @@ with TemporaryDirectory() as folder:
     check("新轨二次载入幂等不再落盘刷新时间",
           ctx.load_character_state("legacy-one").updated_at == loaded.updated_at)
 
-    # 同一档退回旧轨：旧轨恢复离线 AP（与负向演化规则各自承担）
+    # 主路径已单轨：显式 legacy 设置不再触发旧离线恢复与负向演化
     ctx.settings["axis_track"] = "legacy"
     legacy_loaded = ctx.load_character_state("legacy-one")
     legacy_sources = [r.source for r in legacy_loaded.evolution]
-    check("退回旧轨仍执行旧轨离线恢复与低 AP 负向演化",
-          "recover_evolution" in legacy_sources
-          and "apply_negative_evolution" in legacy_sources
-          and legacy_loaded.updated_at >= loaded.updated_at)
+    check("显式 legacy 设置载入也不写旧离线演化",
+          "recover_evolution" not in legacy_sources
+          and "apply_negative_evolution" not in legacy_sources
+          and legacy_loaded.axis_coordinates is not None)
 
     # 1b. 在线闲置：新轨只回 AP（上限 100），不动旧表 / 偏移 / 现场时刻
     ctx.settings["axis_track"] = "axis"
@@ -158,14 +158,14 @@ with TemporaryDirectory() as folder:
     ctx.tick_online_idle(full_state)
     check("自然回复上限 100 不被闲置突破", full_state.action_points == 100)
 
-    # 旧轨闲置：保留 step decay 行
+    # 闲置已单轨：显式 legacy 设置也只回点不写 step decay
     ctx.settings["axis_track"] = "legacy"
     legacy_idle = make_state("idle-legacy", ap=30)
     repo.save(legacy_idle)
     ctx.tick_online_idle(legacy_idle)
-    check("旧轨在线闲置仍写 apply_step_decay 演化行",
+    check("显式 legacy 设置在线闲置也不写 apply_step_decay",
           legacy_idle.action_points > 30
-          and any(r.source == "apply_step_decay" for r in legacy_idle.evolution))
+          and not any(r.source == "apply_step_decay" for r in legacy_idle.evolution))
     ctx.settings["axis_track"] = "axis"
 
     # 1c. 写入权守卫：副本中、探索中、磁盘已有新修订、保存失败

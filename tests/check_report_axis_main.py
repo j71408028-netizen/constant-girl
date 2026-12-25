@@ -337,9 +337,14 @@ with TemporaryDirectory() as folder:
                                           "axis_event_log": 42})
     check("损坏字段清理", broken.axis_coordinates is None and broken.axis_event_log == [])
     cat.settings["axis_track"] = "legacy"
-    check("切回旧轨不接受新轨唤醒", ctx.explore_axis(loaded, "next") is None)
+    legacy_probe = CharacterSnapshot.from_dict({**saved, "giantess_id": "legacy-setting"})
+    cat.character_repo.save(legacy_probe)
+    probe_outcome = {}
+    probe_receipt = ctx.explore_axis(legacy_probe, "next", outcome=probe_outcome)
+    check("显式 legacy 设置不再切换探索主路径",
+          probe_receipt is not None and probe_outcome.get("reason") == "ok"
+          and asdict(ctx.load_character_state("one")) == saved)
     cat.settings["axis_track"] = "axis"
-    check("切回新轨保留原状态", asdict(ctx.load_character_state("one")) == saved)
 
     cat.merged_landmarks = []
     wait = ctx.explore_axis(loaded, "empty")

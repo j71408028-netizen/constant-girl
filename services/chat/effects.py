@@ -4,9 +4,8 @@
 
 - 角色提示、近期记忆与玩家明确触发的效果分开；普通回答不改现场；
 - ``self_view`` 只改公开自我描述（内部状态，按正文去重），不改现场；
-- 旧 ``step_nudge`` 仅在旧轨保留且需玩家明确授权，新轨退役；
-- 新轨 ``axis_nudge`` 经 ``services.axis_sources`` 结算三轴，带来源、
-  目标、时间与去重依据，并写入 ``axis_event_log``，可追到下一次实际选择；
+- ``axis_nudge`` 经 ``services.axis_sources`` 结算三轴，带来源、目标、
+  时间与去重依据，并写入 ``axis_event_log``，可追到下一次实际选择；
 - 每轮最多一个 effect；未知工具或非法参数一律丢弃，不重试；执行（含
   未授权、失败）都追加一条 :class:`ChatEffect`，保留最近 ``APPLIED_EFFECT_LIMIT`` 条。
 
@@ -21,17 +20,13 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from core import axis_model as am
 from core.models import (APPLIED_EFFECT_LIMIT, CharacterSnapshot, ChatEffect,
                          ChatState)
 from services.axis_runtime import AxisRuntime
 from services.axis_sources import SourceEventRequest, apply_source_event
-from services.state_service import StateService
 
 # self_view 单条追加长度上限
 SELF_VIEW_CHAR_LIMIT = 500
-# 单次步长微调幅度
-STEP_NUDGE_AMOUNT = 0.02
 # 新轨聊天授权效果的三轴步进（小步，仅改内部倾向，不直接改现场）
 AXIS_NUDGE_STEP = 0.12
 AXIS_NUDGE_NAMES = ("contact", "exposure", "regard")
@@ -49,14 +44,9 @@ EFFECT_TOOL_HINTS = {
         '{"text": "..."}：补充一段你愿意公开的自我描述；追加在已有介绍后，'
         f"不改写旧内容，单条不超过 {SELF_VIEW_CHAR_LIMIT} 字"
     ),
-    "step_nudge": (
-        '{"axis": "intrusion|destruction", "direction": -1|0|1}：'
-        "旧轨才可用，且需玩家明确授权；轻微调整接下来行为深度"
-    ),
     "axis_nudge": (
         '{"axis": "contact|exposure|regard", "direction": -1|0|1}：'
-        "新轨才可用，且需玩家明确授权；轻微调整一项内部倾向，"
-        "每轴每日至多结算一次"
+        "需玩家明确授权；轻微调整一项内部倾向，每轴每日至多结算一次"
     ),
 }
 
@@ -74,11 +64,6 @@ class EffectResult:
 
 def _fail(detail: str) -> EffectResult:
     return EffectResult(False, detail)
-
-
-def _is_axis_track(state: CharacterSnapshot) -> bool:
-    coords = getattr(state, "axis_coordinates", None)
-    return isinstance(coords, (list, tuple)) and len(coords) == am.AXIS_COUNT
 
 
 def _dedup_key(tool: str, target: str, moment: datetime.datetime,
@@ -116,39 +101,10 @@ def _apply_self_view(state: CharacterSnapshot, args: dict) -> EffectResult:
     return EffectResult(True, "已追加到公开自我介绍", True)
 
 
-def _apply_step_nudge(state: CharacterSnapshot, args: dict, *,
-                      chat_state: ChatState, moment: datetime.datetime,
-                      dedup_key: str, effect_id: str) -> EffectResult:
-    """旧轨深度微调：已退役于新轨，且需玩家明确授权与当日去重。"""
-    if _is_axis_track(state):
-        return _fail("旧深度微调已在新轨退役，改用 axis_nudge")
-    axis = args.get("axis")
-    direction = args.get("direction")
-    if axis not in ("intrusion", "destruction"):
-        return _fail("step_nudge.axis 必须是 intrusion/destruction")
-    try:
-        direction = int(direction)
-    except (TypeError, ValueError):
-        return _fail("step_nudge.direction 必须是 -1/0/1")
-    if direction not in (-1, 0, 1):
-        return _fail("step_nudge.direction 必须是 -1/0/1")
-    if _settled_today(chat_state, dedup_key):
-        return EffectResult(True, "当日已结算，未重复推进")
-    changed = StateService.nudge_depths(
-        state, axis, direction, amount=STEP_NUDGE_AMOUNT)
-    if changed is None:
-        return EffectResult(True, "深度未变化")
-    old, new = changed
-    return EffectResult(
-        True, f"{axis} 深度 {old:.3f} → {new:.3f}", True)
-
-
 def _apply_axis_nudge(state: CharacterSnapshot, args: dict, *,
                       chat_state: ChatState, moment: datetime.datetime,
                       dedup_key: str, effect_id: str) -> EffectResult:
-    """新轨授权效果：走来源事件内核，日志可追到下一次实际选择。"""
-    if not _is_axis_track(state):
-        return _fail("当前角色未启用三轴运行态")
+    """授权效果：走来源事件内核，日志可追到下一次实际选择。"""
     axis = args.get("axis")
     direction = args.get("direction")
     if axis not in AXIS_NUDGE_NAMES:
@@ -190,7 +146,6 @@ def _apply_axis_nudge(state: CharacterSnapshot, args: dict, *,
 
 EFFECT_HANDLERS: dict[str, Callable[..., EffectResult]] = {
     "self_view": lambda state, args, **kw: _apply_self_view(state, args),
-    "step_nudge": _apply_step_nudge,
     "axis_nudge": _apply_axis_nudge,
 }
 

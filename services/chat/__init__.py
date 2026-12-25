@@ -30,8 +30,8 @@
 - 属性操作白名单（轻度）：attitude（聊天态度，聊天域内）、
   action_points（经 StateService 消耗/恢复）；世界影响不再直接写
   intrusion / destruction / casualties，统一走至多一个 effect
-  （services.chat.effects：self_view 按正文去重，step_nudge 仅在旧轨
-  保留，新轨改 axis_nudge 并经 services.axis_sources 结算）；
+  （services.chat.effects：self_view 按正文去重，axis_nudge 经
+  services.axis_sources 结算）；
   角色提示、近期记忆与玩家明确授权的效果分开，普通回答不改现场，
   非 self_view 效果未获授权只记提案日志，执行失败不影响已生成的回复；
 - AI 可用 nick 自主改变对玩家的称呼（聊天域内 user_nick，不改主档案）；

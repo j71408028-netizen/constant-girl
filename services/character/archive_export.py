@@ -100,93 +100,10 @@ def _data_uri(raw: bytes, mime: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
 
 
-def _fmt_num(v, nd=2) -> str:
-    try:
-        return f"{float(v):,.{nd}f}"
-    except (TypeError, ValueError):
-        return str(v)
-
-
-def _stat_gradient(ratio) -> tuple:
-    """复刻状态面板的 绿→黄→红 渐变，返回 (亮色, 暗色) 十六进制对。"""
-    try:
-        ratio = min(1.0, max(0.0, float(ratio)))
-    except (TypeError, ValueError):
-        ratio = 0.0
-    if ratio <= 0.5:
-        t = ratio / 0.5
-        r = 76 + int((255 - 76) * t)
-        g = 175 + int((193 - 175) * t)
-        b = 80 + int((7 - 80) * t)
-    else:
-        t = (ratio - 0.5) / 0.5
-        r = 255 + int((244 - 255) * t)
-        g = 193 + int((67 - 193) * t)
-        b = 7 + int((54 - 7) * t)
-    return (f"#{r:02x}{g:02x}{b:02x}",
-            f"#{max(0, r - 30):02x}{max(0, g - 30):02x}{max(0, b - 30):02x}")
-
-
-# 介入度 / 破坏性的「当前状态」分档解读。
-# 这里描述已经发生的客观影响，与创建角色对话框里的「潜质」文案分套：
-# 潜质可以说意愿与期待，状态只描述后果，不揣测动机（见发布指南 Q1）。
-_INTRUSION_BUCKETS = [
-    (0.0, "她参与人类生活全凭机缘，时而缺乏兴趣，时而混迹其中。"),
-    (0.5, "她在多数时候作壁上观，只在兴趣使然时偶尔掺上一脚。"),
-    (1.5, "她习惯了主动进入人们的视野，但仍为自己留足退出的余地。"),
-    (2.5, "她巨大身体的存在感强烈地渗透进每场相遇，几乎从不缺席。"),
-    (3.5, "少女的甜蜜支配无孔不入，时刻摆弄着人类的精神与道德观。"),
-]
-
-_DESTRUCTION_BUCKETS = [
-    (0.0, "破坏是否发生难以预测，损失可能在任何时刻出现。"),
-    (0.5, "行动造成的影响有限，极少引发真正的破坏。"),
-    (1.5, "行动沿途留下或轻或重的痕迹，破坏难以避免。"),
-    (2.5, "破坏波及成片区域，损毁范围大且难以回避。"),
-    (3.5, "所过之处连片化为废墟，损毁规模已达上限。"),
-]
-
-
-def _pick_level(value: float, buckets) -> str:
-    """按阈值表下限取文案：返回最后一个 value >= 下限 的形容。"""
-    picked = buckets[0][1]
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
-        return picked
-    for lo, text in buckets:
-        if value + 1e-9 >= lo:
-            picked = text
-    return picked
-
-
-def _evacuation_coef(value: float) -> int:
-    """由介入度/破坏性档位给出影响范围系数（身高倍数）。"""
-    try:
-        d = float(value)
-    except (TypeError, ValueError):
-        d = 0.0
-    if d < 0.5:
-        return 2
-    if d < 1.5:
-        return 5
-    if d < 2.5:
-        return 10
-    if d < 3.5:
-        return 18
-    return 30
-
-
-def _axis_track(state: CharacterSnapshot) -> bool:
-    """新三轴运行态：旧介入/破坏与旧伤亡曲线不再作为事实依据。"""
-    coords = getattr(state, "axis_coordinates", None)
-    return isinstance(coords, (list, tuple)) and len(coords) == 3
-
-
 def _build_guide_block(state: CharacterSnapshot) -> str:
     """应对指南块：当前地址（含定位精度提示）+ 影响范围 + 参考数据警告。
 
-    新轨缺少在场者、影响范围、撤离或明确结局依据时，影响范围显示「未计算」，
+    缺少在场者、影响范围、撤离或明确结局依据时，影响范围显示「未计算」，
     不把旧介入度/破坏性或三轴投影当成疏散与无秩序推算的输入。
     """
     pos = (state.position or "").strip()
@@ -209,20 +126,7 @@ def _build_guide_block(state: CharacterSnapshot) -> str:
     if height > 0 and cell > height * 100:
         loc_html += " <span class='guide-imprecise'>⚠ 当前定位可能不精确</span>"
 
-    axis_track = _axis_track(state)
-    if axis_track:
-        range_html = "未计算（缺少在场者、影响范围与撤离依据）"
-    else:
-        try:
-            intrusion_v = float(state.intrusion)
-        except (TypeError, ValueError):
-            intrusion_v = 0.0
-        coef_d = _evacuation_coef(state.destruction)
-        evac = height * coef_d
-        lawless = evac * intrusion_v / 10.0   # 无秩序范围 = 疏散范围 × 介入度 / 10
-        range_html = (
-            f"疏散范围 <strong class='guide-num'>{_esc(format_size(evac))}</strong>"
-            f"（无秩序范围 <strong class='guide-num'>{_esc(format_size(lawless))}</strong>内建议自行逃生）")
+    range_html = "未计算（缺少在场者、影响范围与撤离依据）"
 
     return (
         "<div class='ana-guide'>"
@@ -230,12 +134,9 @@ def _build_guide_block(state: CharacterSnapshot) -> str:
         f"<div class='guide-row'><span class='guide-k'>当前地址</span>{loc_html}</div>"
         "<div class='guide-row'><span class='guide-k'>影响范围</span>"
         f"<span class='guide-v'>{range_html}</span></div>"
-        "<div class='guide-warn'>" + (
-            "⚠ 影响范围尚无结算依据，请以官方防灾指导为准。"
-            if axis_track else
-            "⚠ 本栏数据均由 GtsWiki 内部模型推算，"
-            "不代表真实应对建议，请以官方防灾指导为准。") + "</div>"
-        "</div>"
+        "<div class='guide-warn'>"
+        "⚠ 影响范围尚无结算依据，请以官方防灾指导为准。"
+        "</div></div>"
     )
 
 
@@ -385,493 +286,36 @@ def _build_infobox(state: CharacterSnapshot, img_srcs: list, latest_date: str) -
 
 
 def _build_analysis_section(state: CharacterSnapshot) -> str:
-    """灾害分析：介入度/破坏性指标（数值与趋势、进度条、分档解读）、
-    演化统计图、当前地址与疏散范围参考，末尾附参考数据警告。
+    """状态与应对：观测等级与三轴总体、当前地址与影响范围说明。
 
-    新三轴档案只展示观测等级与三轴总体高/低；缺少在场者、影响范围、
-    撤离或明确结局依据时，伤亡与疏散范围一律显示「未计算」，不把接触
-    当介入、俯视当破坏，也不由档案或报告互相推导新后果。
+    只展示观测等级与三轴总体高/低；缺少在场者、影响范围、撤离或明确结局
+    依据时，伤亡与影响范围一律显示「未计算」，不把接触当介入、俯视当破坏，
+    也不由档案或报告互相推导新后果。
     """
-    if _axis_track(state):
-        from core.logic import get_size_category, size_level_text
-        from services.news import overall_axis_band
-        level = size_level_text(get_size_category(state.height) or "")
-        band = overall_axis_band(state.axis_coordinates)
-        band_text = "高" if band == "high" else "低" if band == "low" else "未计算"
-        metrics_html = (
-            "<div class='stat-item'><div class='stat-line'>"
-            f"<span class='stat-name'>观测等级</span>"
-            f"<span class='stat-val'>{_esc(level or '未知')}</span></div>"
-            "<div class='stat-read'>由身高分档，不推断伤亡</div></div>"
-            "<div class='stat-item'><div class='stat-line'>"
-            "<span class='stat-name'>三轴总体</span>"
-            f"<span class='stat-val'>{_esc(band_text)}档</span></div>"
-            "<div class='stat-read'>接触、示人、俯视的总体高低，不代替介入或破坏</div></div>"
-        )
-        return (
-            "<div class='ana-grid'>"
-            "<div class='ana-left'><div class='ana-stats'>"
-            f"{metrics_html}</div></div>"
-            "<div class='ana-right'><p class='empty-hint'>"
-            "伤亡与影响范围未计算（缺少在场者、影响范围与撤离依据）"
-            "</p></div></div>"
-            f"{_build_guide_block(state)}"
-        )
-
-    def trend_of(step: float) -> tuple:
-        try:
-            step = float(step)
-        except (TypeError, ValueError):
-            step = 0.0
-        if step >= 0.25:
-            return ("↗", "预计持续增强", "trend-up")
-        if step <= -0.25:
-            return ("↘", "预计逐步收敛", "trend-down")
-        return ("→", "预计保持平稳", "trend-flat")
-
-    def metric(name, value, step, read_text):
-        try:
-            val = min(4.5, max(0.0, float(value)))
-        except (TypeError, ValueError):
-            val = 0.0
-        ratio = val / 4.5
-        light, dark = _stat_gradient(ratio)
-        pct = f"{ratio * 100:.0f}%"
-        arrow, phrase, cls = trend_of(step)
-        return (
-            f"<div class='stat-item'>"
-            f"<div class='stat-line'>"
-            f"<span class='stat-name'>{name}</span>"
-            f"<span class='stat-val'>{_fmt_num(val)} / 4.5</span>"
-            f"<span class='stat-trend {cls}'><span class='trend-arrow'>{arrow}</span>{phrase}</span>"
-            f"</div>"
-            f"<div class='stat-track'><div class='stat-fill' "
-            f"style='width:{pct};--sf1:{light};--sf2:{dark}'></div></div>"
-            f"<div class='stat-read'>{_esc(read_text)}</div>"
-            f"</div>"
-        )
-
-    step_i = state.current_depth_intrusion
-    step_d = state.current_depth_destruction
+    from core.logic import get_size_category, size_level_text
+    from services.news import overall_axis_band
+    level = size_level_text(get_size_category(state.height) or "")
+    band = overall_axis_band(state.axis_coordinates)
+    band_text = "高" if band == "high" else "低" if band == "low" else "未计算"
     metrics_html = (
-        metric("介入度", state.intrusion, step_i,
-               _pick_level(state.intrusion, _INTRUSION_BUCKETS))
-        + metric("破坏性", state.destruction, step_d,
-                 _pick_level(state.destruction, _DESTRUCTION_BUCKETS))
+        "<div class='stat-item'><div class='stat-line'>"
+        f"<span class='stat-name'>观测等级</span>"
+        f"<span class='stat-val'>{_esc(level or '未知')}</span></div>"
+        "<div class='stat-read'>由身高分档，不推断伤亡</div></div>"
+        "<div class='stat-item'><div class='stat-line'>"
+        "<span class='stat-name'>三轴总体</span>"
+        f"<span class='stat-val'>{_esc(band_text)}档</span></div>"
+        "<div class='stat-read'>接触、示人、俯视的总体高低，不代替介入或破坏</div></div>"
     )
-
-    left_html = f"<div class='ana-stats'>{metrics_html}</div>"
     return (
         "<div class='ana-grid'>"
-        f"<div class='ana-left'>{left_html}</div>"
-        f"<div class='ana-right'>{_build_evolution_chart(state)}</div>"
-        "</div>"
+        "<div class='ana-left'><div class='ana-stats'>"
+        f"{metrics_html}</div></div>"
+        "<div class='ana-right'><p class='empty-hint'>"
+        "伤亡与影响范围未计算（缺少在场者、影响范围与撤离依据）"
+        "</p></div></div>"
         f"{_build_guide_block(state)}"
     )
-
-
-def _fmt_compact_num(v) -> str:
-    """把数值压缩为中文数量级文本（如 1万 / 350万 / 2.5亿），用于坐标轴刻度。"""
-    v = float(v)
-    if v >= 1e8:
-        return f"{v / 1e8:g}亿"
-    if v >= 1e4:
-        return f"{v / 1e4:g}万"
-    return f"{v:g}"
-
-
-def _daytime_hours(start: datetime.datetime, end: datetime.datetime) -> float:
-    """统计 [start, end) 中落在日间（6–18点）的小时数，与 StateService 同规则。"""
-    day_start_hour, night_start_hour = 6, 18
-    if end <= start:
-        return 0.0
-    total = 0.0
-    t = start
-    while t < end:
-        next_t = min(t.replace(minute=0, second=0, microsecond=0)
-                     + datetime.timedelta(hours=1), end)
-        if day_start_hour <= t.hour < night_start_hour:
-            total += (next_t - t).total_seconds() / 3600.0
-        t = next_t
-    return total
-
-
-def _nice_axis(lo: float, hi: float, target: int = 4) -> tuple:
-    """为线性坐标轴自动选取合适标度，返回 (下限, 上限, 刻度列表)。
-
-    刻度步长取 1/2/5 × 10^k 中能容纳约 target 段的最小值，
-    上下限向外取整到刻度倍数，保证数据点不贴边。
-    """
-    if hi <= lo:
-        hi = lo + 1.0
-    raw = (hi - lo) / target
-    mag = 10.0 ** math.floor(math.log10(raw))
-    step = mag * 10
-    for m in (1, 2, 5, 10):
-        if m * mag >= raw:
-            step = m * mag
-            break
-    lo2 = math.floor(lo / step) * step
-    hi2 = math.ceil(hi / step) * step
-    count = int(round((hi2 - lo2) / step))
-    return lo2, hi2, [lo2 + i * step for i in range(count + 1)]
-
-
-def _linear_ticks(lo: float, hi: float, target: int = 4) -> tuple:
-    """在 [lo, hi] 上取步长为 1/2/5×10^k 的刻度，返回 (上限, 刻度列表)。
-
-    下限不取整（供不从 0 起画的纵轴使用），刻度对齐到步长倍数，
-    上限向上取整到刻度倍数。
-    """
-    if hi <= lo:
-        hi = lo + 1.0
-    raw = (hi - lo) / target
-    mag = 10.0 ** math.floor(math.log10(raw))
-    step = mag * 10
-    for m in (1, 2, 5, 10):
-        if m * mag >= raw:
-            step = m * mag
-            break
-    hi2 = math.ceil(hi / step) * step
-    first = int(math.ceil(lo / step))
-    last = int(round(hi2 / step))
-    return hi2, [i * step for i in range(first, last + 1)]
-
-
-_WINDOW_HOURS = 72
-_BIN_HOURS = 2
-_BIN_COUNT = _WINDOW_HOURS // _BIN_HOURS   # 36 个统计桶
-
-
-def _collect_evolution_events(state: CharacterSnapshot) -> list:
-    """解析演化表为按时间排序的事件列表：时间、单次步进（原值）、累计伤亡、来源。"""
-    events = []
-    for row in (state.evolution or []):
-        try:
-            t = datetime.datetime.fromisoformat(str(row.changed_at))
-            cas = max(0.0, float(row.casualties or 0.0))
-            step = float(row.step or 0.0)
-        except (TypeError, ValueError):
-            continue
-        events.append({"t": t, "step": step, "cas": cas,
-                       "source": (getattr(row, "source", "") or "")})
-    events.sort(key=lambda e: e["t"])
-    return events
-
-
-def _split_bin_slices(start: datetime.datetime, end: datetime.datetime,
-                      t0: datetime.datetime, bin_secs: float) -> list:
-    """把 [start, end] 按统计桶边界切分为 (段起点, 段终点, 桶下标) 列表。"""
-    slices = []
-    k = int(math.floor((start - t0).total_seconds() / bin_secs))
-    while True:
-        edge = t0 + datetime.timedelta(seconds=(k + 1) * bin_secs)
-        seg_end = min(end, edge)
-        slices.append((start, seg_end, k))
-        if seg_end >= end:
-            break
-        start = seg_end
-        k += 1
-    return slices
-
-
-def _path_from_points(pts: list) -> str:
-    """把 [(x, y), ...] 转成 SVG 折线 path 的 d 字符串。"""
-    if not pts:
-        return ""
-    d = f"M {pts[0][0]:.1f},{pts[0][1]:.1f}"
-    for x, y in pts[1:]:
-        d += f" L {x:.1f},{y:.1f}"
-    return d
-
-
-def _catmull_points(pts: list, subdiv: int = 8) -> list:
-    """对点序列做 Catmull-Rom→Bézier 细分采样，输出平滑密集点列。"""
-    n = len(pts)
-    if n < 2:
-        return list(pts)
-    out = []
-    for i in range(n - 1):
-        p0, p1 = pts[i], pts[i + 1]
-        pm = pts[i - 1] if i > 0 else p0
-        pn = pts[i + 2] if i + 2 < n else p1
-        c1 = (p0[0] + (p1[0] - pm[0]) / 6.0, p0[1] + (p1[1] - pm[1]) / 6.0)
-        c2 = (p1[0] - (pn[0] - p0[0]) / 6.0, p1[1] - (pn[1] - p0[1]) / 6.0)
-        for s in range(subdiv):
-            t = s / subdiv
-            mt = 1.0 - t
-            x = (mt ** 3) * p0[0] + 3 * mt * mt * t * c1[0] \
-                + 3 * mt * t * t * c2[0] + (t ** 3) * p1[0]
-            y = (mt ** 3) * p0[1] + 3 * mt * mt * t * c1[1] \
-                + 3 * mt * t * t * c2[1] + (t ** 3) * p1[1]
-            out.append((x, y))
-    out.append(pts[-1])
-    return out
-
-
-def _monotone_points(pts: list, subdiv: int = 8) -> list:
-    """对（单调不减的）点序列做单调三次插值采样，输出平滑密集点列。
-
-    使用 Fritsch–Carlson 斜率限制，保证中间不外溢成上下抖动
-    （累计伤亡曲线必须单调，避免出现“伤亡回落”的视觉误导）。
-    """
-    n = len(pts)
-    if n < 3:
-        return list(pts)
-    xs = [p[0] for p in pts]
-    ys = [p[1] for p in pts]
-    dx = [xs[i + 1] - xs[i] for i in range(n - 1)]
-    sl = [(ys[i + 1] - ys[i]) / d if d else 0.0 for i, d in enumerate(dx)]
-    m = [0.0] * n
-    for i in range(1, n - 1):
-        d0, d1 = sl[i - 1], sl[i]
-        if d0 * d1 > 0:
-            m[i] = 2.0 * d0 * d1 / (d0 + d1)
-    m[0] = sl[0] if n > 1 else 0.0
-    m[-1] = sl[-1] if n > 1 else 0.0
-    out = []
-    for i in range(n - 1):
-        h = dx[i]
-        if h <= 0:
-            continue
-        y0, y1 = ys[i], ys[i + 1]
-        for s in range(subdiv):
-            t = s / subdiv
-            t2 = t * t
-            t3 = t2 * t
-            h00 = 2 * t3 - 3 * t2 + 1
-            h10 = t3 - 2 * t2 + t
-            h01 = -2 * t3 + 3 * t2
-            h11 = t3 - t2
-            y = (h00 * y0 + h10 * h * m[i]
-                 + h01 * y1 + h11 * h * m[i + 1])
-            out.append((xs[i] + t * h, y))
-    out.append(pts[-1])
-    return out
-
-
-def _build_evolution_chart(state: CharacterSnapshot) -> str:
-    """分析卡片内的演化统计图（内联 SVG）。
-
-    左栏展示累计伤亡总数、图例与图注；右栏为统计图（矮版）。
-    只统计最近 72 小时，每 2 小时合并为一个统计点：左轴为累计伤亡
-    （线性刻度，起点自动选取在数据下限附近、不从 0 开始），右轴为
-    单次步进增量（线性刻度，标度至少 0~0.5，桶内求和，不累计）。
-    恢复结算（source 以 recover 开头）一行的增长，优先采用该角色状态
-    上附加的 offline_details（2 小时精度明细，偶数整点对齐），按明细的
-    绝对时间区间直接并入各统计桶；无明细时回退到昼间（6–18 点）均摊。
-    累计伤亡用单调插值平滑，步进强度用 Catmull-Rom 平滑成曲线。
-    """
-    events = _collect_evolution_events(state)
-    if not events:
-        return "<p class='empty-hint'>暂无演化数据。</p>"
-
-    w, h = 650.0, 240.0
-    m_left, m_right, m_top, m_bottom = 62.0, 54.0, 18.0, 28.0
-    plot_w = w - m_left - m_right
-    plot_h = h - m_top - m_bottom
-    base_y = m_top + plot_h
-    bin_secs = _BIN_HOURS * 3600.0
-
-    # 桶边界对齐到偶数整点：向上取整到下一个偶数小时作为窗口终点，
-    # 使统计桶与横轴标签稳定（不随渲染时刻的分钟数漂移）
-    now = datetime.datetime.now()
-    t1 = now.replace(minute=0, second=0, microsecond=0)
-    if t1 < now or t1.hour % 2:
-        t1 += datetime.timedelta(hours=1)
-    if t1.hour % 2:
-        t1 += datetime.timedelta(hours=1)
-    t0 = t1 - datetime.timedelta(hours=_WINDOW_HOURS)
-
-    # 离线恢复明细（角色最近一次恢复所附，覆盖最后 72h）
-    offline_details = getattr(state, "offline_details", None) or []
-    detail_bins = []
-    for d in offline_details:
-        try:
-            s = datetime.datetime.fromisoformat(str(d.start_at))
-            e = datetime.datetime.fromisoformat(str(d.end_at))
-        except (TypeError, ValueError):
-            continue
-        detail_bins.append((s, e, float(d.step or 0.0),
-                            float(d.casualties or 0.0)))
-    detail_bins.sort(key=lambda x: x[0])
-
-    # 明细属于“最近一次”recover 行：离线明细只保留最后一次恢复产生的
-    recover_indexes = [i for i, ev in enumerate(events)
-                       if str(ev["source"]).startswith("recover")]
-    target_recover = recover_indexes[-1] if recover_indexes else None
-
-    # 展开为累计伤亡断点序列 + 各桶步进增量
-    bps = []                       # (时间, 累计伤亡)
-    step_bins = [0.0] * _BIN_COUNT
-    prev_t = None
-    prev_cas = 0.0
-    cum = 0.0
-    for i, ev in enumerate(events):
-        cas_delta = ev["cas"] - prev_cas
-        if ev["source"].startswith("recover") and prev_t is not None \
-                and ev["t"] > prev_t:
-            if detail_bins and i == target_recover:
-                # 明细之外的部分（离线早于最近72h窗口的汇总伤亡）：在其起点
-                # 前一次性并入累计值（不影响窗口内的曲线形状）
-                sum_detail_cas = sum(d[3] for d in detail_bins)
-                leftover = max(0.0, cas_delta - sum_detail_cas)
-                first_start = detail_bins[0][0]
-                if leftover > 0:
-                    cum += leftover
-                    bps.append((first_start, cum))
-                for s, e, dstep, dcas in detail_bins:
-                    dur_total = (e - s).total_seconds()
-                    if dur_total <= 0:
-                        continue
-                    for a, b, k in _split_bin_slices(s, e, t0, bin_secs):
-                        share = (b - a).total_seconds() / dur_total
-                        cum += dcas * share
-                        bps.append((b, cum))
-                        if 0 <= k < _BIN_COUNT:
-                            step_bins[k] += dstep * share
-            else:
-                # 无明细的离线行（旧数据 / 更早的一次恢复）：按昼间均摊
-                slices = _split_bin_slices(prev_t, ev["t"], t0, bin_secs)
-                day_total = sum(_daytime_hours(a, b) for a, b, _ in slices)
-                dur_total = (ev["t"] - prev_t).total_seconds()
-                for a, b, k in slices:
-                    if day_total > 0:
-                        share = _daytime_hours(a, b) / day_total
-                    else:
-                        share = (b - a).total_seconds() / dur_total
-                    cum += cas_delta * share
-                    bps.append((b, cum))
-                    if 0 <= k < _BIN_COUNT:
-                        step_bins[k] += ev["step"] * share
-        else:
-            cum = ev["cas"]
-            bps.append((ev["t"], cum))
-            k = int((ev["t"] - t0).total_seconds() // bin_secs)
-            if 0 <= k < _BIN_COUNT:
-                step_bins[k] += ev["step"]
-        prev_t = ev["t"]
-        prev_cas = ev["cas"]
-
-    def cum_at(t):
-        val = 0.0
-        for bt, bv in bps:
-            if bt > t:
-                break
-            val = bv
-        return val
-
-    def x_of(t):
-        return m_left + (t - t0).total_seconds() / (_WINDOW_HOURS * 3600.0) * plot_w
-
-    # 左轴（累计伤亡，线性，起点取数据下限附近、不从 0 开始）的自动标度
-    cas_points = [cum_at(t0 + datetime.timedelta(seconds=(i + 1) * bin_secs))
-                  for i in range(_BIN_COUNT)]
-    cas_vals = [cum_at(t0)] + cas_points
-    cmin, cmax = min(cas_vals), max(cas_vals)
-    span = cmax - cmin
-    if span > 0:
-        pad = span * 0.12
-    else:
-        pad = max(cmax * 0.06, 1.0)
-    if cmin > 0:
-        pad = min(pad, cmin * 0.5)   # 下限不穿过 0
-    cas_lo = max(0.0, cmin - pad)
-    cas_hi, cas_ticks = _linear_ticks(cas_lo, cmax + pad)
-    # 右轴（步进增量）：标度至少 0~0.5
-    step_lo, step_hi, step_ticks = _nice_axis(
-        min(0.0, min(step_bins)), max(0.5, max(step_bins)))
-
-    def y_cas(v):
-        return m_top + plot_h * (1.0 - (v - cas_lo) / (cas_hi - cas_lo))
-
-    def y_step(v):
-        return m_top + plot_h * (1.0 - (v - step_lo) / (step_hi - step_lo))
-
-    # 纵向网格与左轴刻度（虚线淡格，更轻盈）
-    grid = "".join(
-        f"<line x1='{m_left:g}' y1='{y_cas(v):.1f}' x2='{w - m_right:g}' "
-        f"y2='{y_cas(v):.1f}' stroke='var(--border-soft)' stroke-width='1' "
-        f"stroke-dasharray='2 5' stroke-linecap='round'/>"
-        f"<text x='{m_left - 6:g}' y='{y_cas(v) + 3:.1f}' text-anchor='end' "
-        f"font-size='12.5' fill='var(--muted)'>{_esc(_fmt_compact_num(v))}</text>"
-        for v in cas_ticks)
-
-    # 右轴刻度与横轴时间刻度（每 12 小时一个标签）
-    right_axis = "".join(
-        f"<text x='{w - m_right + 6:g}' y='{y_step(v) + 3:.1f}' "
-        f"font-size='12.5' fill='var(--muted)'>{_esc(_fmt_compact_num(v))}</text>"
-        for v in step_ticks)
-    x_labels = "".join(
-        f"<text x='{x_of(t):.1f}' y='{h - 8:g}' text-anchor='middle' "
-        f"font-size='12.5' fill='var(--muted)'>{t:%m-%d %H:%M}</text>"
-        for t in (t0 + datetime.timedelta(hours=12 * i)
-                  for i in range(_WINDOW_HOURS // 12 + 1)))
-    axis_lines = (
-        f"<line x1='{m_left:g}' y1='{base_y:g}' x2='{w - m_right:g}' y2='{base_y:g}' "
-        f"stroke='var(--border)' stroke-width='1'/>")
-
-    # 曲线：伤亡取各桶末累计值（单调平滑），步进取各桶中心的桶内增量（Catmull-Rom 平滑）
-    cas_pts = [(x_of(t0 + datetime.timedelta(seconds=i * bin_secs)),
-                y_cas(cum_at(t0 + datetime.timedelta(seconds=i * bin_secs))))
-               for i in range(_BIN_COUNT + 1)]
-    step_pts = [(x_of(t0 + datetime.timedelta(seconds=(i + 0.5) * bin_secs)),
-                 y_step(step_bins[i])) for i in range(_BIN_COUNT)]
-
-    cas_smooth = _monotone_points(cas_pts)
-    step_smooth = _catmull_points(step_pts)
-    # 步进平滑可能与 Catmull-Rom 越过 0/上边界：夹回绘图区
-    step_smooth = [(x, max(m_top, min(base_y, y))) for x, y in step_smooth]
-
-    cas_line = _path_from_points(cas_smooth)
-    step_line = _path_from_points(step_smooth)
-    area_d = (f"{cas_line} "
-              f"L {cas_smooth[-1][0]:.1f},{base_y:.1f} "
-              f"L {cas_smooth[0][0]:.1f},{base_y:.1f} Z")
-    # 线端圆点：曲线末端的当前位置标记
-    cas_end, step_end = cas_smooth[-1], step_smooth[-1]
-    end_dots = (
-        f"<circle cx='{step_end[0]:.1f}' cy='{step_end[1]:.1f}' r='2.6' "
-        f"fill='var(--stat-blue)' stroke='var(--card)' stroke-width='1.4'/>"
-        f"<circle cx='{cas_end[0]:.1f}' cy='{cas_end[1]:.1f}' r='3.2' "
-        f"fill='var(--casualty)' stroke='var(--card)' stroke-width='1.5'/>")
-    series = (
-        f"<defs><linearGradient id='evoArea' x1='0' y1='0' x2='0' y2='1'>"
-        f"<stop offset='0' style='stop-color:var(--casualty);stop-opacity:0.20'/>"
-        f"<stop offset='1' style='stop-color:var(--casualty);stop-opacity:0.02'/>"
-        f"</linearGradient></defs>"
-        f"<path d='{area_d}' fill='url(#evoArea)'/>"
-        f"<path d='{cas_line}' fill='none' stroke='var(--casualty)' "
-        f"stroke-width='2' stroke-linejoin='round' stroke-linecap='round'/>"
-        f"<path d='{step_line}' fill='none' stroke='var(--stat-blue)' "
-        f"stroke-width='1.6' stroke-linejoin='round' stroke-linecap='round' "
-        f"stroke-dasharray='4 3'/>"
-        f"{end_dots}")
-
-    try:
-        casualties = float(state.total_casualties or 0)
-    except (TypeError, ValueError):
-        casualties = 0.0
-    if casualties > 999999999:
-        casualty_str = "999,999,999+"
-    else:
-        casualty_str = f"{int(casualties):,}"
-
-    legend = (
-        "<div class='evo-legend'>"
-        "<span><span class='legend-swatch' style='background:var(--casualty)'></span>"
-        "伤亡统计</span>"
-        "<span><span class='legend-swatch' style='background:var(--stat-blue)'></span>"
-        "活动强度</span></div>")
-
-    svg = (f"<svg viewBox='0 0 {w:g} {h:g}' role='img' aria-label='伤亡与步进演化统计图'>"
-           f"{grid}{right_axis}{x_labels}{axis_lines}{series}</svg>")
-    head_html = (
-        "<div class='evo-head'>"
-        "<div class='evo-cas'><span class='stat-name'>☠ 累计伤亡</span>"
-        f"<span class='casualty-num'>{casualty_str}</span></div>"
-        f"{legend}</div>")
-    return f"<div class='evo-chart'>{head_html}{svg}</div>"
 
 
 def _build_sizes_section(state: CharacterSnapshot) -> str:
@@ -1434,7 +878,7 @@ def export_character_mhtml(state: CharacterSnapshot, file_path: str,
                 entries, terms, _publish_alias(account_id, ""))
 
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    nav_items = [("analysis", "状态与应对" if _axis_track(state) else "灾害分析"),
+    nav_items = [("analysis", "状态与应对"),
                  ("bio", "人物简介"), ("sizes", "物理信息")]
     if report_files:
         nav_items.append(("reports", f"测量报告（{len(report_files)}）"))

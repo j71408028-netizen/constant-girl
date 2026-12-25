@@ -246,10 +246,10 @@ with TemporaryDirectory() as folder:
           and kept.action_points < preview.state.action_points
           and len(kept.axis_event_log) == len(preview.state.axis_event_log) + 1)
 
-    # 旧轨与副本占用下不跑三轴预览
+    # 探索主路径已单轨：显式 legacy 设置不再切回旧试跑
     old_ctx = make_ctx(folder, "legacy")
-    check("旧轨不启用三轴临时试跑",
-          old_ctx.preview_axis_from_core(make_core(), [], []) is None)
+    check("显式 legacy 设置仍走三轴临时试跑",
+          old_ctx.preview_axis_from_core(make_core(), [], []) is not None)
     ctx.dungeon_active = lambda: True
     busy_outcome = {}
     check("副本活动期试跑拒绝且不写盘",

@@ -43,14 +43,12 @@ from persistence.character_repo import CharacterRepo, make_id
 from persistence.settings_repo import SettingsRepo
 from core.address_model import parse_full
 from core.models import CharacterSnapshot, ReportData
-from services.axis_track import is_axis_track, migrate_snapshot_for_axis
-from services.character.offline import OfflineService
+from services.axis_track import migrate_snapshot_for_axis
 from services.character.spatial import build_spatial_profile
 from services.exploration.address_plan import AddressPlanner
 from services.exploration.arbiter import SelectionArbiter
 from services.exploration.catalog import ExplorationCatalog
 from services.exploration.character import CharacterAssembler
-from services.exploration.report import ReportEngine
 from services.exploration.report_text import (
     compose_document, build_report_text, build_detail_text, resolve_report_display,
 )
@@ -89,7 +87,6 @@ class ExplorationContext:
         )
         self._addresses = AddressPlanner(self.catalog)
         self._arbiter = SelectionArbiter(self.catalog, self._addresses)
-        self._reports = ReportEngine(self.catalog, self._addresses, self._arbiter)
         self._character = CharacterAssembler(character_repo, settings,
                                              world_state=world_state)
         self._axis_inflight = False
@@ -270,157 +267,56 @@ class ExplorationContext:
         if giantess_id:
             self._pending_map().pop(giantess_id, None)
 
-    def report_from_core_or_character(self, source: Union[dict, CharacterSnapshot],
+    def report_from_core_or_character(self, source: CharacterSnapshot,
                                       selected_styles: List[str],
                                       selected_quip_styles: List[str],
                                       consume_points: bool = False,
                                       state_service=None,
                                       resolve_stuck=None, request_id=None,
                                       outcome: Optional[dict] = None) -> Optional[ReportData]:
-        """生成报告；传入 ``outcome`` 字典时回填 ``reason`` / ``request_id`` / ``batch`` / ``detail``。
+        """按三轴探索生成报告；``outcome`` 回填 ``reason`` / ``request_id`` / ``batch`` / ``detail``。
 
-        新轨 ``reason`` 取值：``ok``（``detail["stop"]`` 为 ``budget`` 或 ``no_target`` 等停止原因）、
+        ``reason`` 取值：``ok``（``detail["stop"]`` 为 ``budget`` 或 ``no_target`` 等停止原因）、
         ``insufficient_ap``、``no_reachable_address``、``cancelled``、``dungeon_busy``、
         ``archive_changed``、``presentation_failed``（凭据已落盘，可凭原 request_id 找回）、
         ``save_failed``（落盘失败，未扣费）、``unavailable``。
         """
-        if isinstance(source, CharacterSnapshot):
-            state = source
-            if is_axis_track(self.settings):
-                pending = self._pending_map()
-                req_id = request_id or pending.get(state.giantess_id) or uuid4().hex
-                explore_outcome = {}
-                try:
-                    batch = self.explore_axis(state, req_id,
-                                              consume_points=consume_points,
-                                              state_service=state_service,
-                                              resolve_stuck=resolve_stuck,
-                                              outcome=explore_outcome)
-                except OSError as exc:
-                    pending.pop(state.giantess_id, None)
-                    if outcome is not None:
-                        outcome.update(reason="save_failed", batch=None, request_id=req_id,
-                                       detail={"error": exc})
-                    return None
-                reason = explore_outcome.get("reason", "unavailable")
-                detail = explore_outcome.get("detail", {})
-                if batch is None or reason != "ok":
-                    pending.pop(state.giantess_id, None)
-                    if outcome is not None:
-                        outcome.update(reason=reason, batch=batch, request_id=req_id,
-                                       detail=detail)
-                    return None
-                try:
-                    report_data = self.axis_report(state, batch, consume_points)
-                except Exception as exc:
-                    pending[state.giantess_id] = req_id
-                    if outcome is not None:
-                        outcome.update(reason="presentation_failed", batch=batch,
-                                       request_id=req_id, detail={**detail, "error": exc})
-                    return None
-                pending.pop(state.giantess_id, None)
-                if outcome is not None:
-                    outcome.update(reason="ok", batch=batch, request_id=req_id, detail=detail)
-                return report_data
-            personality = state.personality
-            if personality is None:
-                return None
-            # 原先这里回退到 StateService **类**（它的方法全是 staticmethod，故也能跑）。
-            # 改为回退到目录持有的实例，语义相同，且不必再 import 那个类。
-            svc = state_service or self.state_service
-            svc.apply_negative_evolution(state)
-            cost = 5 * self.settings.get("comparison_count", 5)
-            if consume_points:
-                if not svc.consume_action_points(state, cost):
-                    return None
-            core = self._snapshot_core(state)
-            # 扣点只先结算在内存里，成功后才随档案落盘：报告引擎可能因为素材
-            # 或数据问题中途抛错（例如旧版导入的零尺寸地标），那种路径不能留下
-            # 「点数已扣、库里没有报告」的状态。
-            report_data = None
-            try:
-                for _attempt in range(5):
-                    report_data = self._reports.generate(core, selected_quip_styles)
-                    if report_data is None or not report_data.get("stuck"):
-                        break
-                    stuck = report_data.get("stuck")
-                    decision = resolve_stuck(state, stuck, self) if resolve_stuck else None
-                    if decision is None:
-                        # 拒绝切换 → 负向演化并取消报告（用户明确的放弃，照常落盘）
-                        svc.apply_negative_evolution(state)
-                        self.character_repo.save(state)
-                        return None
-                    core["position"] = decision.get("address") or core.get("position", "")
-            except Exception as exc:
-                if consume_points:
-                    svc.refund_action_points(state, cost)
-                print(f"⚠️ 报告生成失败，已归还本次行动点数：{exc}")
-                raise
-            if report_data is None or report_data.get("stuck"):
-                if consume_points:
-                    svc.refund_action_points(state, cost)
-                return None
-        else:
-            core = source.copy()
-            if "base_intrusion" not in core:
-                core["base_intrusion"] = core["personality_obj"].init_intrusion
-            if "base_destruction" not in core:
-                core["base_destruction"] = core["personality_obj"].init_destruction
-            if "position" not in core:
-                core["position"] = ""
-            report_data = self._reports.generate(core, selected_quip_styles)
-            if report_data is None or report_data.get("stuck"):
-                return None
-
-        if isinstance(source, CharacterSnapshot):
-            state = source
-            refund = self._character.apply_size_unlocks_from_report(state, report_data)
-            if consume_points and refund > 0:
-                self.state_service.refund_action_points(state, refund)
-                print(f"✨ 解锁了{refund // 3}个部位尺寸描述，返还{refund}行动点数。")
-
-            intrusion_after = state.intrusion
-            if personality.init_intrusion != 0:
-                intrusion_after = report_data["curr_intrusion"]
-            destruction_after = state.destruction
-            if personality.init_destruction != 0:
-                destruction_after = report_data["curr_destruction"]
-            # 本次报告记为一行完整演化：步进取报告内各事件步进之和
-            quips = report_data.get("quip_results", []) or []
-            step = sum(qr.get("step", 0.0) for qr in quips)
-            # 环境沉淀：各段落文本因子的步进加权均值（与本行伤亡的实际
-            # 结算口径一致），随 position 沉淀为该地址的环境证据
-            env_quips = [qr for qr in quips
-                         if qr.get("environment_factor") is not None]
-            env_weight = sum(abs(qr.get("step", 0.0)) for qr in env_quips)
-            settled_env = (sum(qr["environment_factor"] * abs(qr.get("step", 0.0))
-                               for qr in env_quips) / env_weight
-                           if env_weight > 0 else None)
-            state.record_change(step=step, intrusion=intrusion_after,
-                                destruction=destruction_after,
-                                casualties=state.total_casualties + report_data["total_casualties"],
-                                source="report_from_core_or_character",
-                                position=report_data.get("position") or state.position or "",
-                                env_factor=settled_env)
-            # 深度随本次报告演化后的当前值写回角色存储
-            state.depth_intrusion = report_data.get("depth_intrusion",
-                                                   state.current_depth_intrusion)
-            state.depth_destruction = report_data.get("depth_destruction",
-                                                     state.current_depth_destruction)
-            state.landmark_durability = report_data.get("landmark_durability", {})
-            state.landmark_addresses = report_data.get("landmark_addresses",
-                                                       dict(state.landmark_addresses or {}))
-            new_position = report_data.get("position") or ""
-            if new_position and new_position != (state.position or ""):
-                if parse_full(new_position) is not None:
-                    state.position = new_position
-                else:
-                    print(f"⚠️ 位置地址无法解析，保留原位置：{new_position}")
-            # 世界履历：报告生成成功的旅居记录（始终记录，展示由开关控制）
-            self._character.record_world_history(state)
-            self.character_repo.save(state)
-
-        return self._render_report(report_data, consume_points)
+        state = source
+        pending = self._pending_map()
+        req_id = request_id or pending.get(state.giantess_id) or uuid4().hex
+        explore_outcome = {}
+        try:
+            batch = self.explore_axis(state, req_id,
+                                      consume_points=consume_points,
+                                      state_service=state_service,
+                                      resolve_stuck=resolve_stuck,
+                                      outcome=explore_outcome)
+        except OSError as exc:
+            pending.pop(state.giantess_id, None)
+            if outcome is not None:
+                outcome.update(reason="save_failed", batch=None, request_id=req_id,
+                               detail={"error": exc})
+            return None
+        reason = explore_outcome.get("reason", "unavailable")
+        detail = explore_outcome.get("detail", {})
+        if batch is None or reason != "ok":
+            pending.pop(state.giantess_id, None)
+            if outcome is not None:
+                outcome.update(reason=reason, batch=batch, request_id=req_id,
+                               detail=detail)
+            return None
+        try:
+            report_data = self.axis_report(state, batch, consume_points)
+        except Exception as exc:
+            pending[state.giantess_id] = req_id
+            if outcome is not None:
+                outcome.update(reason="presentation_failed", batch=batch,
+                               request_id=req_id, detail={**detail, "error": exc})
+            return None
+        pending.pop(state.giantess_id, None)
+        if outcome is not None:
+            outcome.update(reason="ok", batch=batch, request_id=req_id, detail=detail)
+        return report_data
 
     def _snapshot_core(self, state):
         personality = state.personality
@@ -569,7 +465,7 @@ class ExplorationContext:
 
         if not isinstance(request_id, str) or not request_id.strip():
             raise ValueError("探索需要非空请求 ID")
-        if not is_axis_track(self.settings) or state.personality is None:
+        if state.personality is None:
             note("unavailable")
             return None
         log = state.axis_event_log if isinstance(state.axis_event_log, list) else []
@@ -602,7 +498,7 @@ class ExplorationContext:
         已结算状态，不重演同一次探索。
         """
         del selected_styles
-        if not is_axis_track(self.settings) or not core or core.get("personality_obj") is None:
+        if not core or core.get("personality_obj") is None:
             return None
         if self.dungeon_active():
             if outcome is not None:
@@ -733,7 +629,7 @@ class ExplorationContext:
     # ==================== 状态管理 ====================
 
     def load_character_state(self, giantess_id: str) -> Optional[CharacterSnapshot]:
-        """加载角色。新轨只做迁移与头像补全（不补离线演化、不回离线 AP），旧轨继续离线恢复与负面演化。"""
+        """加载角色：只做三轴迁移与头像补全，不补离线演化、不回离线 AP。"""
         state = self.character_repo.load(giantess_id)
         if not state:
             return None
@@ -741,27 +637,14 @@ class ExplorationContext:
             return None
 
         saved_at = state.updated_at  # 本次加载前的保存时间（用于新闻七天判断）
-        if is_axis_track(self.settings):
-            migrated = migrate_snapshot_for_axis(state)
-            avatar_before = state.avatar_path
-            self.ensure_avatar_for_state(state)
-            # ensure_avatar_for_state 生成头像时内部已保存（含内存里已完成的迁移）
-            if migrated and state.avatar_path == avatar_before:
-                self.character_repo.save(state)
-            state._news_saved_at = saved_at
-            state._offline_report = ""
-            return state
-        # 时间恢复：每分钟恢复行动点并回落属性，超1小时按日间步进结算离线伤亡
-        offline_report = OfflineService().recover_offline(state)
-        if offline_report:
-            # 世界履历：离线结算完成的旅居记录（始终记录，展示由开关控制）
-            self._character.record_world_history(state)
-        self.state_service.apply_negative_evolution(state)
+        migrated = migrate_snapshot_for_axis(state)
+        avatar_before = state.avatar_path
         self.ensure_avatar_for_state(state)
-        self.character_repo.save(state)
+        # ensure_avatar_for_state 生成头像时内部已保存（含内存里已完成的迁移）
+        if migrated and state.avatar_path == avatar_before:
+            self.character_repo.save(state)
         state._news_saved_at = saved_at
-        # 离线结算展示文案随状态透出，与 _news_saved_at 一样不持久化
-        state._offline_report = offline_report or ""
+        state._offline_report = ""
         return state
 
     def tick_online_idle(self, state: "CharacterSnapshot", *, expected_revision=None) -> Optional["CharacterSnapshot"]:
@@ -769,8 +652,8 @@ class ExplorationContext:
 
         - 副本活动或轴探索进行中不写入；调用方传入快照的 ``updated_at``（或显式
           ``expected_revision``）与磁盘不一致时不覆盖磁盘，只把内存对齐到磁盘最新档。
-        - 新轨仅自然回复 AP（上限 100）并刷新闲置时间基准，不改旧演化表、三轴读数、
-          近期偏移或 ``scene.tick``；旧轨保持自然回点 + ``apply_step_decay(0.1)``。
+        - 仅自然回复 AP（上限 100）并刷新闲置时间基准，不改旧演化表、三轴读数、
+          近期偏移或 ``scene.tick``。
         - 修改先落在工作副本上，保存成功才同步回调用方内存对象；保存抛 ``OSError``
           时磁盘与调用方内存均不变。
         """
@@ -787,8 +670,6 @@ class ExplorationContext:
         work = deepcopy(disk)
         svc = self.state_service
         svc.recover_action_points(work)
-        if not is_axis_track(self.settings):
-            svc.apply_step_decay(work, 0.1)
         try:
             self.character_repo.save(work)
         except OSError as exc:

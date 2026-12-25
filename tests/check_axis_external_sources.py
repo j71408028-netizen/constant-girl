@@ -5,7 +5,7 @@
 边界口径：
 - 新闻是有来源与日期的条目，多来源可停用；只按观测等级与三轴总体高/低
   粗筛，不逐格指定；读一篇新闻不重复推进，未知人口/回应/伤亡保持未知；
-- 聊天分离角色提示、近期记忆与玩家明确授权效果；新轨退役 step_nudge，
+- 聊天分离角色提示、近期记忆与玩家明确授权效果；step_nudge 不再开放，
   axis_nudge 带来源/目标/时间/去重依据并进 axis_event_log；
 - 新轨档案在无在场者、影响范围、撤离或明确结局依据时显示未计算，
   不把接触当介入、俯视当破坏，也不由档案或报告推导新后果。
@@ -263,9 +263,9 @@ old_tool, old_changed = run_effect(
     fact_state, chat,
     {"tool": "step_nudge", "args": {"axis": "intrusion", "direction": 1}},
     authorized=True)
-check("新轨退役旧 step_nudge",
+check("已退役的旧 step_nudge 不再作为工具执行",
       old_tool is not None and not old_changed
-      and "已在新轨退役" in old_tool.result
+      and "未知工具" in old_tool.result
       and fact_state.depth_intrusion == old_step, old_tool)
 
 events = collect_experience_events(fact_state, chat)
@@ -310,9 +310,10 @@ legacy_doc_state.record_change(step=0.0, intrusion=2.0, destruction=2.0,
 export_character_mhtml(legacy_doc_state, legacy_path, data_dir=legacy_root)
 with open(legacy_path, "r", encoding="utf-8") as f:
     legacy_doc = f.read()
-check("旧轨档案仍保留模型推算口径",
-      "疏散范围" in legacy_doc and "GtsWiki 内部模型推算" in legacy_doc
-      and "href='#analysis'>灾害分析" in legacy_doc)
+check("未迁移旧档档案也不回退旧模型推算",
+      "疏散范围" not in legacy_doc and "GtsWiki 内部模型推算" not in legacy_doc
+      and "影响范围尚无结算依据" in legacy_doc
+      and "href='#analysis'>状态与应对" in legacy_doc)
 
 _log.flush()
 sys.stdout = sys.__stdout__

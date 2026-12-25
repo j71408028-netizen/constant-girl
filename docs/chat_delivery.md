@@ -320,7 +320,7 @@ AI 可在协议里给 `identity_update: {kind, note}`，但只在话题结束或
 ### 世界效果（services/chat/effects.py）
 
 AI 只输出 `effect: {tool, args}`，服务层按注册表校验、夹取、执行并记录，每轮
-最多一个；当前开放 `self_view` 与 `step_nudge` 两个工具，玩家可见效果与
+最多一个；当前开放 `self_view` 与 `axis_nudge` 两个工具（后者需玩家明确授权），玩家可见效果与
 「为什么没有直接改紧张度的工具」见 `docs/designs/character/chat/README.md`
 §7。每次执行（含失败）都向 `ChatState.applied_effects` 追加
 `{id, tool, args, applied_at, result}`，保留最近 50 条并随线程落盘；未知工具或

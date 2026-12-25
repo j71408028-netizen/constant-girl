@@ -3,7 +3,7 @@
 - effect 协议解析：单个对象有效，数组/缺 tool 丢弃；
 - self_view 追加而非覆盖公开介绍，按正文去重，隐藏介绍不动；
 - 普通回答不改现场；非 self_view 效果须玩家明确授权且目标一致；
-- 旧 step_nudge 仅旧轨可用、需授权、按日去重；新轨退役；
+- 旧 step_nudge 不再开放（按未知工具忽略），也不出现在工具提示里；
 - 新轨 axis_nudge 经 services.axis_sources 结算，写 axis_event_log，
   可按来源/目标/时间/去重依据追到下一次实际选择；
 - 未知工具/非法参数只记日志，不改世界；
@@ -33,7 +33,7 @@ from services.chat import (  # noqa: E402
 )
 from services.chat.effects import (  # noqa: E402
     AUTHORIZED_SOURCE, PROPOSAL_SOURCE, SELF_VIEW_CHAR_LIMIT,
-    STEP_NUDGE_AMOUNT, effect_tools_text, run_effect,
+    effect_tools_text, run_effect,
 )
 
 
@@ -141,70 +141,21 @@ def check_self_view() -> list:
     return problems
 
 
-def check_step_nudge() -> list:
+def check_retired_step_nudge() -> list:
     problems = []
     state = _state()
-    chat = ChatState(giantess_id="g1")
-    effect = {"tool": "step_nudge",
-              "args": {"axis": "intrusion", "direction": 1}}
-    record, changed = run_effect(state, chat, effect)
-    _check(problems, "未授权的深度微调不应执行",
-           record is not None and not changed
-           and "未获玩家明确授权" in record.result
-           and record.source == PROPOSAL_SOURCE, record)
-
-    record, changed = run_effect(state, chat, effect, authorized=True)
-    _check(problems, "授权后的 step_nudge 应小幅增加步长",
-           record is not None and changed
-           and state.depth_intrusion > 1.0
-           and state.depth_intrusion - 1.0 < STEP_NUDGE_AMOUNT,
-           state.depth_intrusion)
-    _check(problems, "授权日志应记来源、目标与去重依据",
-           record.source == AUTHORIZED_SOURCE
-           and record.target == "axis:intrusion"
-           and ":intrusion:" in record.dedup_key, record)
-
-    old = state.depth_intrusion
-    record, changed = run_effect(state, chat, effect, authorized=True)
-    _check(problems, "同一日同目标只结算一次",
-           record is not None and not changed
-           and state.depth_intrusion == old
-           and "当日已结算" in record.result, record)
-
-    fresh = ChatState(giantess_id="g1")
-    state.depth_intrusion = 4.99
-    old = state.depth_intrusion
-    run_effect(state, fresh, effect, authorized=True)
-    _check(problems, "接近上限时应衰减",
-           0.0 < state.depth_intrusion - old < STEP_NUDGE_AMOUNT * 0.1,
-           state.depth_intrusion - old)
-
-    fresh2 = ChatState(giantess_id="g1")
-    state.depth_destruction = 2.0
-    record, changed = run_effect(
-        state, fresh2,
-        {"tool": "step_nudge", "args": {"axis": "destruction", "direction": 0}},
-        authorized=True)
-    _check(problems, "direction=0 应是合法空操作",
-           record is not None and not changed
-           and state.depth_destruction == 2.0)
-
     before = (state.depth_intrusion, state.depth_destruction)
     record, changed = run_effect(
-        state, fresh2,
-        {"tool": "step_nudge", "args": {"axis": "gravity", "direction": 1}},
+        state, ChatState(giantess_id="g1"),
+        {"tool": "step_nudge", "args": {"axis": "intrusion", "direction": 1}},
         authorized=True)
-    _check(problems, "非法轴应失败且不改步长",
+    _check(problems, "step_nudge 不再注册为可用效果",
            record is not None and not changed
-           and (state.depth_intrusion, state.depth_destruction) == before,
-           record)
-
-    axis_state = _state(axis=True)
-    record, changed = run_effect(axis_state, ChatState(giantess_id="g1"),
-                                 effect, authorized=True)
-    _check(problems, "新轨应退役旧 step_nudge",
-           record is not None and not changed
-           and "已在新轨退役" in record.result, record)
+           and "未知工具" in record.result
+           and (state.depth_intrusion, state.depth_destruction) == before, record)
+    _check(problems, "工具提示只列开放效果",
+           "step_nudge" not in effect_tools_text()
+           and "axis_nudge" in effect_tools_text())
     return problems
 
 
@@ -305,7 +256,7 @@ def check_prompt() -> list:
     chat = ChatState(giantess_id="g1", memory="他喜欢雨天。")
     prompt = build_chat_system_prompt(state, chat)
     _check(problems, "提示词应列出可用世界效果",
-           "self_view" in prompt and "step_nudge" in prompt
+           "self_view" in prompt and "step_nudge" not in prompt
            and "axis_nudge" in prompt)
     _check(problems, "近期记忆应与角色提示分开",
            "【近期记忆】" in prompt and "他喜欢雨天。" in prompt)
@@ -316,7 +267,7 @@ def check_prompt() -> list:
            "casualties" not in prompt
            and "仅当这次聊天内容涉及你造成人员伤亡" not in prompt)
     _check(problems, "工具清单只暴露已注册工具",
-           effect_tools_text().count("- ") == 3, effect_tools_text())
+           effect_tools_text().count("- ") == 2, effect_tools_text())
     return problems
 
 
@@ -365,8 +316,8 @@ def check_finish_exchange() -> list:
         "messages": [],
         "silent_reason": "不想回",
         "topic": {"action": "continue"},
-        "effect": {"tool": "step_nudge",
-                   "args": {"axis": "destruction", "direction": 1}},
+        "effect": {"tool": "axis_nudge",
+                   "args": {"axis": "contact", "direction": 1}},
     })
     _check(problems, "普通沉默轮的效果未经授权不执行",
            silent_state.depth_destruction == old_step
@@ -476,7 +427,7 @@ def check_plain_text_reply() -> list:
 
 def main() -> int:
     problems = (check_parse_effect() + check_plain_text_reply()
-                + check_self_view() + check_step_nudge() + check_axis_nudge()
+                + check_self_view() + check_retired_step_nudge() + check_axis_nudge()
                 + check_log_and_persistence() + check_prompt()
                 + check_finish_exchange() + check_apply_ops_only_chat_domain())
     if problems:
