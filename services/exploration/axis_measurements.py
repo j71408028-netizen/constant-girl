@@ -33,6 +33,19 @@ def measurement_lines(comp):
     return _size(comp["size"]), f"    └─ 约为{lm.name}（{suffix} {_size(lm.size)}）的 {factor}"
 
 
+def measurement_narration(comp):
+    """把一条三轴测量写成自然句，供报告正文直接接续在动作叙述后。"""
+    lm = comp["landmark"]
+    suffix = "高度" if lm.dimension == "vertical" else (
+        "宽度" if lm.horizontal_type == "width" else "长度")
+    ratio = comp["ratio"]
+    if ratio < .1:
+        factor = f"1/{1 / ratio:,.0f}"
+    else:
+        factor = (f"{ratio:,.0f}" if ratio >= 100 else f"{ratio:.3g}") + " 倍"
+    return f"她的{comp['part']}约 {_size(comp['size'])}，是{lm.name}{suffix}的 {factor}。"
+
+
 _CONTACT_PARTS = {
     "hand": {"手掌长度", "食指长度", "食指直径", "指纹宽度", "指缝宽度", "小臂直径", "臂长"},
     "foot": {"脚长", "脚踝高度"},

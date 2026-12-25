@@ -6,6 +6,7 @@ from itertools import groupby
 from core.report_document import ReportDocument, ReportGroup, ReportLine
 from core.content_rating import resolve_display_text
 from core.logic import format_size
+from services.exploration.axis_narrative import subject_name
 
 
 def resolve_report_display(data: dict, settings: dict) -> dict:
@@ -87,15 +88,20 @@ def _legacy_group(res):
 
 def _scene_group(items):
     first = items[0][0]
-    landmark = first.get("report_landmark") or first.get("comparison", {}).get("landmark")
-    outlook = "远处的观测点" if first["facts"].get("regional") else "行人的目光"
-    title = landmark["name"] if landmark else {1: outlook, 2: "路上相遇"}.get(
-        first["axis"], first["label"])
-    lines = [ReportLine("measure", title),
-             ReportLine("quip", "".join(row["display_text"] for _, row in items))]
+    lines = []
     part = ""
     measured = set()
+    # v3 的日志行、地标对比行与描述行各自独立；旧凭据仍按原对比行呈现。
     for item, row in items:
+        if row.get("narrative", False):
+            if row["display_text"]:
+                lines.append(ReportLine("body", row["display_text"]))
+            if row.get("comparison_text"):
+                lines.append(ReportLine("compare", row["comparison_text"]))
+            if row.get("description_text"):
+                lines.append(ReportLine("quip", row["description_text"]))
+            continue
+        lines.append(ReportLine("quip", row["display_text"]))
         for result in row["measurement_rows"]:
             identity = (result["part"], result["compare_text"])
             if identity not in measured:
@@ -117,7 +123,7 @@ def _scene_evidence(item, axis):
         view = "远处可见" if facts["visible"] else "无远处视线"
     else:
         view = f"视线内 {len(facts['visible'])} 人，通行者 {len(facts['crossing'])} 人"
-    return (f"{item['tick'] + 1}. {item['label']} · 区域 {item['zone_number'] + 1}，"
+    return (f"{item['tick'] + 1}. {subject_name(item)} · 区域 {item['zone_number'] + 1}，"
             f"时刻 {item['time']}，{view}。{axis}可选档 {options}，"
             f"{change}（{item['level'] or '无'}），"
             f"{item['before'][i]:.2f} → {item['coordinates'][i]:.2f}")
@@ -165,8 +171,8 @@ def _axis_document(header, data, batch):
         for result in data["quip_results"]:
             rows.extend(result["measurement_rows"])
         groups = tuple(ReportGroup("comparison", row["part"],
-                                   measurement(row["part"], row["size_str"], row["compare_text"]) + (BLANK,))
-                       for row in rows)
+                                   (ReportLine("compare", row.get("narration", "")), BLANK))
+                       for row in rows if row.get("narration"))
     else:
         paired = zip(actions, data["quip_results"], strict=True)
         groups = tuple(_action_group(list(items), batch["height"]) for _, items in

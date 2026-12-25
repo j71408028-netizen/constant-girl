@@ -1,11 +1,12 @@
 """新轨的世界快照、行动结算与可重放凭据。"""
 
+from collections import Counter
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from math import ceil
 from random import Random
 
-from core.address_model import canonical_key, depth_of, distance_interval_m, world_of
+from core.address_model import canonical_key, depth_of, distance_interval_m, parse_full, world_of
 from core.axis_action import Mind
 from core.axis_model import AxisState
 from core.axis_scene import category, explore, minimum_object_size
@@ -19,7 +20,8 @@ from services.exposure_lock import ExposureLockState
 from services.exploration.quips import comparison_lines
 from services.exploration.axis_narrative import describe, snapshot_narrative
 from services.exploration.axis_measurements import (
-    attach_measurements, measurement_lines, measurements, scale_measurements,
+    attach_measurements, measurement_lines, measurement_narration, measurements,
+    scale_measurements,
 )
 
 
@@ -151,6 +153,31 @@ def _reconcile(records, rulings, position, addresses, durability, locations):
     return encounters.values()
 
 
+def _birth_position(addresses, landmarks, request_id, giantess_id=""):
+    """新角色尚无位置时，随机落在地标密集的地址，而不是每次锚定同一处。"""
+    resolve = getattr(addresses, "address_ex", None)
+    exact = Counter()
+    for lm in landmarks:
+        addr = resolve(lm)[0] if resolve is not None else (lm.address or "")
+        if addr:
+            exact[addr] += 1
+    if not exact:
+        return ""
+    region = Counter()
+    for addr in exact:
+        parsed = parse_full(addr)
+        key = (parsed.world, parsed.regions[:2]) if parsed else ("", ())
+        region[key] += exact[addr]
+    scored = []
+    for addr, count in exact.items():
+        parsed = parse_full(addr)
+        key = (parsed.world, parsed.regions[:2]) if parsed else ("", ())
+        scored.append((2 * count + region[key], addr))
+    peak = max(score for score, _ in scored)
+    dense = sorted(addr for score, addr in scored if score >= peak * .75)
+    return Random(f"birth/{giantess_id}/{request_id}").choice(dense)
+
+
 def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, *, budget=None,
            selected_quip_styles=None):
     """地址仲裁只提供环境线索，测量和具名归属在行动后处理。"""
@@ -171,8 +198,10 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
     durability = dict(core["landmark_durability"])
     locations = dict(core["landmark_addresses"])
     # 已耗损的具名地标仍可提供当地背景，不能由它决定整段行程是否可走。
+    birth = (_birth_position(addresses, landmarks, request_id, core.get("giantess_id", ""))
+             if not core["position"] else "")
     plan = arbiter.arbitrate(
-        [{"landmark": lm} for lm in landmarks], core["position"], height, {},
+        [{"landmark": lm} for lm in landmarks], birth or core["position"], height, {},
         profile=core.get("spatial_profile"), world_only=True, limit=max(1, len(landmarks)))
     if plan["stuck"]:
         return {"stuck": plan["stuck"]}
@@ -189,7 +218,7 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
     encounters = _reconcile(records, plan["chosen"], position, addresses, durability, locations)
     if not extreme:
         snapshot_narrative(records, plan["chosen"], position, catalog, selected_quip_styles,
-                           core["name"], request_id)
+                           core["name"], request_id, size_cat=get_size_category(height))
     attach_measurements(records, encounters, plan["chosen"], position, core, settings,
                         include_reference=not extreme)
     coords = tuple(records[-1]["coordinates"]) if records else runtime.state.coordinates
@@ -222,28 +251,33 @@ def present(core, batch):
     slots, comparisons = [], []
 
     def render_rows(raw_rows):
-        rows = []
+        rows, notes = [], []
         for raw in raw_rows:
             comp = {**raw, "landmark": Landmark(**raw["landmark"])}
             comparisons.append(comp)
             if "source" in raw:
                 size, comparison = measurement_lines(comp)
+                notes.append(measurement_narration(comp))
             else:
                 size, comparison = comparison_lines(comp, batch["height"])
             rows.append(dict(part=comp["part"], size_str=size, compare_text=comparison))
-        return rows
+        return rows, notes
 
-    scale_rows = render_rows(batch.get("scale_measurements", ()))
+    scale_rows, scale_notes = render_rows(batch.get("scale_measurements", ()))
+    for row, note in zip(scale_rows, scale_notes):
+        row["narration"] = note
     for item in batch["actions"]:
-        rows = render_rows(measurements(item))
+        rows, notes = render_rows(measurements(item))
         first = rows[0] if rows else dict(part="", size_str="", compare_text="")
         text = ""
         if "scale_measurements" not in batch:
             text = describe(item) if "facts" in item else _SUMMARY[item["action"]]
         coords = tuple(item["coordinates"])
         c, r = axis_projection(coords)
-        slots.append(dict(**first, measurement_rows=rows,
-                          quip_text=text, quip_style=item.get("quip_style", ""),
+        slots.append(dict(**first, measurement_rows=rows, narrative=bool(notes),
+                          quip_text=text, comparison_text="".join(notes),
+                          description_text=item.get("csv_description", ""),
+                          quip_style=item.get("quip_style", ""),
                           rating="general", intrusion=c, destruction=r, coord=(c, r),
                           step=0., environment_factor=None, casualty_increase=0.,
                           axis_coordinates=coords, event_type=item["action"],
