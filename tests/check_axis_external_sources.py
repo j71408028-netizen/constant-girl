@@ -17,10 +17,12 @@ import csv
 import datetime
 import json
 import os
+import random
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+random.seed(20261223)
 
 from core import axis_model as am  # noqa: E402
 from core.models import CharacterSnapshot, ChatState, EvolutionRecord  # noqa: E402
