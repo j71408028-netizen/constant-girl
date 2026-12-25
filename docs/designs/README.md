@@ -11,6 +11,7 @@
 | 机制 | 入口 | 主要读者 |
 |---|---|---|
 | 地址系统 | [address_system.md](address_system.md) | 玩家 + 资源开发者（地标 / 描述风格作者） |
+| 三轴探索 | [沙盒与报告](axis_scene.md) | 玩家、地标与描述风格作者、代码开发者 |
 | 报告生成 | [report_selection.md](report_selection.md) | 玩家 + 资源开发者（地标 / 描述风格作者） |
 | 副本设计机制 | [dungeon/](dungeon/README.md) | 核心开发者 + 副本方案作者（章节与触发器 / 提示词 / 人物 / 语音 / 准入 / 地点） |
 | 角色 | [character/](character/README.md) | 玩家 + 核心开发者 + 行为包 / 话题作者（演化 [evolution.md](character/evolution.md) / 长期行为 [time.md](character/time.md) / 聊天 [chat/](character/chat/README.md)；信息视角细节在 [lens.md](character/chat/lens.md)） |
