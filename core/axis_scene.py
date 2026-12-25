@@ -45,6 +45,8 @@ _CITY = {
         ("vertical", 8, 26, ("沿街楼房", "街边商铺"))),
     50: (("vertical", 3, 9, ("公交站棚", "花店雨棚", "路灯")),
          ("vertical", 12, 45, ("沿街楼房", "临街办公楼"))),
+    150: (("vertical", 12, 35, ("沿街楼房", "立体车库")),
+          ("vertical", 50, 125, ("临街办公楼", "彩窗钟楼"))),
     300: (("vertical", 12, 35, ("沿街楼房", "立体车库")),
           ("vertical", 60, 180, ("办公高楼", "彩窗钟楼"))),
 }
@@ -80,7 +82,7 @@ def contact_level(tendency, options, response):
 
 
 def _approach(obj, facts, tendency, mind):
-    feature = next((k for k, names in _FEATURES.items() if obj["kind"] in names), None)
+    feature = obj.get("feature") or next((k for k, names in _FEATURES.items() if obj["kind"] in names), None)
     if feature:
         facts["feature"] = feature
     if obj["occupied"]:
@@ -109,6 +111,10 @@ def _surroundings(rng, kinds, street, band, minimum, mind):
     if street:
         for spec in (_CITY[band] if band in _CITY else _DISTRICTS[band]):
             yield from sample(*spec)
+        if 150 <= band < 1000 and mind:
+            # 街区中另留一座够得着的高楼，避免整区只有低层建筑可接触。
+            top = min(260., mind.reach)
+            yield from sample("vertical", top * .8, top, ("办公高楼", "玻璃尖塔"))
     if "坡地" in kinds:
         if band < 1000:
             yield dict(kind="坡面", size=rng.randint(10, 32), dimension="vertical", basis="地形")
@@ -127,26 +133,101 @@ def _surroundings(rng, kinds, street, band, minimum, mind):
             yield from sample("horizontal", 600, 9000, ("沙洲", "水中岛屿"))
 
 
-def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False, height=0., mind=None):
+def _section(spec, seed):
+    """实例尺寸只来自当地配置。稳定分流，不消耗角色的行动随机序列。"""
+    if not isinstance(spec, dict) or not isinstance(spec.get("groups"), list):
+        return None
+    title = spec.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    rng = Random(seed)
+    objects = []
+    for row in spec["groups"]:
+        if not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip():
+            continue
+        bounds = row.get("meters")
+        dimension = row.get("dimension", "vertical")
+        if not isinstance(bounds, list) or len(bounds) != 2 or dimension not in ("vertical", "horizontal"):
+            continue
+        lo, hi = (_num(n, 0.) for n in bounds)
+        if not 0 < lo <= hi:
+            continue
+        feature = row.get("feature")
+        objects.append(dict(kind=row["name"], size=rng.uniform(lo, hi), dimension=dimension,
+                            feature=feature if isinstance(feature, str) and feature in _FEATURES else None,
+                            surface=row.get("surface") is True, basis="环境生成"))
+        if len(objects) >= OBJECT_LIMIT:
+            break
+    if objects:
+        return dict(title=title.strip(), objects=objects, activity=_num(spec.get("activity"), .5, 0., 1.))
+
+
+def _choose_section(environment, seed, height, mind):
+    main = _section(environment, seed)
+    if not main:
+        return None
+    alt = environment.get("alternative")
+    quiet = _section(alt, seed + 1)
+    if not quiet or not mind:
+        return main
+    width = _num(alt.get("width_m"), 0.)
+    # 用两成身高近似通行宽度。开阔带容纳不下时，无法靠转向避开两侧。
+    availability = _num(alt.get("availability"), 1., 0., 1.)
+    if width < height * .2 or Random(f"opening/{seed}").random() >= availability:
+        return main
+
+    def exposure(section):
+        built = sum(min(1., obj["size"] / max(height * .2, 1.))
+                    for obj in section["objects"] if obj["dimension"] == "vertical")
+        # 稀疏地带也可能有更容易被她施力的小建筑。
+        reachable = sum(not obj.get("surface") and minimum_object_size(mind) <= obj["size"]
+                        <= (mind.reach if obj["dimension"] == "vertical" else mind.palm)
+                        for obj in section["objects"])
+        targets = sum(not obj.get("surface") for obj in section["objects"])
+        return .5 * section["activity"] + .5 * built / OBJECT_LIMIT + .25 * mind.contact * reachable / max(1, targets)
+
+    gain = exposure(main) - exposure(quiet)
+    # 绕行有机会成本，顾及周围且能明显减少干扰时才转向。
+    if gain > 0 and mind.care * gain > .28:
+        quiet["turned_from"] = main["title"]
+        return quiet
+    return main
+
+
+def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False, height=0., mind=None, environment=None):
     rng = Random(seed)
     zone_id = f"{seed:x}/{number}"
     kinds = sorted({c["kind"] for c in clues})
+    section = None if objects_only else _choose_section(environment, seed, height, mind)
     objects = []
     for clue in clues:
+        if section and (section.get("turned_from") or not clue.get("local")):
+            continue
         if number or clue["kind"] in ("坡地", "水域", "街区"):
             continue
         objects.append(dict(clue, basis="当地线索"))
     street = any(k in kinds for k in ("楼房", "街区", "车站", "桥梁", "车辆"))
     street = street or any(c["kind"] == "塔楼" and c["size"] >= 100 for c in clues)
     band = _band(height)
-    if band >= 1000 and not objects_only:
+    if not section and band >= 1000 and not objects_only:
         objects = [o for o in objects if o.get("local") and o["size"] >= minimum
                    and o["kind"] not in ("货箱", "车辆")
                    and (o["kind"] not in ("楼房", "塔楼") or o["size"] >= 80)]
-    if not objects_only:
+    if section:
+        if section.get("turned_from"):
+            zone_id += "/turn"
+        # 连续地表只取一处代表性跨度，避免每块地面各占一次行动。
+        surfaces = [o for o in section["objects"] if o.get("surface")]
+        if surfaces:
+            focus = Random(f"surface/{seed}").choice(surfaces)
+            for obj in surfaces:
+                obj["background"] = obj is not focus
+        objects.extend(section["objects"])
+        street = Random(f"public/{seed}").random() < section["activity"]
+    elif not objects_only:
         objects.extend(_surroundings(rng, kinds, street, band, minimum, mind))
     rng.shuffle(objects)
-    if band >= 1000 and mind and not objects_only:
+    if not section and band >= 1000 and mind and not objects_only:
         def priority(obj):
             reach = mind.reach if obj["dimension"] == "vertical" else mind.palm
             return (obj["size"] > reach, obj["basis"] == "当地线索")
@@ -156,11 +237,11 @@ def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False, he
         objects = objects[:OBJECT_LIMIT]
         rng.shuffle(objects)
     # 线索按种类及尺度归并。区内只展开一段行程。
-    if len(objects) > OBJECT_LIMIT:
+    if not section and len(objects) > OBJECT_LIMIT:
         objects.sort(key=lambda obj: obj["size"] < minimum)
     objects = objects[:OBJECT_LIMIT]
     length = ZONE_LENGTH
-    if "水域" in kinds and not any(o["kind"] == "桥梁" for o in objects):
+    if not section and "水域" in kinds and not any(o["kind"] == "桥梁" for o in objects):
         length = 115
     if band >= 1000 and not objects_only:
         length = max(length, height * 2)
@@ -171,6 +252,8 @@ def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False, he
     agents = []
     public = not objects_only and (street or (band < 1000 or not number) and any(
         c.get("visible") or c.get("crossing") for c in clues))
+    if section:
+        public = street
     if public and band < 1000:
         for role in ("路上行人", "附近行人"):
             crossing = role == "路上行人"
@@ -181,15 +264,44 @@ def build_zone(place, number, seed, clues, minimum=0., *, objects_only=False, he
             agents.append(dict(key=f"{zone_id}/{role}", kind=role, crossing=crossing,
                                x=rng.uniform(16, length * .7), speed=-rng.uniform(.6, 1.6),
                                request=crossing, pressure=0, surrendered=False, gone=False))
-    return dict(id=zone_id, place=place, seed=seed, number=number, x=0., length=length, kinds=kinds,
+    return dict(section=section["title"] if section else "", turned_from=section.get("turned_from", "") if section else "",
+                id=zone_id, place=place, seed=seed, number=number, x=0., length=length, kinds=kinds,
                 band=band, outlook=bool(public and band >= 1000),
                 objects=objects, agents=agents, seen=[], pending=None, retry=None)
 
 
-def relations(zone, height, minimum=0.):
+def _attention_floor(zone, height, mind):
+    """以区内可操作的建筑为参照，小物件仍参与视线和通行。"""
+    if zone.get("section"):
+        # 只比较行进方向上一个观察窗口内的对象，超出可操作范围的轮廓仍可见。
+        distance = max(MAX_STRIDE, height)
+        sizes = [o["size"] for o in zone["objects"]
+                 if not o["done"] and not o.get("background") and 0 <= o["x"] - zone["x"] <= distance
+                 and (o.get("surface") or o["size"] <= (mind.reach if o["dimension"] == "vertical" else mind.palm))]
+        return min(height * .2, max(sizes, default=0.) * .65)
+    if not 150 <= height < 1000:
+        return 0.
+    tallest = max((o["size"] for o in zone["objects"]
+                   if o["basis"] == "环境生成" and o["dimension"] == "vertical"
+                   and o["kind"] in ("办公高楼", "玻璃尖塔", "彩窗钟楼", "临街办公楼")
+                   and o["size"] <= mind.reach), default=0.)
+    return min(height * .2, tallest * .55)
+
+
+def _noticed(obj, zone, attention):
+    if (obj["size"] >= attention or obj["key"] == zone.get("retry")
+            or obj.get("occupied") or obj.get("basis") == "地形"):
+        return True
+    # 同一对象只抽一次，走近、重载或分次探索不重掷。
+    return Random("attention/" + obj["key"]).random() < (obj["size"] / attention) ** 2
+
+
+def relations(zone, height, minimum=0., attention=0.):
     """沿行进区间投影视线、遮挡和通行。"""
     x = zone["x"]
-    ahead = [o for o in zone["objects"] if not o["done"] and o["x"] >= x and o["size"] >= minimum]
+    ahead = [o for o in zone["objects"] if not o["done"] and not o.get("background")
+             and o["x"] >= x and o["size"] >= minimum
+             and _noticed(o, zone, attention)]
     stride = height if zone.get("band", 0) >= 1000 else max(12., min(MAX_STRIDE, height))
     end = min(zone["length"], x + stride, ahead[0]["x"] if ahead else zone["length"])
     crowd, crossing, blocked = [], [], []
@@ -321,7 +433,7 @@ def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, ti
         options = [1, 2, 3, 4] if person["request"] else [1, 2, 3]
         level = choose_level(2, tendency[2], options)
         facts.update(request=person["request"], surrendered=person["surrendered"])
-        action, reaction, feedback = negotiate(person, level, reaction_roll(zone["seed"], tick))
+        action, reaction, feedback = negotiate(person, level, reaction_roll(zone.get("reaction_seed", zone["seed"]), tick))
         zone["pending"] = pending if person["request"] else None
         if not zone["pending"] and level >= 2:
             zone["x"] = facts["end"]
@@ -354,7 +466,7 @@ def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, ti
             zone["x"] = facts["cover"]
         reaction, feedback = "", 0.
         if level >= 2 and unlocked:
-            friendly = reaction_roll(zone["seed"], tick) < .5
+            friendly = reaction_roll(zone.get("reaction_seed", zone["seed"]), tick) < .5
             reaction, feedback = ("回应友善", .5) if friendly else ("人群退避", -.5)
             if feedback < 0:
                 for key in visible:
@@ -370,7 +482,9 @@ def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, ti
                  dimension=obj["dimension"], basis=obj["basis"], local=obj.get("local", False),
                  durability=obj["durability"])
     reach = mind.reach if obj["dimension"] == "vertical" else mind.palm
-    if obj["size"] > reach or obj["basis"] == "地形":
+    if obj.get("surface"):
+        facts["surface"] = True
+    if obj["size"] > reach or obj["basis"] == "地形" or obj.get("surface"):
         obj["done"] = True
         zone["retry"] = None
         return 0, obj, [], 0, "leave", "", 0.
@@ -392,7 +506,7 @@ def encounter(zone, facts, ahead, tendency, previous, unlocked, height, mind, ti
     if level > 1:
         facts["contact_side"] = "foot" if low and pose == "standing" else "hand"
     facts["posture"] = pose
-    action, reaction, feedback = contact(obj, level, reaction_roll(zone["seed"], tick))
+    action, reaction, feedback = contact(obj, level, reaction_roll(zone.get("reaction_seed", zone["seed"]), tick))
     if obj["kind"] == "桥梁" and not obj["durability"]:
         zone["length"] = zone["x"]
         facts["connection_lost"] = True
@@ -560,7 +674,7 @@ def _nearby(zone, height, tick, minimum=0.):
     return nearby
 
 
-def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, seed, *, objects_only=False):
+def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, seed, *, objects_only=False, environment=None):
     """以行动次数为预算推进当前地址。未用完的现场与其它地址的现场一同返回。"""
     state = sanitize_scene(saved)
     zones = state["zones"]
@@ -569,12 +683,13 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
     base = (mind.contact, 1 - mind.restraint, 1 - mind.care)
     offsets, previous = state["offsets"], state["previous"]
     stop = "no_target"
-    if not clues or limit <= 0:
+    if not (clues or environment) or limit <= 0:
         return state, records, changes, stop
     minimum = minimum_object_size(mind)
     if place in zones and zones[place].get("band", 0) != _band(height):
         old = zones[place]
-        old.update(x=old["length"], pending=None, retry=None)
+        if not (old.get("section") and (old["pending"] or old["retry"]) and not objects_only):
+            old.update(x=old["length"], pending=None, retry=None)
     if objects_only and place in zones:
         zone = zones[place]
         zone.update(agents=[], seen=[], pending=None, outlook=False)
@@ -584,22 +699,29 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
         zone = zones.get(place)
         if not zone or (zone["x"] >= zone["length"] and not zone["pending"] and not zone["retry"]):
             number = zone["number"] + 1 if zone else 0
-            zone_seed = Random(f"{seed}/{place}/{number}").getrandbits(63)
+            layout = "layout" if environment else seed
+            zone_seed = Random(f"{layout}/{place}/{number}").getrandbits(63)
             zone = zones[place] = build_zone(
-                place, number, zone_seed, clues, minimum, objects_only=objects_only, height=height, mind=mind)
+                place, number, zone_seed, clues, minimum, objects_only=objects_only, height=height, mind=mind,
+                environment=environment)
+            if zone.get("section"):
+                zone["reaction_seed"] = Random(f"{seed}/{place}/{number}").getrandbits(63)
+                zone["announce"] = not records or records[-1]["facts"].get("section_name") != zone["section"]
             for obj in zone["objects"]:
                 if obj["key"] in damage:
                     obj["durability"] = min(obj["durability"], damage[obj["key"]])
                     obj["done"] = obj["done"] or obj["durability"] <= 0.
             changes.append(dict(zone=zone["id"], tick=state["tick"], seed=zone_seed,
                                 kinds=zone["kinds"], length=zone["length"]))
+            if zone.get("section"):
+                changes[-1].update(section=zone["section"], turned_from=zone["turned_from"])
         if not (zone["objects"] or zone["agents"] or zone.get("outlook") or zone["seen"]):
             break
         state["tick"] += 1
         for p in zone["agents"]:
             if p["key"] != zone["pending"] and not p["gone"]:
                 p["x"] += p["speed"]
-        facts, ahead = relations(zone, height, minimum)
+        facts, ahead = relations(zone, height, minimum, _attention_floor(zone, height, mind))
         if zone["retry"] and (not ahead or ahead[0]["key"] != zone["retry"]):
             zone["retry"] = None
         facts.update(posture=state["posture"], cooldown=state["cooldown"])
@@ -618,6 +740,10 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
             state.update(posture=facts["posture"], cooldown=2)
         else:
             state["cooldown"] = max(0, state["cooldown"] - 1)
+        if zone.get("section"):
+            facts["section_name"] = zone["section"]
+        if zone.pop("announce", False):
+            facts.update(section=zone["section"], turned_from=zone["turned_from"])
         if nearby:
             facts["nearby"] = nearby
         axis, obj, options, level, action, reaction, feedback = result
@@ -635,9 +761,9 @@ def explore(saved, place, clues, mind, depth, coords, height, limit, unlocked, s
         after = obj.get("durability", 1.)
         if after < facts.get("durability", 1.):
             state["damage"][obj["key"]] = after
-        reason = "choice" if options else "terrain" if facts.get("basis") == "地形" else "scale"
+        reason = "choice" if options else "terrain" if facts.get("basis") == "地形" or facts.get("surface") else "scale"
         records.append(dict(tick=len(records), time=state["tick"], zone=zone["id"],
-                            zone_number=zone["number"], seed=zone["seed"], key=obj["key"],
+                            zone_number=zone["number"], seed=zone.get("reaction_seed", zone["seed"]), key=obj["key"],
                             basis=zone["kinds"],
                             label=obj["kind"], facts=facts, x_after=zone["x"], action=action,
                             reason=reason, retry=bool(retry and not facts.get("occupied")),

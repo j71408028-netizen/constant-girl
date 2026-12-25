@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from math import ceil
 from random import Random
 
+from core.address_model import REL_INSIDE, REL_SAME, relate
 from core.address_model import canonical_key, depth_of, distance_interval_m, parse_full, world_of
 from core.axis_action import Mind
 from core.axis_model import AxisState
@@ -84,12 +85,12 @@ def _local_clues(rulings, position, addresses, social):
     clues = {}
     for r in rulings:
         lm = r.cand["landmark"]
-        if r.cand.get("address_uncertain"):
+        if lm.scene_kind == "reference" or r.cand.get("address_uncertain"):
             continue
         local = bool(r.addr and canonical_key(r.addr) == canonical_key(position))
         if position and not r.addr:
             continue
-        kind = category(lm.name) if r.addr else "物件"
+        kind = lm.scene_kind or (category(lm.name) if r.addr else "物件")
         key = (kind, lm.size, lm.dimension, local)
         clue = clues.setdefault(key, dict(kind=kind, size=lm.size, dimension=lm.dimension,
                                            local=local))
@@ -110,7 +111,7 @@ def _identify(label, facts, rulings, position, addresses, durability, locations)
     for r in rulings:
         lm = r.cand["landmark"]
         if (r.cand.get("address_uncertain") or not r.addr or canonical_key(r.addr) != canonical_key(position)
-                or category(lm.name) != label or lm.dimension != facts["dimension"]
+                or (lm.scene_kind or category(lm.name)) != label or lm.dimension != facts["dimension"]
                 or abs(lm.size - facts["size"]) > .05 * facts["size"]):
             continue
         matches[addresses.durability_key(lm)] = lm
@@ -131,6 +132,12 @@ def _reconcile(records, rulings, position, addresses, durability, locations):
         facts = item["facts"]
         if item["zone_number"]:
             continue
+        # 仅目视辨认不增加接触测量，也不改变地标耐久。
+        if (item["action"] == "leave" and facts.get("section_name")
+                and facts.get("basis") == "当地线索" and facts.get("local")):
+            seen = _identify(item["label"], facts, rulings, position, addresses, durability, locations)
+            if seen:
+                item["report_landmark"] = asdict(seen[1])
         if (item["action"] in ("touch", "blocked", "use", "expand")
                 and facts.get("basis") == "当地线索" and facts.get("local")):
             match = _identify(item["label"], facts, rulings, position, addresses, durability, locations)
@@ -178,6 +185,32 @@ def _birth_position(addresses, landmarks, request_id, giantess_id=""):
     return Random(f"birth/{giantess_id}/{request_id}").choice(dense)
 
 
+def _environment(catalog, position):
+    """同址优先，其次继承父级。同级定义有争议时退回上层。"""
+    if not position or not parse_full(position):
+        return None
+    matches = {}
+    for bundle in getattr(catalog, "environments", ()):
+        templates = bundle.get("templates")
+        mapping = bundle.get("environments")
+        if not isinstance(mapping, dict) or not isinstance(templates, dict):
+            continue
+        for address, key in mapping.items():
+            if not parse_full(address) or not isinstance(key, str):
+                continue
+            definition = templates.get(key)
+            if not isinstance(definition, dict):
+                continue
+            link = relate(position, address)
+            if link.chunk_ok and link.kind in (REL_SAME, REL_INSIDE):
+                matches.setdefault(depth_of(address), []).append(definition)
+    for depth in sorted(matches, reverse=True):
+        options = matches[depth]
+        if all(option == options[0] for option in options):
+            return options[0]
+    return None
+
+
 def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, *, budget=None,
            selected_quip_styles=None):
     """地址仲裁只提供环境线索，测量和具名归属在行动后处理。"""
@@ -191,10 +224,13 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
     extreme = height > MAX_CATEGORY_HEIGHT
     mind = _mind(core, runtime)
     references = []
-    if extreme:
+    scene_landmarks = [lm for lm in landmarks if lm.scene_kind != "reference"]
+    only_references = bool(landmarks) and not scene_landmarks
+    if extreme or only_references:
         references = scale_measurements(core, settings, landmarks, budget.attempts)
         # 无地址的天体、距离等仅用于换算，不参与落点选择。
-        landmarks = [lm for lm in landmarks if lm.address and lm.size >= minimum_object_size(mind)]
+        scene_landmarks = [lm for lm in scene_landmarks if lm.address and lm.size >= minimum_object_size(mind)]
+    landmarks = scene_landmarks
     durability = dict(core["landmark_durability"])
     locations = dict(core["landmark_addresses"])
     # 已耗损的具名地标仍可提供当地背景，不能由它决定整段行程是否可走。
@@ -214,11 +250,11 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
     scene, records, changes, stop = explore(
         core.get("axis_scene"), place, clues, mind, runtime.params.rhc.alpha_a,
         runtime.state.coordinates, height, budget.attempts, lock.unlocked, request_id,
-        objects_only=extreme)
+        objects_only=extreme, environment=None if extreme or only_references else _environment(catalog, position))
     encounters = _reconcile(records, plan["chosen"], position, addresses, durability, locations)
     if not extreme:
         snapshot_narrative(records, plan["chosen"], position, catalog, selected_quip_styles,
-                           core["name"], request_id, size_cat=get_size_category(height))
+                           core["name"], request_id, size_cat=get_size_category(height), nick=core.get("nick", ""))
     attach_measurements(records, encounters, plan["chosen"], position, core, settings,
                         include_reference=not extreme)
     coords = tuple(records[-1]["coordinates"]) if records else runtime.state.coordinates
@@ -230,7 +266,7 @@ def settle(catalog, addresses, arbiter, core, runtime, request_id, social=None, 
                  position=position if records else core["position"],
                  actions=records, coordinates=list(coords),
                  height=height, action_points=runtime.action_points)
-    if extreme:
+    if extreme or (only_references and not records):
         batch["scale_measurements"] = references
     if not lock.unlocked and any(a["axis"] == 1 for a in records):
         probability = exposure_unlock_prob(mind.restraint, lock.attempts)
@@ -274,10 +310,11 @@ def present(core, batch):
             text = describe(item) if "facts" in item else _SUMMARY[item["action"]]
         coords = tuple(item["coordinates"])
         c, r = axis_projection(coords)
-        slots.append(dict(**first, measurement_rows=rows, narrative=bool(notes),
+        slots.append(dict(**first, measurement_rows=rows, narrative=("facts" in item and batch.get("version") == 3) or bool(notes),
                           quip_text=text, comparison_text="".join(notes),
                           description_text=item.get("csv_description", ""),
                           quip_style=item.get("quip_style", ""),
+                          description_rating=item.get("description_rating", "general"),
                           rating="general", intrusion=c, destruction=r, coord=(c, r),
                           step=0., environment_factor=None, casualty_increase=0.,
                           axis_coordinates=coords, event_type=item["action"],

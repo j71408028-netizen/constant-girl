@@ -6,6 +6,7 @@ from math import exp, log
 from random import Random
 
 from core.axis_scene import category
+from core.logic import format_size
 from core.logic.text import contains_blocked_word
 from core.models import Landmark, is_indestructible, is_valid_landmark_size
 from services.exploration.arbiter import build_quip_lanes
@@ -13,13 +14,15 @@ from services.exploration.axis_selection import AXIS_POOL_RADIUS, axis_pool_dist
 
 
 _DEFAULT = {
-    "spare": "她想到这里还有人要用，便小心地绕了过去。",
-    "admire": "她停下来细看了一会儿，没舍得碰。",
-    "delicate": "她怕弄坏眼前的景致，只用指尖轻轻碰了一下。",
-    "familiar": "这样的东西她见得多了，只扫了一眼就走了。",
+    "spare": "她放慢脚步，绕了过去。",
+    "admire": "她停下来细看了一会儿，始终没有伸手。",
+    "delicate": "她只用指尖轻轻碰了一下。",
+    "familiar": "她只扫了一眼便走了。",
     "toe": "她用脚尖轻轻碰了一下，随即移开了脚。",
     "scale": "她比量了一下，发现自己没法挪动它，便没有伸手。",
     "terrain": "她顺着坡势走了过去。",
+    "surface": "她沿着{landmark}走了过去。",
+    "observe": "她在{landmark}前略停了停，随后继续往前走。",
     "leave": "她看了一眼，没碰它就走了。",
     "touch": "她轻轻碰了一下，随即收了手。",
     "blocked": "她试着挪动它，却没能让它挪开半分。",
@@ -60,6 +63,10 @@ _RESULT = {
 
 def _verb(item):
     facts = item["facts"]
+    if facts.get("section_name") and item["reason"] == "scale":
+        return "observe"
+    if facts.get("surface"):
+        return "surface"
     response = facts.get("response")
     if facts.get("contact_side") == "foot":
         return "toe"
@@ -87,16 +94,13 @@ def describe(item):
     facts = item["facts"]
     if "posture_before" in facts:
         text = ("她俯下身来。" if facts["posture"] == "bent" else "她直起身来。") + text
-    name = (item.get("report_landmark") or {}).get("name")
-    if name and name not in text and item["axis"] == 0:
-        want_group = _KIND_GROUP.get(category(item["label"]), "")
-        want_group = _KIND_GROUP.get(_kind_of(item["label"]), want_group)
-        got_group = _KIND_GROUP.get(_kind_of(name), "")
-        # 常见地标只是假设性参照，类别不符时不写成「她正面对它」。
-        if not (want_group and got_group and want_group != got_group):
-            lead = _GROUND.get(_verb(item))
-            if lead:
-                text = lead.replace("{landmark}", name) + text
+    name = subject_name(item)
+    if item.get("brief_pass"):
+        return item["brief_pass"]
+    if item["axis"] == 0 and not item.get("continued") and name not in text:
+        lead = _GROUND.get(_verb(item))
+        if lead:
+            text = lead.replace("{landmark}", name) + text
     text += _RESULT.get(item.get("reaction"), "")
     if facts.get("connection_lost"):
         text += "桥上的路也断了。"
@@ -107,6 +111,8 @@ def describe(item):
 
 def subject_name(item):
     """报告里用于指代当前对象的称呼，不泄漏沙盒过程名。"""
+    if item.get("subject"):
+        return item["subject"]
     landmark = item.get("report_landmark")
     if landmark and landmark.get("name"):
         return landmark["name"]
@@ -115,7 +121,7 @@ def subject_name(item):
         return "远处的观测点" if facts.get("regional") else "行人"
     if item["axis"] == 2:
         return "行人"
-    return "眼前目标"
+    return "眼前的物体"
 
 
 # 现场形制与资源地标共用的属性线索。
@@ -164,10 +170,10 @@ def _features_of(name):
 
 
 def translate_landmark(item, candidates, damaged, position, is_damaged=False):
-    """按尺寸与属性近似，从已选地标资源里为一个当地对象挑称呼。
+    """按尺寸与属性近似，从已选地标资源里挑换算参照。
 
     独特地标只由同址唯一归属进入（见 ``axis_explore._reconcile``），这里只从
-    常见地标里挑，找不到时返回 ``None``，由叙述层用中性指代，绝不沿用沙盒名。
+    常见地标里挑，结果不用于现场称呼。
     """
     facts = item["facts"]
     size = facts.get("size", 0.)
@@ -202,8 +208,8 @@ def translate_landmark(item, candidates, damaged, position, is_damaged=False):
 _MARK = re.compile(r"\[([a-e]):(\d+):([^\]]*)\]")
 _SUMMARY = re.compile(r"\s*\[summary:[^\]]*\]")
 _B_MARK = re.compile(r"\[b:(\d+):[^\]]*\]")
-# CSV 条目的姿势标记：1 站立、2 坐姿、3 躺卧、4 俯身蹲跪；与当前沙盒姿势对应。
-_POSTURE_MARKS = {"standing": (1, 2), "bent": (4, 3)}
+# CSV 条目的姿势标记：1 站立、4 俯身蹲跪；与当前沙盒姿势对应。
+_POSTURE_MARKS = {"standing": (1,), "bent": (4,)}
 
 
 def _render_csv_text(text, name, nick):
@@ -214,7 +220,7 @@ def _render_csv_text(text, name, nick):
     return text.replace("{name}", name).replace("{nick}", nick or name).strip()
 
 
-def _csv_entries(catalog, size_cat, lanes, blocked):
+def _csv_entries(catalog, size_cat, lanes, blocked, rules):
     """展平已选描述风格的 CSV 条目，保留现成的坐标与姿势属性。"""
     if not lanes:
         return []
@@ -233,12 +239,14 @@ def _csv_entries(catalog, size_cat, lanes, blocked):
                 style = quip.get("style", "")
                 if style not in lanes:
                     continue
+                verbs = rules.get(style, {}).get(quip.get("summary", ""))
+                if not isinstance(verbs, list) or not verbs or not size_hit:
+                    continue
                 entries.append(dict(
-                    text=text, style=style,
+                    text=text, style=style, verbs=verbs, rating=quip.get("rating", "general"),
                     applicable=quip.get("axis_applicable"),
                     marks={int(n) for n in _B_MARK.findall(text)},
-                    step=max(0., float(quip.get("step") or 0.5)),
-                    weight=lanes.get(style, 0.), size_hit=size_hit))
+                    weight=lanes.get(style, 0.)))
     return entries
 
 
@@ -250,21 +258,22 @@ def _release_probability(credit):
     return 1.0 - exp(-credit / _RELEASE_SCALE)
 
 
-def _csv_choice(entries, item, used, rng):
+def _csv_choice(entries, item, rng):
     """按坐标邻域与姿势标记选 CSV 条目；资源属性不齐时按能匹配的匹配。"""
     coords = tuple(item.get("coordinates") or ())
     coords += (0.,) * max(0, 3 - len(coords))
     want = set(_POSTURE_MARKS.get(item["facts"].get("posture"), ()))
     scored = []
+    verb = _verb(item)
     for entry in entries:
         dist = axis_pool_distance(coords, entry["applicable"])
         marks = entry["marks"]
         pose_hit = bool(want & marks)
         pose_conflict = bool(marks) and bool(want) and not pose_hit
-        tier = (entry["text"] not in used, dist <= AXIS_POOL_RADIUS,
-                entry["size_hit"], not pose_conflict, pose_hit)
-        score = (dist + (0.5 if pose_conflict else 0.)
-                 - 0.25 * entry["weight"])
+        if pose_conflict or dist > AXIS_POOL_RADIUS or verb not in entry["verbs"]:
+            continue
+        tier = pose_hit
+        score = dist - 0.25 * entry["weight"]
         scored.append(((tier, round(score, 4)), entry))
     if not scored:
         return None
@@ -290,25 +299,54 @@ def snapshot_narrative(records, rulings, position, catalog, styles, name, reques
         styles = getattr(catalog, "selected_quip_styles", ())
     lanes = {}
     pools = {}
+    rules = {}
+    notes = []
     if styles:
         repo = catalog.quip_repo
         registers = repo.load_style_registers(styles)
         lanes = {style: weight for style, weight in build_quip_lanes(position, registers)
                  if weight > 0}
         for style in lanes:
-            pool = repo.load_meta(style).get("scene_descriptions")
+            meta = repo.load_meta(style)
+            pool = meta.get("scene_descriptions")
+            if isinstance(meta.get("scene_csv"), dict):
+                rules[style] = meta["scene_csv"]
+            note_pool = meta.get("scene_notes")
+            if not isinstance(note_pool, dict):
+                note_pool = {}
+            for verb, lines in note_pool.items():
+                if not isinstance(lines, list):
+                    continue
+                for line in lines:
+                    if isinstance(line, str) and line.strip() and not contains_blocked_word(line, blocked):
+                        notes.append(dict(text=line, style=style, verbs=[verb], marks=set(),
+                                          applicable=None, weight=lanes[style], rating="general"))
             if isinstance(pool, dict):
                 pools[style] = pool, lanes[style]
-    csv_entries = _csv_entries(catalog, size_cat, lanes, blocked)
+    csv_entries = _csv_entries(catalog, size_cat, lanes, blocked, rules) + notes
     used = set()
-    used_csv = set()
-    credit = 0.0
-    for item in records:
+    released = False
+    previous_pass = ""
+    previous_key = None
+    reserved = False
+    for index, item in enumerate(records):
         key = item["key"]
-        if item["axis"] == 0 and key not in identified:
-            identified[key] = translate_landmark(item, common, damaged, position, key in damaged)
         if item["axis"] == 0:
-            item["report_landmark"] = identified[key]
+            if key == previous_key:
+                item["continued"] = True
+            lm = identified.get(key)
+            if lm:
+                item["report_landmark"] = lm
+                item["subject"] = lm["name"]
+            else:
+                label = item["label"]
+                item["subject"] = "眼前的物体" if label == "物件" else label
+                facts = item["facts"]
+                if facts.get("size") and (facts.get("dimension") == "vertical" or facts.get("section_name")):
+                    extent = "高约 " if facts["dimension"] == "vertical" else "横跨约 "
+                    item["subject"] = extent + format_size(facts["size"]) + "的" + item["subject"]
+                item["reference"] = translate_landmark(item, common, damaged, position, key in damaged)
+        previous_key = key
         verb = _verb(item)
         rng = Random(f"narrative/{request_id}/{item['tick']}")
         choices = []
@@ -327,17 +365,31 @@ def snapshot_narrative(records, rulings, position, catalog, styles, name, reques
             style, line, _ = rng.choices(fresh, weights=[c[2] for c in fresh])[0]
             used.add(line)
             item["quip_style"] = style
-            target = ((item.get("report_landmark") or {}).get("name")
-                      or ("行人" if item["axis"] in (1, 2) else "它"))
+            target = "它" if item.get("continued") else subject_name(item)
             item["description"] = line.replace("{landmark}", target).replace("{name}", name)
         else:
-            item["description"] = _DEFAULT[verb]
-        # 每步积累一个步进；累积越多越可能释放一条 CSV 条目，成功后扣掉其步进。
-        credit += 1.0
-        if csv_entries and rng.random() < _release_probability(credit):
-            entry = _csv_choice(csv_entries, item, used_csv, rng)
+            item["description"] = _DEFAULT[verb].replace("{landmark}", subject_name(item))
+        if verb == "reserved":
+            if reserved and not choices:
+                item["description"] = "到了下一处观测点，她仍把衣襟扣得严严实实。"
+            reserved = True
+        if verb == "surface" and not choices:
+            target = subject_name(item)
+            item["description"] = rng.choice([
+                f"她沿着{target}走了过去。", f"她从{target}旁经过。"])
+        if verb == "familiar" and not choices and "posture_before" not in item["facts"]:
+            target = subject_name(item)
+            if previous_pass:
+                item["brief_pass"] = ("下一处" + target if previous_pass == target else target) + "，她也只看了一眼。"
+            previous_pass = target
+        else:
+            previous_pass = ""
+        # 每份报告只展开一次旁注。
+        if csv_entries and not released and rng.random() < _release_probability(index + 1):
+            entry = _csv_choice(csv_entries, item, rng)
             if entry:
-                item["csv_description"] = _render_csv_text(entry["text"], name, nick)
-                item["quip_style"] = entry["style"]
-                used_csv.add(entry["text"])
-                credit = max(0., credit - entry["step"])
+                item["csv_description"] = _render_csv_text(
+                    entry["text"], name, nick).replace("{landmark}", subject_name(item))
+                item["description_style"] = entry["style"]
+                item["description_rating"] = entry["rating"]
+                released = True

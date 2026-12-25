@@ -24,7 +24,11 @@ def load_address(read_dir: str, style_name: str) -> str:
 
 
 def save_address(folder: str, style_name: str, address_text: str) -> None:
-    write_json_atomic(addr_path(folder, style_name), {"address": address_text or ""})
+    path = addr_path(folder, style_name)
+    existing = load_json_with_backup(path)
+    data = existing if isinstance(existing, dict) else {}
+    data["address"] = address_text or ""
+    write_json_atomic(path, data)
 
 
 def delete_address(folder: str, style_name: str) -> None:

@@ -23,6 +23,9 @@ def resolve_report_display(data: dict, settings: dict) -> dict:
             res.get("quip_text", ""))
         item = dict(res)
         item["display_text"] = decision.text
+        if item.get("description_text"):
+            item["description_text"] = resolve_display_text(
+                item.get("description_rating", "general"), adult_enabled, item["description_text"]).text
         item["display_trace"] = decision.as_trace()
         results.append(item)
     return {**data, "quip_results": results}
@@ -94,6 +97,11 @@ def _scene_group(items):
     # v3 的日志行、地标对比行与描述行各自独立；旧凭据仍按原对比行呈现。
     for item, row in items:
         if row.get("narrative", False):
+            facts = item["facts"]
+            if facts.get("turned_from"):
+                lines.append(ReportLine("body", f"她绕开{facts['turned_from']}，转向{facts['section']}。"))
+            elif facts.get("section"):
+                lines.append(ReportLine("body", f"她来到了{facts['section']}。"))
             if row["display_text"]:
                 lines.append(ReportLine("body", row["display_text"]))
             if row.get("comparison_text"):

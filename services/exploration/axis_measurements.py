@@ -43,6 +43,8 @@ def measurement_narration(comp):
         factor = f"1/{1 / ratio:,.0f}"
     else:
         factor = (f"{ratio:,.0f}" if ratio >= 100 else f"{ratio:.3g}") + " 倍"
+    if comp.get("source") == "reference":
+        return f"她的{comp['part']}约 {_size(comp['size'])}，相当于{lm.name}{suffix}的 {factor}。"
     return f"她的{comp['part']}约 {_size(comp['size'])}，是{lm.name}{suffix}的 {factor}。"
 
 
@@ -131,7 +133,7 @@ def _references(records, rulings, position, settings):
     blocked = settings.get("blocked_words")
     references = []
     for item in records:
-        lm = item.get("report_landmark")
+        lm = item.get("reference") or item.get("report_landmark")
         if lm and lm["frequency"] == "common" and not contains_blocked_word(lm["name"], blocked):
             references.append((item, Landmark(**lm), 0))
     anchor = next((a for a in records if a["axis"] == 0), records[0])

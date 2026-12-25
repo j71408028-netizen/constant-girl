@@ -25,6 +25,7 @@ class Landmark:
     # "no" = 不可破坏——耐久恒为 1.0，既不会被标「残破」，也不会因耐久耗尽
     # 退出候选。这是叙事权限，与地址、措辞无关。
     destructible: str = ""
+    scene_kind: str = ""  # 三轴现场形制，reference 仅供换算，空值按名称推断
 
     def __post_init__(self):
         if self.dimension == "horizontal" and self.horizontal_type is None:

@@ -1,3 +1,114 @@
 {
-  "address": "RW"
+  "address": "RW",
+  "templates": {
+    "civic": {
+      "title": "剧院附近的街区",
+      "activity": 0.92,
+      "groups": [
+        {"name": "沿街商铺", "meters": [6, 16], "feature": "日常"},
+        {"name": "办公高楼", "meters": [95, 210], "feature": "日常"},
+        {"name": "住宅楼", "meters": [76, 128], "feature": "民生"},
+        {"name": "玻璃展馆", "meters": [45, 80], "feature": "景致"},
+        {"name": "广场一角", "meters": [80, 230], "feature": "民生", "dimension": "horizontal", "surface": true}
+      ],
+      "alternative": {
+        "title": "广场边的绿地",
+        "width_m": 115,
+        "activity": 0.16,
+        "availability": 0.45,
+        "groups": [
+          {"name": "林荫步道", "meters": [14, 30], "feature": "景致", "dimension": "horizontal", "surface": true},
+          {"name": "观景亭", "meters": [6, 10], "feature": "景致"},
+          {"name": "草坪", "meters": [36, 92], "feature": "日常", "dimension": "horizontal", "surface": true},
+          {"name": "疏林", "meters": [40, 85], "feature": "景致", "dimension": "horizontal", "surface": true}
+        ]
+      }
+    },
+    "residential": {
+      "title": "住宅区",
+      "activity": 0.92,
+      "groups": [
+        {"name": "沿街商铺", "meters": [6, 16], "feature": "日常"},
+        {"name": "住宅楼", "meters": [76, 128], "feature": "民生"},
+        {"name": "住宅楼", "meters": [76, 128], "feature": "民生"},
+        {"name": "行道树", "meters": [7, 14], "feature": "景致"},
+        {"name": "住宅楼", "meters": [76, 128], "feature": "民生"}
+      ],
+      "alternative": {
+        "title": "住宅区外的绿带",
+        "width_m": 75,
+        "activity": 0.16,
+        "availability": 0.45,
+        "groups": [
+          {"name": "林荫步道", "meters": [14, 30], "feature": "景致", "dimension": "horizontal", "surface": true},
+          {"name": "观景亭", "meters": [6, 10], "feature": "景致"},
+          {"name": "草坪", "meters": [36, 92], "feature": "日常", "dimension": "horizontal", "surface": true},
+          {"name": "疏林", "meters": [40, 85], "feature": "景致", "dimension": "horizontal", "surface": true}
+        ]
+      }
+    },
+    "historic": {
+      "title": "老城街巷",
+      "activity": 0.92,
+      "groups": [
+        {"name": "沿街商铺", "meters": [6, 16], "feature": "日常"},
+        {"name": "沿街老屋", "meters": [7, 18], "feature": "日常"},
+        {"name": "琉璃塔", "meters": [55, 86], "feature": "景致"},
+        {"name": "行道树", "meters": [7, 14], "feature": "景致"},
+        {"name": "沿街商铺", "meters": [6, 16], "feature": "日常"}
+      ],
+      "alternative": {
+        "title": "城墙边的空地",
+        "width_m": 85,
+        "activity": 0.16,
+        "availability": 0.45,
+        "groups": [
+          {"name": "林荫步道", "meters": [14, 30], "feature": "景致", "dimension": "horizontal", "surface": true},
+          {"name": "观景亭", "meters": [6, 10], "feature": "景致"},
+          {"name": "草坪", "meters": [36, 92], "feature": "日常", "dimension": "horizontal", "surface": true},
+          {"name": "疏林", "meters": [40, 85], "feature": "景致", "dimension": "horizontal", "surface": true}
+        ]
+      }
+    },
+    "business": {
+      "title": "商务区",
+      "activity": 0.92,
+      "groups": [
+        {"name": "办公高楼", "meters": [95, 210], "feature": "日常"},
+        {"name": "玻璃尖塔", "meters": [140, 280], "feature": "景致"},
+        {"name": "沿街商铺", "meters": [6, 16], "feature": "日常"},
+        {"name": "办公高楼", "meters": [95, 210], "feature": "日常"}
+      ],
+      "alternative": {
+        "title": "沿河空地",
+        "width_m": 95,
+        "activity": 0.16,
+        "availability": 0.45,
+        "groups": [
+          {"name": "林荫步道", "meters": [14, 30], "feature": "景致", "dimension": "horizontal", "surface": true},
+          {"name": "观景亭", "meters": [6, 10], "feature": "景致"},
+          {"name": "草坪", "meters": [36, 92], "feature": "日常", "dimension": "horizontal", "surface": true},
+          {"name": "疏林", "meters": [40, 85], "feature": "景致", "dimension": "horizontal", "surface": true}
+        ]
+      }
+    },
+    "shore": {
+      "title": "湖岸",
+      "activity": 0.25,
+      "groups": [
+        {"name": "岸边浅滩", "meters": [22, 65], "feature": "日常", "dimension": "horizontal", "surface": true},
+        {"name": "行道树", "meters": [7, 14], "feature": "景致"},
+        {"name": "观景亭", "meters": [6, 10], "feature": "景致"},
+        {"name": "林荫步道", "meters": [14, 30], "feature": "景致", "dimension": "horizontal", "surface": true}
+      ]
+    }
+  },
+  "environments": {
+    "2e6_3e5_1e5@RW-CN2-Shaanxi-xa": "historic",
+    "2e6_8e4_5e3@RW-CN1-Beijing-zx": "civic",
+    "2e6_7e4_1e3@RW-CN1-Shanghai-pd": "business",
+    "2e6_8e4_1e3@RW-CN1-Beijing-cy": "business",
+    "2e6_7e4_5e3@RW-CN1-Shanghai-qp": "residential",
+    "2e6_3e5_1e5@RW-CN1-Hubei-yc": "shore"
+  }
 }

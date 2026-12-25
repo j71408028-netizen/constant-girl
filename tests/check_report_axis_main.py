@@ -459,7 +459,7 @@ with TemporaryDirectory() as folder:
     cat.merged_landmarks = []
     story = ctx.axis_report(loaded, common["batch"]).report_text
     check("常见地标按动作取句，重看无需风格，只作常规对比且无具名扣损",
-          "倚住小塔" in story and "无关动作" not in story and "当地耐久" not in story
+          "倚住高约" in story and "塔楼" in story and "小塔" in story and "无关动作" not in story and "当地耐久" not in story
           and not common["landmark_durability"] and len(common["batch"]["actions"][0]["measurements"]) == 1
           and common["axis_scene"] == unique["axis_scene"])
     check("接触独特地标另加一条，保护状态不阻止测量",
@@ -686,32 +686,33 @@ with TemporaryDirectory() as folder:
     cond = dict(sample, tick=1, facts=dict(sample["facts"], posture="bent"))
     plain = dict(sample, tick=2, facts=dict(sample["facts"], posture="standing"))
     style_cat.quips = {"small": {(2, 2): [
-        {"text": "她[b:4:俯身细看]{landmark}。", "style": "test", "step": .5,
+        {"summary": "观察", "text": "她[b:4:俯身细看]{landmark}。", "style": "test", "step": .5,
          "axis_applicable": (2, None, 2)},
-        {"text": "她[b:1:站着打量]{landmark}。", "style": "test", "step": .9,
+        {"summary": "观察", "text": "她[b:1:站着打量]{landmark}。", "style": "test", "step": .9,
          "axis_applicable": (2, None, 2)},
-        {"text": "远处才有{landmark}。", "style": "test", "step": .5,
+        {"summary": "观察", "text": "远处才有{landmark}。", "style": "test", "step": .5,
          "axis_applicable": (4, 4, 4)},
     ]}}
-    with patch.object(style_cat.quip_repo, "load_meta", return_value={"scene_descriptions": {
+    with patch.object(style_cat.quip_repo, "load_meta", return_value={"scene_csv": {"观察": ["leave"]}, "scene_descriptions": {
             "leave": ["经过{landmark}时，{name}只是看了看。"]}}):
         with patch("services.exploration.axis_narrative.Random") as rng_cls:
             rng_cls.return_value.random.side_effect = [0., 0.]
             rng_cls.return_value.choices.side_effect = (
                 lambda seq, weights=None, k=1: [seq[0]])
-            snapshot_narrative([cond, plain], [], "", style_cat, ["test"], "阿恒", "cond",
+            snapshot_narrative([cond], [], "", style_cat, ["test"], "阿恒", "cond",
                                size_cat="small")
+            snapshot_narrative([plain], [], "", style_cat, ["test"], "阿恒", "plain", size_cat="small")
     check("按 CSV 现成坐标与姿势选句生成独立描述行",
           "俯身细看" in cond["csv_description"] and "俯身细看" not in describe(cond)
           and "站着打量" in plain["csv_description"] and "站着打量" not in describe(plain)
           and "只是看了看" in describe(cond) and "远处才有" not in describe(cond)
-          and "六层砖混住宅" in describe(cond))
+          and "沿街楼房" in describe(cond) and "六层砖混住宅" not in describe(cond))
     check("累积步进越多释放概率越高",
           _release_probability(0.) == 0. and _release_probability(1.) < _release_probability(2.)
           < _release_probability(3.) < 1.)
     steps = [dict(sample, tick=3 + i, facts=dict(sample["facts"], posture="standing"))
              for i in range(4)]
-    with patch.object(style_cat.quip_repo, "load_meta", return_value={"scene_descriptions": {
+    with patch.object(style_cat.quip_repo, "load_meta", return_value={"scene_csv": {"观察": ["leave"]}, "scene_descriptions": {
             "leave": ["{name}只是看了看。"]}}):
         with patch("services.exploration.axis_narrative.Random") as rng_cls:
             rng_cls.return_value.random.side_effect = [.8, .5, .7, .1]
@@ -719,9 +720,9 @@ with TemporaryDirectory() as folder:
                 lambda seq, weights=None, k=1: [seq[0]])
             snapshot_narrative(steps, [], "", style_cat, ["test"], "阿恒", "credit",
                                size_cat="small")
-    check("步进累积到阈值才释放，成功后扣掉条目步进",
+    check("步进累积后释放，每份至多一段旁注",
           "csv_description" not in steps[0] and "csv_description" in steps[1]
-          and "csv_description" not in steps[2] and "csv_description" in steps[3])
+          and "csv_description" not in steps[2] and "csv_description" not in steps[3])
     from services.exploration.report_text import _scene_group
     grouped = _scene_group([(sample, dict(
         display_text="阿恒停下来，问行人想从哪边过去。双方商量妥了。",
@@ -733,6 +734,71 @@ with TemporaryDirectory() as folder:
           == [("body", "阿恒停下来，问行人想从哪边过去。双方商量妥了。"),
               ("compare", "她的臂长约 12.00 米，是广州塔高度的 1/50。"),
               ("quip", "阿恒的轮廓在夕阳下维持着少女特有的柔和。")])
+    no_measure = dict(cond, measurements=[])
+    from services.exploration.axis_explore import present
+    no_measure.update(before=cond["coordinates"])
+    row = present(dict(height=30.), dict(version=3, height=30., actions=[no_measure],
+                  coordinates=cond["coordinates"], position=""))["quip_results"][0]
+    row["display_text"] = row["quip_text"]
+    check("没有测量的行动也呈现已选旁注",
+          [line.kind for line in _scene_group([(no_measure, row)]).lines] == ["body", "quip", "blank"])
+
+    from core.axis_scene import _attention_floor, _noticed
+    from types import SimpleNamespace
+    tower = dict(kind="办公高楼", size=150., dimension="vertical", basis="环境生成", key="tower")
+    low = dict(tower, kind="立体车库", size=18.)
+    zone = dict(objects=[low, tower])
+    floor = _attention_floor(zone, 500., SimpleNamespace(reach=200.))
+    seen = [_noticed(dict(low, key=str(i)), zone, floor) for i in range(200)]
+    check("同区高楼更醒目，低楼仍可能被留意，持续接触不丢失",
+          _noticed(tower, zone, floor) and 0 < sum(seen) < len(seen) / 2
+          and _noticed(dict(low, occupied=True), zone, floor)
+          and _noticed(low, dict(zone, retry=low["key"]), floor)
+          and not _attention_floor(dict(objects=[low]), 500., SimpleNamespace(reach=200.)))
+
+    from core.axis_scene import build_zone
+    from core.axis_action import Mind
+    from services.exploration.axis_explore import _environment
+
+    address_env = dict(title="住宅区", activity=1., groups=[
+        dict(name="住宅楼", meters=[80, 120], feature="民生")],
+        alternative=dict(title="绿地", width_m=100., activity=0., groups=[
+            dict(name="空地", meters=[25, 50], dimension="horizontal", surface=True)]))
+    bundle = dict(templates={"home": address_env}, environments={site: "home"})
+    env_catalog = SimpleNamespace(environments=[bundle])
+    check("环境按地址解析，同层冲突不按包顺序裁决",
+          _environment(env_catalog, site) == address_env
+          and _environment(SimpleNamespace(environments=[
+              bundle, dict(bundle, templates={"home": dict(address_env, title="其他")})]), site) is None)
+
+    def street_sample(h, care):
+        return build_zone(site, 0, 123, [], height=h, mind=Mind(h * .1, h * .4, .5, .5, care, .5),
+                          environment=address_env)
+    calm, direct, giant = street_sample(300, 1.), street_sample(300, 0.), street_sample(900, 1.)
+    check("同址转向受顾及程度和通行宽度约束，街区建筑不随身高拉伸",
+          calm["turned_from"] == direct["section"] and calm["place"] == direct["place"]
+          and not direct["turned_from"] and not giant["turned_from"]
+          and direct["objects"][0]["size"] == giant["objects"][0]["size"]
+          and calm["objects"][0]["surface"] and not calm["agents"])
+    from core.axis_scene import explore as walk_section
+    def walk(saved, limit):
+        return walk_section(saved, site, [], Mind(30., 120., .9, .5, 1., .8), 0.,
+                            (2., 2., 2.), 300., limit, False, "trial", environment=address_env)
+    first_scene, first_steps, _, _ = walk({}, 1)
+    next_scene, next_steps, _, _ = walk(json.loads(json.dumps(first_scene)), 1)
+    check("无具名线索仍能探索，转向后重载不会重复同一区段或破坏地表",
+          first_steps and next_steps and first_steps[0]["facts"].get("turned_from")
+          and first_steps[0]["zone"] != next_steps[0]["zone"]
+          and not next_scene["damage"] and not first_steps[0]["options"])
+
+    ref_only = replace(landmark, scene_kind="reference")
+    from services.exploration.axis_explore import _local_clues
+    from persistence.landmark_repo import row_to_landmark, _to_row
+    check("仅换算的资源往返保存后仍不生成现场物件",
+          row_to_landmark(_to_row(ref_only)) == ref_only and not _local_clues(
+              [SlotRuling(cand={"landmark": ref_only}, addr=site, lanes=[], env_estimate=None)],
+              site, ctx._addresses, None))
+
     from services.exploration.axis_explore import _birth_position
 
     class _BirthAddresses:

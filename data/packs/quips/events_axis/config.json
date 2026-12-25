@@ -1,5 +1,14 @@
 {
   "schema": "gg.quips.config/1",
+  "scene_csv": {
+    "肌体研究": ["ordinary", "expressive", "full"]
+  },
+  "scene_notes": {
+    "admire": ["{landmark}让{name}停了下来。至于她看中了哪一处，记录里没有答案。"],
+    "spare": ["记录中能确定的是她绕开了{landmark}。她是否知道那里还有人要用，无从判断。"],
+    "blocked": ["只对照前后的位置，几乎看不出{name}曾经使过力。"],
+    "open_view": ["远处的观测点不必追着她找。视野里最容易辨认的，恰好是正在移动的那一部分。"]
+  },
   "scene_descriptions": {
     "scale": ["{name}比划了一下，它实在太大，她只好收回了手。", "{name}打量了半天，还是没法下手。"],
     "terrain": ["{name}沿着坡面一路走去。", "{name}顺着山坡往前走。"],

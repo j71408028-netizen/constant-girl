@@ -4,7 +4,7 @@ from dataclasses import asdict
 
 from core.models import Landmark, is_valid_landmark_size
 from core.resource_spec import spec_of
-from .json_store import BACKUP_SUFFIX, write_text_atomic
+from .json_store import BACKUP_SUFFIX, load_json_with_backup, write_text_atomic
 from .resources.registry import addr_path as _reg_addr_path
 from .resources.registry import display_name as _display_name
 from .resources.registry import envelope_path_of as _envelope_path_of
@@ -12,7 +12,7 @@ from .resources.registry import free_dir as _free_dir_of
 from .resources.registry import free_path as _free_path_of
 from .resources.registry import primary_relpath as _primary_relpath
 from .resources.registry import set_title as _set_title
-from .style_addr import (delete_address as _delete_addr,
+from .style_addr import (addr_path as _companion_path, delete_address as _delete_addr,
                          load_address as _load_addr,
                          rename_address as _rename_addr,
                          save_address as _save_addr)
@@ -54,6 +54,7 @@ def row_to_landmark(row: dict):
         horizontal_type=str(row.get("horizontal_type") or "").strip() or None,
         address=str(row.get("address") or "").strip(),
         address_mode=str(row.get("address_mode") or "").strip(),
+        scene_kind=str(row.get("scene_kind") or "").strip(),
         destructible=str(row.get("destructible") or "").strip(),
     )
 
@@ -72,6 +73,7 @@ def _to_row(item) -> dict:
         "horizontal_type": str(data.get("horizontal_type") or ""),
         "address": str(data.get("address") or ""),
         "address_mode": str(data.get("address_mode") or ""),
+        "scene_kind": str(data.get("scene_kind") or ""),
         "destructible": str(data.get("destructible") or ""),
     }
 
@@ -171,6 +173,11 @@ class LandmarkRepo:
         read_dir = _style_read_dir(self._world_state, _TYPE,
                                    self._free_dir, style_name)
         return _load_addr(read_dir, style_name)
+
+    def load_environments(self, style_name):
+        folder = _style_read_dir(self._world_state, _TYPE, self._free_dir, style_name)
+        data = load_json_with_backup(_companion_path(folder, style_name))
+        return data if isinstance(data, dict) else {}
 
     def save_style_address(self, style_name: str, address_text: str):
         _save_addr(self._free_dir, style_name, address_text)

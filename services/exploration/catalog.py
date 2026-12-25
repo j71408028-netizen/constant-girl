@@ -118,7 +118,11 @@ class ExplorationCatalog:
         """
         self.merged_landmarks = []
         self.merged_refs = []
+        self.environments = []
+        load_env = getattr(self.landmark_repo, "load_environments", None)
         for style in self.selected_styles:
+            if load_env:
+                self.environments.append(load_env(style))
             for landmark in self.landmark_repo.load(style):
                 self.merged_landmarks.append(landmark)
                 self.merged_refs.append(
